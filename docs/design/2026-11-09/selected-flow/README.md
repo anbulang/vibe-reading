@@ -29,9 +29,9 @@
 
 [状态规格与已选方向](../selected-direction.md) · [完整提示词](prompts.md)
 
-原始输出保留在工具生成位置：
+迁移后使用项目内图片；原生成文件名仅用于追溯：
 
-- 回看章节标记：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-91128294-7412-4f1b-b301-d355f05afab3.png`
-- 用自己的话讲述：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-8fbb8aae-e4ec-4e32-b238-b7a2742ab389.png`
-- 反馈与原文补读：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-a1918ef2-d21e-4093-bc10-86bf46b76dd1.png`
+- 回看章节标记：[当前图片](01-review-marks.png)（原生成文件名：`exec-91128294-7412-4f1b-b301-d355f05afab3.png`）
+- 用自己的话讲述：[当前图片](02-own-explanation.png)（原生成文件名：`exec-8fbb8aae-e4ec-4e32-b238-b7a2742ab389.png`）
+- 反馈与原文补读：[当前图片](03-feedback.png)（原生成文件名：`exec-a1918ef2-d21e-4093-bc10-86bf46b76dd1.png`）
 

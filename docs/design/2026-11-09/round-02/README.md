@@ -25,9 +25,9 @@
 完整章节阅读、输出反馈流程和新手体验的交互行为仍以产品需求文档为准，静态图不能验证这些行为。
 用户尚未选择设计方向。未开始实现代码。
 
-原始生成文件保留在工具返回位置：
+迁移后使用项目内图片；原生成文件名仅用于追溯：
 
-- 设计稿 1：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-73487859-88a2-4593-8d6b-8cffdd2277b9.png`
-- 设计稿 2：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-28495897-793f-4ef8-a848-3afbafa374c9.png`
-- 设计稿 3：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-d40f8345-8971-4cab-9883-58ff80e1ac32.png`
+- 设计稿 1：[当前图片](option-01.png)（原生成文件名：`exec-73487859-88a2-4593-8d6b-8cffdd2277b9.png`）
+- 设计稿 2：[当前图片](option-02.png)（原生成文件名：`exec-28495897-793f-4ef8-a848-3afbafa374c9.png`）
+- 设计稿 3：[当前图片](option-03.png)（原生成文件名：`exec-d40f8345-8971-4cab-9883-58ff80e1ac32.png`）
 

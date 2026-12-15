@@ -38,8 +38,8 @@ AI 补充开关在图中为已开启的示例状态，不代表已确认全局�
 
 [完整提示词](prompts.md) · [当前设计方向](../selected-direction.md) · [MVP v0.2](../../../product/mvp-v0.2.md)
 
-原始工具输出保留：
+迁移后使用项目内图片；原生成文件名仅用于追溯：
 
-- 阅读与选段连续聊天：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-6783c941-c4b8-46ee-8730-1106d2614828.png`
-- AI 章节整理与自动入册：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-40b4a5ad-64b1-49e4-ad91-8847c2359ce5.png`
-- 独立练习册与手写讲解：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-87f3065e-33eb-4882-8e49-5cd3b8b9d0bc.png`
+- 阅读与选段连续聊天：[当前图片](01-reading-chat.png)（原生成文件名：`exec-6783c941-c4b8-46ee-8730-1106d2614828.png`）
+- AI 章节整理与自动入册：[当前图片](02-chapter-structure.png)（原生成文件名：`exec-40b4a5ad-64b1-49e4-ad91-8847c2359ce5.png`）
+- 独立练习册与手写讲解：[当前图片](03-handwriting-workbook.png)（原生成文件名：`exec-87f3065e-33eb-4882-8e49-5cd3b8b9d0bc.png`）

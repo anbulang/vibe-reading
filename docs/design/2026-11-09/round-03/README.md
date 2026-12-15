@@ -33,9 +33,9 @@
 
 [完整提示词](prompts.md)
 
-原始生成文件保留：
+迁移后使用项目内图片；原生成文件名仅用于追溯：
 
-- 设计稿 1：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-42f2f567-9033-412e-b6cb-696381aef148.png`
-- 设计稿 2：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-6e5b8068-c84a-4933-a902-629480c10c7c.png`
-- 设计稿 3：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-f26b8966-9732-4204-9c85-b25e5d346eb9.png`
+- 设计稿 1：[当前图片](option-01.png)（原生成文件名：`exec-42f2f567-9033-412e-b6cb-696381aef148.png`）
+- 设计稿 2：[当前图片](option-02.png)（原生成文件名：`exec-6e5b8068-c84a-4933-a902-629480c10c7c.png`）
+- 设计稿 3：[当前图片](option-03.png)（原生成文件名：`exec-f26b8966-9732-4204-9c85-b25e5d346eb9.png`）
 

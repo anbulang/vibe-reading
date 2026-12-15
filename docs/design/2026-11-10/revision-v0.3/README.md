@@ -34,9 +34,9 @@
 
 [产品规格 v0.3](../../../product/mvp-v0.3.md) · [完整提示词](prompts.md)
 
-原始生成文件保留：
+迁移后使用项目内图片；原生成文件名仅用于追溯：
 
-- 统一卡片与阅读笔工具：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-05e47f60-e74c-4798-bcfd-cdffccf55778.png`
-- 理解卡片展开为聊天：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-053bb567-f478-442c-bbaf-987bace5784b.png`
-- 左脑图右大写字板的输出工作区：`/Users/chaucer/.codex/generated_images/01a1b6ba-d2b9-7723-8f1c-171df4c6c95b/exec-bec71cf0-0ca2-4ca9-b398-334883e33053.png`
+- 统一卡片与阅读笔工具：[当前图片](01-unified-cards.png)（原生成文件名：`exec-05e47f60-e74c-4798-bcfd-cdffccf55778.png`）
+- 理解卡片展开为聊天：[当前图片](02-expanded-card-chat.png)（原生成文件名：`exec-053bb567-f478-442c-bbaf-987bace5784b.png`）
+- 左脑图右大写字板的输出工作区：[当前图片](03-output-map-and-writing.png)（原生成文件名：`exec-bec71cf0-0ca2-4ca9-b398-334883e33053.png`）
 
