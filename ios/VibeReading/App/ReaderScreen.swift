@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ReaderScreen: View {
+    @Environment(\.scenePhase) private var phase
     @State private var session = ReaderSession()
     @State private var choosingBook = false
 
@@ -10,6 +11,13 @@ struct ReaderScreen: View {
             if let book = session.book {
                 VStack(spacing: 0) {
                     header(book)
+                    if session.saveFailed {
+                        Button("未保存，重试", systemImage: "exclamationmark.arrow.triangle.2.circlepath") {
+                            Task { await session.retry() }
+                        }.foregroundStyle(.orange).padding(6)
+                    } else if session.readOnly {
+                        Text("阅读记录无法恢复 · 只读").font(.footnote).padding(6)
+                    }
                     Divider()
                     content(book)
                 }
@@ -33,6 +41,12 @@ struct ReaderScreen: View {
             }
         }
         .disabled(session.busy)
+        .onChange(of: phase) { _, value in
+            if value != .active { session.saveBeforeSuspension() }
+        }
+        .onChange(of: session.tools.current) { session.syncPreferences() }
+        .onChange(of: session.tools.color) { session.syncPreferences() }
+        .onChange(of: session.showsSidebar) { session.syncPreferences() }
         .task { await session.restore() }
         .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
             switch result {
@@ -114,6 +128,7 @@ struct ReaderScreen: View {
             } label: {
                 Image(systemName: "sidebar.right").font(.title3).frame(width: 44, height: 44)
             }
+            .disabled(session.tools.activity == .drawing)
             .accessibilityLabel("本章卡片").accessibilityIdentifier("cards.toggle")
         }
     }
@@ -140,7 +155,7 @@ struct ReaderScreen: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .disabled(session.tools.activity == .drawing)
+        .disabled(session.tools.activity == .drawing || session.readOnly)
         .popover(item: $session.tools.panel) { panel in ToolPanel(session: session, panel: panel) }
     }
 

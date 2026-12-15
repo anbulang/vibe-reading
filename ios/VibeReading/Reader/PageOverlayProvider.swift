@@ -47,6 +47,7 @@ final class PageOverlayProvider: NSObject, @preconcurrency PDFPageOverlayViewPro
               active[layer.key] === layer else { return }
         detached.remove(layer.key)
         active.removeValue(forKey: layer.key)
+        session.ink.detach(layer.key,token:layer.token)
     }
 
     func updateTools() { active.values.forEach { $0.updateTool() } }

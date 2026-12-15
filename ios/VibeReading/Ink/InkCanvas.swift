@@ -16,9 +16,9 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     weak var page: PDFPage?
     private(set) var geometry: PageGeometry?
     private(set) var displayGeometry: PageGeometry?
-    private var lastSaved: Data?
+    private var lastDrawing: PKDrawing?
     private var revision: UInt64 = 0
-    private var loading = false
+    private var loading = true
     private var changedAfterBegin = false
     private(set) var usingTool = false
     private(set) var awaitingInk = false
@@ -45,22 +45,30 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         canvas.delegate = self
         canvas.drawingGestureRecognizer.addTarget(self, action: #selector(drawingMoved))
         addSubview(canvas)
-        if let snapshot = provider.session.ink.snapshot(key) { restore(snapshot) }
+        let ink = provider.session.ink
+        Task { [weak self,token] in
+            do {
+                let saved = try await ink.restore(key,token:token)
+                guard let self else { return }
+                if let saved { try restore(saved) }
+                loading = false
+                setNeedsLayout()
+                updateTool()
+            } catch is CancellationError { }
+            catch { self?.provider?.session.notice("本页笔迹损坏，已保留原始记录。") }
+        }
         updateTool()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    private func restore(_ saved: InkPage) {
-        guard let drawing = try? PKDrawing(data: saved.drawingData), saved.geometry.valid else {
-            loading = true
-            provider?.session.notice("此页笔迹未能恢复，已保留原记录。")
-            return
-        }
+    private func restore(_ saved: InkPage) throws {
+        guard saved.geometry.valid else { throw LibraryError.damaged }
+        let drawing = try PKDrawing(data: saved.drawingData)
         geometry = saved.geometry
         revision = saved.revision
         canvas.drawing = drawing
-        lastSaved = drawing.dataRepresentation()
+        lastDrawing = canvas.drawing
         canvas.undoManager?.removeAllActions()
         setNeedsLayout()
     }
@@ -100,7 +108,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func updateTool() {
         guard let session = provider?.session, !usingTool else { return }
         let state = session.tools
-        let canDraw = state.mode == .write && !loading && displayGeometry != nil && key.bookID == session.book?.id
+        let canDraw = state.mode == .write && !loading && !session.readOnly && displayGeometry != nil && key.bookID == session.book?.id
         isUserInteractionEnabled = canDraw
         canvas.isDrawingEnabled = canDraw && state.current != .lasso
         guard state.mode == .write, state.current != .lasso,
@@ -151,6 +159,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        guard !loading else { return }
         changedAfterBegin = true
         if !usingTool { awaitingInk = false }
         capture()
@@ -160,12 +169,10 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func capture() {
         guard !loading, let geometry, let session = provider?.session else { return }
         let drawing = canvas.drawing
-        if lastSaved == nil && drawing.strokes.isEmpty { return }
-        let data = drawing.dataRepresentation()
-        guard data != lastSaved else { return }
-        let page = InkPage(revision: revision + 1, geometry: geometry, drawingData: data)
-        guard session.ink.accept(page, for: key, token: token) else { return }
-        revision = page.revision
-        lastSaved = data
+        if lastDrawing == nil && drawing.strokes.isEmpty { return }
+        guard drawing != lastDrawing else { return }
+        revision += 1
+        lastDrawing = drawing
+        session.ink.enqueue(drawing, geometry: geometry, revision: revision, key: key, token: token)
     }
 }

@@ -7,6 +7,9 @@ final class ReaderController: UIViewController {
     private(set) var bookID: String?
     private var laidOutSize = CGSize.zero
     private var changingDocument = false
+    private var viewport: ReadingPosition?
+    private var positionTimer: Timer?
+    private var pendingLayout = false
     private let pencil = PencilInteractionController()
     lazy var overlays = PageOverlayProvider(session: session, pdf: pdf)
 
@@ -40,7 +43,8 @@ final class ReaderController: UIViewController {
     }
 
     func stop() {
-        overlays.capture()
+        captureState()
+        positionTimer?.invalidate()
         pencil.detach()
         NotificationCenter.default.removeObserver(self)
     }
@@ -54,6 +58,7 @@ final class ReaderController: UIViewController {
     func open(_ book: Book) {
         guard book.id != bookID, let doc = PDFDocument(url: book.url) else { return }
         changingDocument = true
+        viewport = session.record.position
         overlays.capture()
         bookID = book.id
         overlays.bookID = book.id
@@ -62,17 +67,64 @@ final class ReaderController: UIViewController {
         pdf.autoScales = false
         view.setNeedsLayout()
         changingDocument = false
+        positionTimer?.invalidate()
+        positionTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.observePosition() }
+        }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard pdf.bounds.width > 0, pdf.bounds.size != laidOutSize, pdf.document != nil else { return }
+        if session.tools.activity == .drawing {
+            pendingLayout = true
+            return
+        }
+        changingDocument = true
         laidOutSize = pdf.bounds.size
         let fit = fitScale
         pdf.minScaleFactor = fit
         pdf.maxScaleFactor = fit * 5
-        pdf.scaleFactor = fit
+        pdf.scaleFactor = viewport?.scale(fit: fit, maximum: pdf.maxScaleFactor) ?? fit
+        pdf.layoutDocumentView()
+        if let saved = viewport, let doc = pdf.document, saved.pageIndex < doc.pageCount,
+           let target = doc.page(at: saved.pageIndex) {
+            let bounds = target.bounds(for:.cropBox)
+            let point = saved.clamped(to: bounds)
+            let center = pdf.convert(point,from:target)
+            let topLeft = pdf.convert(CGPoint(x:center.x - pdf.bounds.width / 2,y:center.y),to:target)
+            pdf.go(to: PDFDestination(page:target,at:topLeft))
+        }
         overlays.relayout()
+        changingDocument = false
+    }
+
+    func captureState() {
+        overlays.capture()
+        observePosition()
+    }
+
+    private func observePosition() {
+        if pendingLayout && session.tools.activity != .drawing {
+            pendingLayout = false
+            view.setNeedsLayout()
+            return
+        }
+        guard !changingDocument, !session.busy, !pdf.bounds.isEmpty, pdf.bounds.size == laidOutSize,
+              let doc = pdf.document, bookID == session.book?.id else { return }
+        let top = CGPoint(x:pdf.bounds.midX, y:pdf.bounds.minY)
+        guard let page = pdf.page(for: top,nearest:true) else { return }
+        let index = doc.index(for:page)
+        guard index != NSNotFound else { return }
+        let point = pdf.convert(top,to:page)
+        let ratio = pdf.scaleFactor / fitScale
+        let position = ReadingPosition(pageIndex:index, pagePoint:point, fitRatio:ratio)
+        guard position.isValid else { return }
+        let saved = ReadingPosition(pageIndex:index, pagePoint:position.clamped(to:page.bounds(for:.cropBox)), fitRatio:ratio)
+        if let held = viewport, held.pageIndex == index,
+           abs(held.fitRatio - ratio) < 0.001, hypot(held.pagePoint.x - saved.pagePoint.x, held.pagePoint.y - saved.pagePoint.y) < 0.1 { return }
+        viewport = saved
+        session.savePosition(saved)
     }
 
     var fitScale: CGFloat {
@@ -92,6 +144,7 @@ final class ReaderController: UIViewController {
     func go(toPage index: Int) {
         guard let doc = pdf.document, (0..<doc.pageCount).contains(index), let target = doc.page(at: index) else { return }
         let box = target.bounds(for: .cropBox)
+        viewport = nil
         pdf.go(to: PDFDestination(page: target, at: CGPoint(x: box.minX, y: box.maxY)))
         session.page = index
     }
