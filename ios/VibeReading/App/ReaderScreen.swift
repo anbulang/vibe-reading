@@ -1,0 +1,131 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ReaderScreen: View {
+    @State private var session = ReaderSession()
+    @State private var choosingBook = false
+
+    var body: some View {
+        Group {
+            if let book = session.book {
+                VStack(spacing: 0) {
+                    header(book)
+                    Divider()
+                    content(book)
+                }
+            } else if !session.busy {
+                welcome
+            } else {
+                Color(uiColor: .systemBackground)
+            }
+        }
+        .overlay {
+            if session.busy {
+                ProgressView("正在打开…")
+                    .padding(24)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 18))
+            }
+        }
+        .disabled(session.busy)
+        .task { await session.restore() }
+        .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
+            switch result {
+            case .success(let url): Task { await session.load(url) }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled { session.message = "文件暂时无法读取，请再试一次。" }
+            }
+        }
+        .alert("阅读提示", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
+            Button("知道了", role: .cancel) { session.message = nil }
+        } message: { Text(session.message ?? "") }
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "book.pages")
+                .font(.system(size: 52, weight: .light))
+                .foregroundStyle(.tint)
+            Text("Vibe Reading").font(.largeTitle.weight(.semibold))
+            Text("打开一本书，随手写下你的想法。").foregroundStyle(.secondary)
+            Button { choosingBook = true } label: {
+                Label("打开 PDF", systemImage: "folder").padding(.horizontal, 22)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .padding(.top, 12)
+            .accessibilityIdentifier("book.open")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
+    }
+
+    private func header(_ book: Book) -> some View {
+        ViewThatFits(in: .horizontal) {
+            bar(book, compact: false)
+            bar(book, compact: true)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 58)
+        .background(Color(uiColor: .systemBackground))
+    }
+
+    private func bar(_ book: Book, compact: Bool) -> some View {
+        HStack(spacing: 14) {
+            Menu {
+                Button("打开其他 PDF", systemImage: "folder") { choosingBook = true }
+                Section(book.title) {
+                    ForEach(book.chapters) { chapter in
+                        Button {
+                            session.controller?.go(toPage: chapter.pages.lowerBound)
+                        } label: {
+                            if chapter.id == session.chapter?.id {
+                                Label(chapter.title, systemImage: "checkmark")
+                            } else { Text(chapter.title) }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "book").font(.title2)
+                    if !compact {
+                        Text("Vibe Reading").font(.headline)
+                        Divider().frame(height: 22).padding(.horizontal, 6)
+                        Text(session.chapter?.title ?? book.title).lineLimit(1).frame(maxWidth: 320, alignment: .leading)
+                    }
+                    Image(systemName: "chevron.down").font(.footnote.bold())
+                }
+                .foregroundStyle(.primary).frame(minHeight: 44)
+            }
+            .accessibilityLabel("目录与文件")
+            .accessibilityIdentifier("book.chapters")
+            Spacer(minLength: 4)
+            if !compact {
+                Text("\(session.page + 1) / \(book.pageCount)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Button {
+                session.showsSidebar.toggle()
+            } label: {
+                Image(systemName: "sidebar.right").font(.title3).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("本章卡片").accessibilityIdentifier("cards.toggle")
+        }
+    }
+
+    private func content(_ book: Book) -> some View {
+        GeometryReader { proxy in
+            let wide = proxy.size.width >= 960
+            let width = min(proxy.size.width, min(420, max(320, proxy.size.width * 0.35)))
+            ZStack(alignment: .trailing) {
+                PDFReader(book: book, session: session)
+                    .padding(.trailing, wide && session.showsSidebar ? width : 0)
+                if session.showsSidebar {
+                    ContentUnavailableView("本章还没有卡片", systemImage: "rectangle.stack")
+                        .frame(width: width)
+                        .background(Color(uiColor: .secondarySystemBackground))
+                        .overlay(alignment: .leading) { Divider() }
+                }
+            }
+        }
+        .ignoresSafeArea(.container, edges: .bottom)
+    }
+}

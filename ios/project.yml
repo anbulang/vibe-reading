@@ -1,0 +1,46 @@
+name: VibeReading
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    TARGETED_DEVICE_FAMILY: "2"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    SWIFT_VERSION: "6.0"
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_EMIT_LOC_STRINGS: NO
+targets:
+  VibeReading:
+    type: application
+    platform: iOS
+    sources:
+      - VibeReading
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.anbulang.vibereading.prototype
+        INFOPLIST_KEY_CFBundleDisplayName: Vibe Reading
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        SUPPORTS_MACCATALYST: NO
+  VibeReadingTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [VibeReadingTests, Fixtures]
+    dependencies:
+      - target: VibeReading
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.anbulang.vibereading.prototype.tests
+schemes:
+  VibeReading:
+    build:
+      targets:
+        VibeReading: all
+        VibeReadingTests: [test]
+    test:
+      targets:
+        - VibeReadingTests

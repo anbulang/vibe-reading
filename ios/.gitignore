@@ -1,0 +1,11 @@
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+*.xcresult/
+*.pdf
+*.epub
+*.mobileprovision
+*.p12
+LocalSamples/
+xcuserdata/
+.build/
