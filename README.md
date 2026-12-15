@@ -6,9 +6,9 @@
 
 ## 第一阶段 · iPad 阅读原型
 
-[五张预览](docs/design/2026-12-15/ipad-reader-p1/README.md) · [技术选型](docs/superpowers/specs/2026-12-15-ipad-reader-prototype-design.md) · [开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md) · [真机走查](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)
+[六张预览](docs/design/2026-12-15/ipad-reader-p1/README.md) · [Apple Pencil 操作图](docs/design/2026-12-15/ipad-reader-p1/Vibe-Reading-Apple-Pencil-Guide.pdf) · [技术选型](docs/superpowers/specs/2026-12-15-ipad-reader-prototype-design.md) · [开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md) · [真机走查](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)
 
-首轮用一份本地 PDF 验证完整章节、原页书写、同卡模拟解释、手写提取和重开恢复。真实 AI、脑图和「输出」继续按产品规格分阶段推进。
+首轮用一份本地 PDF 验证完整章节、原页书写、同卡模拟解释、手写提取和重开恢复。重点验证 Apple Pencil 第二代的压感、倾斜、双击与一次落笔选文后滑选。真实 AI、脑图和「输出」继续按产品规格分阶段推进。
 
 ## 从这里开始
 
