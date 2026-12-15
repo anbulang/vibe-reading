@@ -14,5 +14,10 @@ struct PDFReader: UIViewControllerRepresentable {
     func updateUIViewController(_ reader: ReaderController, context: Context) {
         reader.loadViewIfNeeded()
         reader.open(book)
+        reader.refreshTools()
+    }
+
+    static func dismantleUIViewController(_ reader: ReaderController, coordinator: ()) {
+        reader.stop()
     }
 }

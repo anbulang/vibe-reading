@@ -26,6 +26,12 @@ struct ReaderScreen: View {
                     .background(.regularMaterial, in: .rect(cornerRadius: 18))
             }
         }
+        .overlay(alignment: .top) {
+            if let toast = session.toast {
+                Text(toast).font(.callout).padding(12).background(.regularMaterial, in: Capsule())
+                    .padding(.top, 64).allowsHitTesting(false)
+            }
+        }
         .disabled(session.busy)
         .task { await session.restore() }
         .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
@@ -99,6 +105,7 @@ struct ReaderScreen: View {
             .accessibilityLabel("目录与文件")
             .accessibilityIdentifier("book.chapters")
             Spacer(minLength: 4)
+            modePicker(compact: compact)
             if !compact {
                 Text("\(session.page + 1) / \(book.pageCount)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
@@ -111,12 +118,39 @@ struct ReaderScreen: View {
         }
     }
 
+    private func modePicker(compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach([PenMode.select, .write], id: \.self) { mode in
+                let selected = session.tools.mode == mode
+                let name = mode == .select ? "选文" : "书写"
+                Button {
+                    session.tools.choose(mode == .select ? .select : session.tools.lastInk)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: mode == .select ? "text.cursor" : "pencil")
+                        if !compact { Text(name) }
+                    }
+                    .padding(.horizontal, compact ? 0 : 12)
+                    .frame(minWidth: 44,minHeight: 38)
+                    .background(selected ? Color.accentColor.opacity(0.11) : .clear, in: .rect(cornerRadius: 9))
+                    .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    .frame(minHeight: 44)
+                }
+                .accessibilityLabel(name).accessibilityIdentifier(mode == .select ? "mode.select" : "mode.write")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .disabled(session.tools.activity == .drawing)
+        .popover(item: $session.tools.panel) { panel in ToolPanel(session: session, panel: panel) }
+    }
+
     private func content(_ book: Book) -> some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= 960
             let width = min(proxy.size.width, min(420, max(320, proxy.size.width * 0.35)))
             ZStack(alignment: .trailing) {
                 PDFReader(book: book, session: session)
+                    .overlay { if session.tools.mode == .write { InkPalette(session: session) } }
                     .padding(.trailing, wide && session.showsSidebar ? width : 0)
                 if session.showsSidebar {
                     ContentUnavailableView("本章还没有卡片", systemImage: "rectangle.stack")

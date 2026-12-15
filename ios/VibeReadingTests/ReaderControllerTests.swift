@@ -1,5 +1,6 @@
 import XCTest
 import PDFKit
+import PencilKit
 @testable import VibeReading
 
 @MainActor
@@ -21,6 +22,20 @@ final class ReaderControllerTests: XCTestCase {
         let pdf = try XCTUnwrap(reader.pdf.document)
         XCTAssertEqual(pdf.pageCount, 3)
         XCTAssertFalse(session.showsSidebar)
+        XCTAssertNotNil(reader.pdf.pageOverlayViewProvider)
+        XCTAssertEqual(reader.view.interactions.filter { $0 is UIPencilInteraction }.count, 1)
+        session.tools.choose(.pencil)
+        reader.refreshTools()
+        XCTAssertTrue(reader.pdf.isInMarkupMode)
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        let overlay = reader.pdf.pageOverlayViewProvider?.pdfView(reader.pdf, overlayViewFor: page)
+        let canvas = try XCTUnwrap(overlay?.subviews.compactMap { $0 as? PKCanvasView }.first)
+        XCTAssertEqual(canvas.drawingPolicy,.pencilOnly)
+        XCTAssertFalse(canvas.isScrollEnabled)
+        session.tools.choose(.select)
+        reader.refreshTools()
+        XCTAssertFalse(canvas.isDrawingEnabled)
+        XCTAssertFalse(reader.pdf.isInMarkupMode)
         reader.go(toPage: 2)
         reader.open(book)
         XCTAssertTrue(reader.pdf.document === pdf)

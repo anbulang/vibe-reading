@@ -7,6 +7,8 @@ final class ReaderController: UIViewController {
     private(set) var bookID: String?
     private var laidOutSize = CGSize.zero
     private var changingDocument = false
+    private let pencil = PencilInteractionController()
+    lazy var overlays = PageOverlayProvider(session: session, pdf: pdf)
 
     init(session: ReaderSession) {
         self.session = session
@@ -23,6 +25,7 @@ final class ReaderController: UIViewController {
         pdf.displayBox = .cropBox
         pdf.pageBreakMargins = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
         pdf.pageShadowsEnabled = false
+        pdf.pageOverlayViewProvider = overlays
         pdf.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pdf)
         NSLayoutConstraint.activate([
@@ -31,14 +34,29 @@ final class ReaderController: UIViewController {
             pdf.topAnchor.constraint(equalTo: view.topAnchor),
             pdf.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+        pencil.attach(to: self)
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
                                               name: .PDFViewPageChanged, object: pdf)
+    }
+
+    func stop() {
+        overlays.capture()
+        pencil.detach()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func refreshTools() {
+        let writing = session.tools.mode == .write
+        if pdf.isInMarkupMode != writing { pdf.isInMarkupMode = writing }
+        overlays.updateTools()
     }
 
     func open(_ book: Book) {
         guard book.id != bookID, let doc = PDFDocument(url: book.url) else { return }
         changingDocument = true
+        overlays.capture()
         bookID = book.id
+        overlays.bookID = book.id
         laidOutSize = .zero
         pdf.document = doc
         pdf.autoScales = false
@@ -54,6 +72,7 @@ final class ReaderController: UIViewController {
         pdf.minScaleFactor = fit
         pdf.maxScaleFactor = fit * 5
         pdf.scaleFactor = fit
+        overlays.relayout()
     }
 
     var fitScale: CGFloat {

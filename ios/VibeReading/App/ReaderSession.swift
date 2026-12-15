@@ -6,13 +6,27 @@ final class ReaderSession {
     @ObservationIgnored weak var controller: ReaderController?
     private(set) var book: Book?
     var page = 0
+    var tools = ToolState()
+    let ink = InkSession()
     var showsSidebar = false
+    var lastDrawn: PageKey?
+    var toast: String?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
     var busy = false
     var message: String?
     var chapter: Chapter? { book?.chapters.first { $0.pages.contains(page) } }
 
     init(root: URL = BookLibrary.defaultRoot) {
         library = BookLibrary(root: root)
+    }
+
+    func notice(_ text: String) {
+        toastTask?.cancel()
+        toast = text
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { self?.toast = nil }
+        }
     }
 
     func restore() async {
@@ -36,6 +50,8 @@ final class ReaderSession {
     private func activate(_ next: Book) {
         guard book?.id != next.id else { return }
         page = 0
+        tools = ToolState()
+        lastDrawn = nil
         showsSidebar = false
         book = next
     }
