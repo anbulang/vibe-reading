@@ -34,7 +34,9 @@
 
 ## 执行顺序与工程边界
 
-这是**待执行**计划。当前仓库没有 `ios/` 工程。下面的路径均是任务中将创建或修改的正式路径。命令属于预期验证，不是运行记录。每项先加入可编译但尚不满足断言的最小接口和测试，确认行为失败，再补最小实现。只看到缺文件、签名失败或无法连接模拟器时，先修环境，不能算红灯。每项只提交该项文件，执行前核对已有改动。
+[iPad 工程](../../../ios/project.yml)已建立。实际提交、命令和验证结论见[项目状态](../../../PROJECT_STATUS.md)。勾选表示该步骤已执行。涉及真机或实笔的复合步骤保留未勾选状态，自动测试结果单独记录。
+
+每项先加入可编译但尚不满足断言的最小接口和测试，确认行为失败，再补最小实现。只看到缺文件、签名失败或无法连接模拟器时，先修环境，不能算红灯。每项只提交该项文件，执行前核对已有改动。
 
 任务末尾的提交说明用于划分改动范围。仅在相应分支及提交动作已获授权时执行。未获授权时记录文件、差异和测试结果，不修改默认分支历史，不推送。
 
@@ -65,12 +67,12 @@ xcodebuild -version
 xcodegen --version
 xcrun simctl list devices available
 export VR_SIM='platform=iOS Simulator,name=iPad Air 11-inch (M4),OS=27.2'
-export VR_DERIVED="$(mktemp -d /private/tmp/VibeReadingDerived.XXXXXX)"
+export VR_DERIVED="$PWD/ios/.build/DerivedData"
 run_vibe_reader_tests() {
   xcodegen generate --spec ios/project.yml || return 1
   xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading \
     -destination "$VR_SIM" -derivedDataPath "$VR_DERIVED" \
-    -parallel-testing-enabled NO test "$@"
+    -jobs 2 -parallel-testing-enabled NO -collect-test-diagnostics never test "$@"
 }
 ```
 
@@ -87,8 +89,8 @@ run_vibe_reader_tests() {
 - `ChapterIndex.make(pageCount: Int, entries: [OutlineEntry]) -> [Chapter]` 接收标题和零基起页，Chapter 含 `title: String`、`pages: Range<Int>`。无目录返回覆盖全书的「未识别章节」。
 - `@MainActor ReaderSession` 持有书、章节、当前页和侧栏开合。SwiftUI 的 PDFReader 桥接 `ReaderController.open(_ book: Book)` 与 `go(toPage index: Int)`，相同 ID 不重建文档。
 
-- [ ] **1.1 建立最小测试宿主。** XcodeGen 项目名和共享 scheme 均为 VibeReading。创建应用与同名模块、宿主单测 VibeReadingTests。设置 `TARGETED_DEVICE_FAMILY=2`、`SWIFT_VERSION=6.0`、`IPHONEOS_DEPLOYMENT_TARGET=18.0`、自动生成 Info.plist、iPad 横竖屏，bundle ID 暂用 `com.anbulang.vibereading.prototype`。忽略生成的 .xcodeproj、DerivedData、xcresult 与真实样本。运行 `xcodegen generate --spec ios/project.yml && xcodebuild -list -project ios/VibeReading.xcodeproj`，目标和 scheme 均应出现。
-- [ ] **1.2 写失败测试。** SamplePDF 用 UIGraphicsPDFRenderer 生成可选英文、同页两处 stride、图形和校准十字，PDFKit 添加书签。合成数据写入测试临时目录。目录边界直接用数值夹具，避免生成数百页。
+- [x] **1.1 建立最小测试宿主。** XcodeGen 项目名和共享 scheme 均为 VibeReading。创建应用与同名模块、宿主单测 VibeReadingTests。设置 `TARGETED_DEVICE_FAMILY=2`、`SWIFT_VERSION=6.0`、`IPHONEOS_DEPLOYMENT_TARGET=18.0`、自动生成 Info.plist、iPad 横竖屏，bundle ID 暂用 `com.anbulang.vibereading.prototype`。忽略生成的 .xcodeproj、DerivedData、xcresult 与真实样本。运行 `xcodegen generate --spec ios/project.yml && xcodebuild -list -project ios/VibeReading.xcodeproj`，目标和 scheme 均应出现。
+- [x] **1.2 写失败测试。** SamplePDF 用 UIGraphicsPDFRenderer 生成可选英文、同页两处 stride、图形和校准十字，PDFKit 添加书签。合成数据写入测试临时目录。目录边界直接用数值夹具，避免生成数百页。
 
 ```swift
 func testChapterEndExcludesNextChapter() {
@@ -101,12 +103,12 @@ func testChapterEndExcludesNextChapter() {
 }
 ```
 
-- [ ] **1.3 补导入测试。** `testNoOutlineStillReadsAllPages` 断言无目录时可读 3 页。用两个同内容异名文件和一个同名异内容文件做 `testIdentityFollowsBytes`，断言前者 ID 相等、后者不等。用 `testRejectedFileKeepsCurrent` 断言坏文件、受限和取消都不替换当前书，成功导入后源文件摘要不变。
-- [ ] **1.4 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/ChapterIndexTests -only-testing:VibeReadingTests/BookLibraryTests`。预期章节边界、当前书或文件身份断言失败。
-- [ ] **1.5 实现导入与章节。** 用 fileImporter 限定一种 PDF、单选。获取安全作用域，使用 NSFileCoordinator 协调拷贝，先校验临时副本，分块计算摘要，成功才发布书籍目录与 current.json。I/O 不阻塞主线程，解析用独立的短生命周期 PDFDocument，不把 PDFKit 对象跨 actor 传递。目录提取和回退按设计执行。
-- [ ] **1.6 实现可阅读页面。** 首次只有「打开 PDF」。重开本地书，标题菜单可换书和跳章。用单页连续纵向 PDFView、cropBox、默认适宽。观察可见页变化更新当前章，更新界面时不要重复执行跳页。新书默认收起侧栏。≥ 960 pt 时可展开 35% 侧栏，宽度限制在 320–420 pt，更窄时浮层展示。空书或导入失败保留原操作入口。
-- [ ] **1.7 复跑 1.4 至通过。** 模拟器打开自制页，目录跳章、越过边界、取消导入后仍能继续阅读。检查模拟器没有缺失动态库或空白页。
-- [ ] **1.8 提交。** 只暂存 1.1–1.6 的文件，核对 `git diff --cached --stat`，提交 `feat(reader): 打开本地 PDF 并按目录连续阅读`。
+- [x] **1.3 补导入测试。** `testNoOutlineStillReadsAllPages` 断言无目录时可读 3 页。用两个同内容异名文件和一个同名异内容文件做 `testIdentityFollowsBytes`，断言前者 ID 相等、后者不等。用 `testRejectedFileKeepsCurrent` 断言坏文件、受限和取消都不替换当前书，成功导入后源文件摘要不变。
+- [x] **1.4 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/ChapterIndexTests -only-testing:VibeReadingTests/BookLibraryTests`。预期章节边界、当前书或文件身份断言失败。
+- [x] **1.5 实现导入与章节。** 用 fileImporter 限定一种 PDF、单选。获取安全作用域，使用 NSFileCoordinator 协调拷贝，先校验临时副本，分块计算摘要，成功才发布书籍目录与 current.json。I/O 不阻塞主线程，解析用独立的短生命周期 PDFDocument，不把 PDFKit 对象跨 actor 传递。目录提取和回退按设计执行。
+- [x] **1.6 实现可阅读页面。** 首次只有「打开 PDF」。重开本地书，标题菜单可换书和跳章。用单页连续纵向 PDFView、cropBox、默认适宽。观察可见页变化更新当前章，更新界面时不要重复执行跳页。新书默认收起侧栏。≥ 960 pt 时可展开 35% 侧栏，宽度限制在 320–420 pt，更窄时浮层展示。空书或导入失败保留原操作入口。
+- [x] **1.7 复跑 1.4 至通过。** 模拟器打开自制页，目录跳章、越过边界、取消导入后仍能继续阅读。检查模拟器没有缺失动态库或空白页。
+- [x] **1.8 提交。** 只暂存 1.1–1.6 的文件，核对 `git diff --cached --stat`，提交 `feat(reader): 打开本地 PDF 并按目录连续阅读`。
 
 ### Task 2 · 在原书页上写字，先解决手势与坐标
 
@@ -120,7 +122,7 @@ func testChapterEndExcludesNextChapter() {
 - `InkSession` 按 PageKey 保留 `InkPage(revision: UInt64, geometry: PageGeometry, drawingData: Data)`。一页一个当前画布令牌。提供 `attach(_ key: PageKey) -> UUID`、`accept(_ page: InkPage, for key: PageKey, token: UUID) -> Bool`。卸载不删除内存快照，下一任务连接落盘。
 - `@MainActor PencilInteractionController` 只绑定一次阅读宿主。由 `PencilToolPolicy.resolve(_ action: UIPencilPreferredAction, state: ToolState) -> ToolEffect` 决定是否切换、显示面板或保持原状。状态含当前与上一工具、最近笔色、交互是否空闲。选文纳入工具历史，临时弹层不纳入。
 
-- [ ] **2.1 写失败测试。** 用非零 crop、0/90/180/270°、横竖布局和 1/2/3 倍缩放。校验已知角点对应位置和三个不对称内点往返。另写 `testRejectsSingularMap`、`testInkBelongsToStartingPage`、`testRecycledViewCannotWriteAnotherPage`。断言奇异变换拒绝编辑，越界不产生下一页记录，已失效令牌提交被拒。
+- [x] **2.1 写失败测试。** 用非零 crop、0/90/180/270°、横竖布局和 1/2/3 倍缩放。校验已知角点对应位置和三个不对称内点往返。另写 `testRejectsSingularMap`、`testInkBelongsToStartingPage`、`testRecycledViewCannotWriteAnotherPage`。断言奇异变换拒绝编辑，越界不产生下一页记录，已失效令牌提交被拒。
 
 ```swift
 let source = PageGeometry(canvasToPage: .init(a: 1, b: 0, c: 0, d: -1, tx: 12, ty: 820),
@@ -135,13 +137,13 @@ let restored = q.applying(try target.map(to: source))
 XCTAssertLessThanOrEqual(hypot(restored.x - p.x, restored.y - p.y), 0.5)
 ```
 
-- [ ] **2.2 补双击策略测试。** `testEraserRoundTripRestoresBluePencil` 从蓝色铅笔切整笔橡皮再回蓝笔。`testPreviousReturnsToSelection` 验证选文与书写互切，无历史不猜。`testBusyOrDisabledDoesNothing` 覆盖正在写、选文待确认、套索、编辑输入框、失焦、关闭与系统快捷指令。`testPaletteOnlyTogglesOnePanel` 验证相应偏好仅打开或收起一个面板。
-- [ ] **2.3 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/PageGeometryTests -only-testing:VibeReadingTests/InkSessionTests -only-testing:VibeReadingTests/PencilToolPolicyTests` 应在换向、越界、旧令牌或双击策略断言失败。
-- [ ] **2.4 实现逐页覆盖。** ReaderController 强持有 provider 并在设置 PDF 文件前注册。每页提供透明容器和画布，布局稳定后由三个不共线的局部点经 PDFView 转成页坐标构建映射。合成原映射与新映射的逆，已有画布仅因视图缩放时不重复改写原绘图。失配时只读提示。释放离屏视图，保留未提交变更。
-- [ ] **2.5 实现两模式与笔触。** 选文时关闭覆盖层命中。书写时仅收 Pencil，禁画布自滚动，保留 PDFView 滚动缩放。用原生 PKInkingTool 的铅笔和普通笔呈现，压感、倾角和方向交给 PencilKit，不手绘等宽折线。可移开的工具条有四色、整笔橡皮、当前页撤销和重做。越界由起笔页裁切并提示，空白间隙不创建页。后续任务接入选文动作与套索。
-- [ ] **2.6 连接笔身操作。** 在 ReaderController 挂一个 UIPencilInteraction，卸载时解除。每次 `pencilInteraction(_:didReceiveTap:)` 读取 `preferredTapAction` 并按技术设计的偏好表更新唯一工具状态。关闭、未知和系统快捷指令无 App 动作。按系统偏好和 Pencil 悬停事件预览落点，离开即清除，预览不进绘图历史。
+- [x] **2.2 补双击策略测试。** `testEraserRoundTripRestoresBluePencil` 从蓝色铅笔切整笔橡皮再回蓝笔。`testPreviousReturnsToSelection` 验证选文与书写互切，无历史不猜。`testBusyOrDisabledDoesNothing` 覆盖正在写、选文待确认、套索、编辑输入框、失焦、关闭与系统快捷指令。`testPaletteOnlyTogglesOnePanel` 验证相应偏好仅打开或收起一个面板。
+- [x] **2.3 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/PageGeometryTests -only-testing:VibeReadingTests/InkSessionTests -only-testing:VibeReadingTests/PencilToolPolicyTests` 应在换向、越界、旧令牌或双击策略断言失败。
+- [x] **2.4 实现逐页覆盖。** ReaderController 强持有 provider 并在设置 PDF 文件前注册。每页提供透明容器和画布，布局稳定后由三个不共线的局部点经 PDFView 转成页坐标构建映射。合成原映射与新映射的逆，已有画布仅因视图缩放时不重复改写原绘图。失配时只读提示。释放离屏视图，保留未提交变更。
+- [x] **2.5 实现两模式与笔触。** 选文时关闭覆盖层命中。书写时仅收 Pencil，禁画布自滚动，保留 PDFView 滚动缩放。用原生 PKInkingTool 的铅笔和普通笔呈现，压感、倾角和方向交给 PencilKit，不手绘等宽折线。可移开的工具条有四色、整笔橡皮、当前页撤销和重做。越界由起笔页裁切并提示，空白间隙不创建页。后续任务接入选文动作与套索。
+- [x] **2.6 连接笔身操作。** 在 ReaderController 挂一个 UIPencilInteraction，卸载时解除。每次 `pencilInteraction(_:didReceiveTap:)` 读取 `preferredTapAction` 并按技术设计的偏好表更新唯一工具状态。关闭、未知和系统快捷指令无 App 动作。按系统偏好和 Pencil 悬停事件预览落点，离开即清除，预览不进绘图历史。
 - [ ] **2.7 复跑 2.3 至通过。** 用合成页加载已知 PKDrawing，观察双指缩放和旋转后参照点。真机可用时先做走查 A2–A4 与 C1–C3 已接入部分，记录一次双击的实际切换数。重开留给任务 3。
-- [ ] **2.8 提交。** `feat(ink): 支持原页压感倾斜书写和按系统偏好双击换工具`。
+- [x] **2.8 提交。** `feat(ink): 支持原页压感倾斜书写和按系统偏好双击换工具`。
 
 ### Task 3 · 确保最后一笔、阅读位置和模式可恢复
 
@@ -154,7 +156,7 @@ XCTAssertLessThanOrEqual(hypot(restored.x - p.x, restored.y - p.y), 0.5)
 - 输入 PageKey、InkPage 与 `ReaderRecord`。后者保存版本、修订号、`ReadingPosition(pageIndex: Int, pagePoint: CGPoint, fitRatio: CGFloat)`、模式、笔种和颜色，后续任务以兼容默认值增补 cards 和面板状态。
 - `actor ReaderStore` 提供 `loadInk(_ key: PageKey) throws -> InkPage?`、`saveInk(_ page: InkPage, for key: PageKey) throws -> Bool`、`loadRecord(_ bookID: String) throws -> ReaderRecord?`、`saveRecord(_ record: ReaderRecord, for bookID: String) throws -> Bool`。跨 actor 调用用 await。未找到返回 nil，拒绝旧版本返回 false，损坏或 I/O 失败抛错。注入文件写入函数模拟磁盘错误。
 
-- [ ] **3.1 写失败测试。** 下段为 `testOldWriteCannotWin`，两份 InkPage 由测试工厂为同页生成，修订号分别为 4 和 3。用全新实例回读，避免只检查内存。
+- [x] **3.1 写失败测试。** 下段为 `testOldWriteCannotWin`，两份 InkPage 由测试工厂为同页生成，修订号分别为 4 和 3。用全新实例回读，避免只检查内存。
 
 ```swift
 let accepted = try await store.saveInk(newer, for: key)
@@ -166,13 +168,13 @@ XCTAssertEqual(disk?.revision, 4)
 XCTAssertEqual(disk?.drawingData, newer.drawingData)
 ```
 
-- [ ] **3.2 加入故障与恢复测试。** `testEndBeforeDrawingChange` 顺序触发抬笔、离屏、延迟变更、重新挂载，断言末笔存在且只写原页。`testEmptyDrawingAfterErase` 断言擦除后重开为零笔。`testFailedWriteAndRetry` 注入首次失败，旧文件可读、内存仍脏，重试后恢复新值。`testDamagedDataNeverOverwritten` 断言坏数据和未知版本不被空状态替换。`testRestoreAtDifferentWidth` 断言页号相同、页内参照点未改变、比例受限且侧栏开合不重载 PDF。
-- [ ] **3.3 验证笔触再跑红灯。** 在 ReaderRestorationTests 加入 `testPencilAttributesSurviveLateUpdate`，构造四个不同压力、倾角、方向的 PKStrokePoint，其中一个方位角取 3.72 rad。先写估计版，再投递抬笔后的最终版，重开核对控制点个数、墨水、颜色、压力、倾角和方向。方向按整圈差值比较，见技术设计。运行 `run_vibe_reader_tests -only-testing:VibeReadingTests/ReaderStoreTests -only-testing:VibeReadingTests/ReaderRestorationTests`，预期新实例恢复或迟到写入断言失败。
-- [ ] **3.4 实现文件层。** 读写技术设计中四种文件。按书、页和文件种类独立编号，首次读盘初始化修订号。同一 actor 内完成校验与原子替换，中间无可重入的 await。写入失败的最新修订保留待重试，旧任务不能覆盖。非空存档解码失败显示只读错误。
-- [ ] **3.5 连接绘图和生命周期。** 变更回调立即抓取 PKDrawing 快照，序列化和 I/O 在主线程外排队。抬笔时不能直接丢掉委托。若同一页在末笔回调到达前重新显示，复用该页未结束的画布和令牌，不能先挂载空画布。完全卸载后才换代。离屏、换书、后台刷新，写入确认后才标记已保存。加载完成回调核对书、页、令牌和修订号。程序恢复不生成新编辑。仅保留可见页、待写入页及当前工具需要的画布。
-- [ ] **3.6 保存和恢复视口。** 在页变更、缩放及滚动稳定后按页上缘采样。用公开的可见页或滚动结束监测补足同一页内的位移，300 ms 合并写入，后台立即刷新。记录相对适宽倍率并在新视口恢复位置。模式或侧栏切换等当前笔画完成。失败显示「未保存，重试」并保留当前书。
+- [x] **3.2 加入故障与恢复测试。** `testEndBeforeDrawingChange` 顺序触发抬笔、离屏、延迟变更、重新挂载，断言末笔存在且只写原页。`testEmptyDrawingAfterErase` 断言擦除后重开为零笔。`testFailedWriteAndRetry` 注入首次失败，旧文件可读、内存仍脏，重试后恢复新值。`testDamagedDataNeverOverwritten` 断言坏数据和未知版本不被空状态替换。`testRestoreAtDifferentWidth` 断言页号相同、页内参照点未改变、比例受限且侧栏开合不重载 PDF。
+- [x] **3.3 验证笔触再跑红灯。** 在 ReaderRestorationTests 加入 `testPencilAttributesSurviveLateUpdate`，构造四个不同压力、倾角、方向的 PKStrokePoint，其中一个方位角取 3.72 rad。先写估计版，再投递抬笔后的最终版，重开核对控制点个数、墨水、颜色、压力、倾角和方向。方向按整圈差值比较，见技术设计。运行 `run_vibe_reader_tests -only-testing:VibeReadingTests/ReaderStoreTests -only-testing:VibeReadingTests/ReaderRestorationTests`，预期新实例恢复或迟到写入断言失败。
+- [x] **3.4 实现文件层。** 读写技术设计中四种文件。按书、页和文件种类独立编号，首次读盘初始化修订号。同一 actor 内完成校验与原子替换，中间无可重入的 await。写入失败的最新修订保留待重试，旧任务不能覆盖。非空存档解码失败显示只读错误。
+- [x] **3.5 连接绘图和生命周期。** 变更回调立即抓取 PKDrawing 快照，序列化和 I/O 在主线程外排队。抬笔时不能直接丢掉委托。若同一页在末笔回调到达前重新显示，复用该页未结束的画布和令牌，不能先挂载空画布。完全卸载后才换代。离屏、换书、后台刷新，写入确认后才标记已保存。加载完成回调核对书、页、令牌和修订号。程序恢复不生成新编辑。仅保留可见页、待写入页及当前工具需要的画布。
+- [x] **3.6 保存和恢复视口。** 在页变更、缩放及滚动稳定后按页上缘采样。用公开的可见页或滚动结束监测补足同一页内的位移，300 ms 合并写入，后台立即刷新。记录相对适宽倍率并在新视口恢复位置。模式或侧栏切换等当前笔画完成。失败显示「未保存，重试」并保留当前书。
 - [ ] **3.7 复跑 3.3 与前序测试。** `run_vibe_reader_tests -only-testing:VibeReadingTests` 应全绿。在真机执行[走查 A1–A5 和 C1–C3 已接入部分](2026-12-15-ipad-reader-field-check.md)。发现错位、串页、丢笔先补回归和修正。设备缺席仍可做独立测试，记录未验证，不能据模拟器宣布通过。
-- [ ] **3.8 提交。** `feat(storage): 恢复原始墨迹与阅读位置并防止过期写入`。
+- [x] **3.8 提交。** `feat(storage): 恢复原始墨迹与阅读位置并防止过期写入`。
 
 ### Task 4 · 选文后才出现动作，同一位置只留一张卡
 
@@ -187,7 +189,7 @@ XCTAssertEqual(disk?.drawingData, newer.drawingData)
 - `SelectionController.anchor(from: PDFSelection, in: PDFDocument, bookID: String) -> TextAnchor?`。输入只允许同一页；没有有效几何或范围返回 nil。
 - `PencilChoiceState.reduce(_ event: ChoiceEvent) -> ChoiceEffect` 接收手势 ID、单调时间、临时锚点、位置、可选的可靠压力及菜单矩形。状态依次为选文、展示菜单、预选、结束或取消。输出计时、更新预选、恢复拖选、保留选区或提交一次。用可手动推进的时钟测试，不让测试线程实际等待。
 
-- [ ] **4.1 写失败测试。** 在同一页生成两个同文不同范围的 anchor。加入 `testExplainBeforeMark` 与 `testOverlapStaysDistinct`，检查两种操作顺序和交叠范围。
+- [x] **4.1 写失败测试。** 在同一页生成两个同文不同范围的 anchor。加入 `testExplainBeforeMark` 与 `testOverlapStaysDistinct`，检查两种操作顺序和交叠范围。
 
 ```swift
 var cards = ChapterCards()
@@ -197,15 +199,15 @@ XCTAssertNotEqual(cards.upsert(second, action: .mark(.yellow)), id)
 XCTAssertEqual(cards.items.count, 2)
 ```
 
-- [ ] **4.2 补输入边界。** `testCancelHasNoEffects` 断言未确认、点空白或切至书写时无新高亮、卡片、请求。`testBrokenIdentifierKeepsLineRects` 用两个同基线但文字层拆开的片段，保留原文并置核对标志。`testCrossPageAndMissingText` 断言跨页拖动保留起页有效范围，纯图片不造引文。`testAnchorRoundTripOnRotatedCrop` 校验位置经缩放还原，错配只定位旧矩形。
-- [ ] **4.3 先测快捷选择。** `testStillTipOpensWithoutMove` 在无压力且没有新触点时推进至 349 和 350 ms，分别断言隐藏和出现。`testRelativeForceOnlyOpensMenu` 检查压差 0.14、0.16 与 79、80 ms 边界，初始重压、估计值、预测值、恒定压力都不能单独触发。菜单出现时尚未提交。
-- [ ] **4.4 补取消和命中测试。** `testLiftOverLastTargetCommitsOnce` 复现进入标记、移动到解释、松笔、重复结束，断言同一锚点仅一次解释。`testOutsideLiftKeepsSelection` 验证滑出不提交。`testResumeDragResetsDwell` 验证慢拖继续选文。`testStaleTimersAndLateForceIgnored` 覆盖旋转、翻页、切书、切模式、取消后出现新选区。`testNoRoomUsesTap` 保证按钮不压在笔尖上。书写与套索事件不进入这套逻辑。
-- [ ] **4.5 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/SelectionControllerTests -only-testing:VibeReadingTests/ChapterCardsTests -only-testing:VibeReadingTests/PencilChoiceStateTests`，预期重复建卡、错误合并、菜单时序或误提交断言失败。
-- [ ] **4.6 连接选文。** Pencil 手势限定触点类型，手指长按辅助选文。点词走 selectionForWord，拖选走起止点选取，端点可调。临时选区使用单套菜单和拖柄，避免叠出系统菜单。用 PDFSelection 的页内范围、selectionsByLine 与 bounds 提取锚点。相同基线被分段、文字与范围回读冲突则显示「请核对原文」，不重写符号。
-- [ ] **4.7 接入[图 1b 滑选](../../design/2026-12-15/ipad-reader-p1/01b-pencil-action.png)。** 在有效选区延迟 350 ms 或可靠压力比本次基准高 0.15 达 80 ms 时显示菜单，移动超过 6 pt 重计。一次触点由同一个识别器跟踪。菜单在阅读区以至少 44 pt 的独立目标命中，随手势高亮。只有在目标内抬笔才能提交。无空间或直接抬笔显示点按菜单。失焦等取消路径同步清除计时和令牌。阈值集中在一处，按 C4、C5 调整。
-- [ ] **4.8 存卡和回看。** 点按和滑选经同一入口按键复用原卡并原子写入 ReaderRecord。按页、位置、稳定 ID 排序。列表按本章过滤，点原文箭头定位。已标记色绘制在独立层，不修改源 PDF。点击已有高亮可换色或打开相同卡。解释先进入对应卡片，下一任务补全对话。自此所有卡片、视口和草稿写入都通过同一个 ReaderSession 的最新记录生成下一修订，禁止异步操作拿过期整份记录回写。
+- [x] **4.2 补输入边界。** `testCancelHasNoEffects` 断言未确认、点空白或切至书写时无新高亮、卡片、请求。`testBrokenIdentifierKeepsLineRects` 用两个同基线但文字层拆开的片段，保留原文并置核对标志。`testCrossPageAndMissingText` 断言跨页拖动保留起页有效范围，纯图片不造引文。`testAnchorRoundTripOnRotatedCrop` 校验位置经缩放还原，错配只定位旧矩形。
+- [x] **4.3 先测快捷选择。** `testStillTipOpensWithoutMove` 在无压力且没有新触点时推进至 349 和 350 ms，分别断言隐藏和出现。`testRelativeForceOnlyOpensMenu` 检查压差 0.14、0.16 与 79、80 ms 边界，初始重压、估计值、预测值、恒定压力都不能单独触发。菜单出现时尚未提交。
+- [x] **4.4 补取消和命中测试。** `testLiftOverLastTargetCommitsOnce` 复现进入标记、移动到解释、松笔、重复结束，断言同一锚点仅一次解释。`testOutsideLiftKeepsSelection` 验证滑出不提交。`testResumeDragResetsDwell` 验证慢拖继续选文。`testStaleTimersAndLateForceIgnored` 覆盖旋转、翻页、切书、切模式、取消后出现新选区。`testNoRoomUsesTap` 保证按钮不压在笔尖上。书写与套索事件不进入这套逻辑。
+- [x] **4.5 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/SelectionControllerTests -only-testing:VibeReadingTests/ChapterCardsTests -only-testing:VibeReadingTests/PencilChoiceStateTests`，预期重复建卡、错误合并、菜单时序或误提交断言失败。
+- [x] **4.6 连接选文。** Pencil 手势限定触点类型，手指长按辅助选文。点词走 selectionForWord，拖选走起止点选取，端点可调。临时选区使用单套菜单和拖柄，避免叠出系统菜单。用 PDFSelection 的页内范围、selectionsByLine 与 bounds 提取锚点。相同基线被分段、文字与范围回读冲突则显示「请核对原文」，不重写符号。
+- [x] **4.7 接入[图 1b 滑选](../../design/2026-12-15/ipad-reader-p1/01b-pencil-action.png)。** 在有效选区延迟 350 ms 或可靠压力比本次基准高 0.15 达 80 ms 时显示菜单，移动超过 6 pt 重计。一次触点由同一个识别器跟踪。菜单在阅读区以至少 44 pt 的独立目标命中，随手势高亮。只有在目标内抬笔才能提交。无空间或直接抬笔显示点按菜单。失焦等取消路径同步清除计时和令牌。阈值集中在一处，按 C4、C5 调整。
+- [x] **4.8 存卡和回看。** 点按和滑选经同一入口按键复用原卡并原子写入 ReaderRecord。按页、位置、稳定 ID 排序。列表按本章过滤，点原文箭头定位。已标记色绘制在独立层，不修改源 PDF。点击已有高亮可换色或打开相同卡。解释先进入对应卡片，下一任务补全对话。自此所有卡片、视口和草稿写入都通过同一个 ReaderSession 的最新记录生成下一修订，禁止异步操作拿过期整份记录回写。
 - [ ] **4.9 复跑 4.5 至通过。** 手查图一、图 1b、B2 和 C3–C6 的选文部分。两处 stride 各能回到对应位置。读取任务 3 的旧存档时默认空集合且墨迹不丢。
-- [ ] **4.10 提交。** `feat(cards): 支持一次落笔选文并在同卡标记或打开解释`。
+- [x] **4.10 提交。** `feat(cards): 支持一次落笔选文并在同卡标记或打开解释`。
 
 ### Task 5 · 在原卡展开和收起模拟对话
 
@@ -218,7 +220,7 @@ XCTAssertEqual(cards.items.count, 2)
 - 使用任务 4 返回的 UUID。`ExplanationRequest` 含 `bookID: String`、`cardID: UUID`、`requestID: UUID`、引文和可选问题。`ExplanationProviding.reply(to: ExplanationRequest) async throws -> String` 只有本地实现与可控制返回顺序的测试替身。
 - `CardConversation` 保存 messages、draft 和 pendingID。主线程 `ReaderSession.openExplanation(cardID: UUID)`、`sendFollowUp(cardID: UUID)`、`closeConversation()` 切换 `Sidebar.cards` 与 `Sidebar.conversation(UUID)`。回复由书、卡、请求三重匹配写入。
 
-- [ ] **5.1 写失败测试。** `testReplyWhileOtherCardIsOpen` 用手动恢复的异步替身，依次打开 A、重复点击 A、保留 A 草稿、收起、打开 B、最后让 A 成功。检查 A 请求仅一次、B 不受影响。
+- [x] **5.1 写失败测试。** `testReplyWhileOtherCardIsOpen` 用手动恢复的异步替身，依次打开 A、重复点击 A、保留 A 草稿、收起、打开 B、最后让 A 成功。检查 A 请求仅一次、B 不受影响。
 
 ```swift
 XCTAssertEqual(requestsForA.count, 1)
@@ -228,12 +230,12 @@ XCTAssertEqual(aConversation.messages.last?.text, "A 的模拟解释")
 XCTAssertTrue(bConversation.messages.isEmpty)
 ```
 
-- [ ] **5.2 写失败分支。** `testPencilPreviewMakesNoRequest` 分别输入预选、滑出、取消、一次有效抬笔和重复结束，断言请求累计数依次为 0、0、0、1、1。`testRetryDoesNotDuplicateQuestion` 断言失败后重试只替换请求标识，旧结果忽略，用户问题只有一条。`testRestoreUnsentDraft` 从磁盘恢复历史、草稿与列表位置，未完成请求改为可重试，不自动发起。`testUnsupportedExcerptIsExplicit` 断言陌生引文显示「此选段暂无模拟解释」。`testLateReplyPreservesNewPosition` 检查向后翻两页再收到上一卡的回答，重开后仍停在新位置。
-- [ ] **5.3 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/CardConversationTests -only-testing:VibeReadingTests/LocalExplanationTests`，预期请求归属或草稿断言失败。
-- [ ] **5.4 写本地脚本。** 对自制样本中的 “The targets are shifted by one token.” 和示例章包含 “Figure 2.13” 的选文提供明确标注的教学例子。匹配「步长是 2 呢？」演示第二轮。将图二的 A、B、C、D 说明标为「举例」，代码里的 stride 可用「步长决定下一组从哪里开始」作为单独脚本。固定文案仅表示示例，不引用无依据的页码。未知问题不给伪造答案。无 URLSession 或远程 SDK。
-- [ ] **5.5 接入图二。** 面板替换列表，展示引用、「模拟解释」、「回到原文」、消息和输入框。记录列表首卡 ID、偏移与正文位置。收起恢复，主动翻页后不回跳；切书后原结果不得回写新书。草稿与已发送消息分开持久化。
+- [x] **5.2 写失败分支。** `testPencilPreviewMakesNoRequest` 分别输入预选、滑出、取消、一次有效抬笔和重复结束，断言请求累计数依次为 0、0、0、1、1。`testRetryDoesNotDuplicateQuestion` 断言失败后重试只替换请求标识，旧结果忽略，用户问题只有一条。`testRestoreUnsentDraft` 从磁盘恢复历史、草稿与列表位置，未完成请求改为可重试，不自动发起。`testUnsupportedExcerptIsExplicit` 断言陌生引文显示「此选段暂无模拟解释」。`testLateReplyPreservesNewPosition` 检查向后翻两页再收到上一卡的回答，重开后仍停在新位置。
+- [x] **5.3 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/CardConversationTests -only-testing:VibeReadingTests/LocalExplanationTests`，预期请求归属或草稿断言失败。
+- [x] **5.4 写本地脚本。** 对自制样本中的 “The targets are shifted by one token.” 和示例章包含 “Figure 2.13” 的选文提供明确标注的教学例子。匹配「步长是 2 呢？」演示第二轮。将图二的 A、B、C、D 说明标为「举例」，代码里的 stride 可用「步长决定下一组从哪里开始」作为单独脚本。固定文案仅表示示例，不引用无依据的页码。未知问题不给伪造答案。无 URLSession 或远程 SDK。
+- [x] **5.5 接入图二。** 面板替换列表，展示引用、「模拟解释」、「回到原文」、消息和输入框。记录列表首卡 ID、偏移与正文位置。收起恢复，主动翻页后不回跳；切书后原结果不得回写新书。草稿与已发送消息分开持久化。
 - [ ] **5.6 复跑 5.3 至通过。** 飞行或离线环境用本地文件执行 B1、B3、C4–C6，检查键盘收放不改写页内坐标、图一到图二再收起只新增一张卡。
-- [ ] **5.7 提交。** `feat(cards): 在原卡连续查看模拟解释并恢复历史和草稿`。
+- [x] **5.7 提交。** `feat(cards): 在原卡连续查看模拟解释并恢复历史和草稿`。
 
 ### Task 6 · 主动收录一组手写并可单独更新
 
@@ -247,8 +249,8 @@ XCTAssertTrue(bConversation.messages.isEmpty)
 - `InkAttachment` 含 id、PageKey、原页区域、PageGeometry 和选中笔迹的 Data。新增 `CardSource.ink(PageKey, CGRect)`。附件属于卡片副本，不保存指向整页绘图文件的共享可变引用。
 - `AttachmentEditor.applying(_ change: AttachmentChange, to cards: ChapterCards) throws -> ChapterCards` 返回待写入副本。动作是新建、追加到 cardID 或替换指定 cardID 与 attachmentID。替换保留原附件 ID，拒绝不存在的目标。写入成功才发布新集合。
 
-- [ ] **6.1 写失败测试。** `testWholeStrokesOnly` 构造一笔内部、一笔穿线、一笔变换后落在外部、一个内部点。断言只取第 0、3 笔。`testOffPageStrokeRejected` 断言越出页框的笔画不可暗中写入附件。`testCancelledLoopDoesNotMutate` 比较卡片数和原绘图。
-- [ ] **6.2 验证独立更新。** `testCopyKeepsPencilAttributes` 复用任务 3 的合成笔，按原始笔画复制，核对原始控制点、压力、倾角、方向、颜色和变换，确认命中测试的采样点未写回。`testTwoCardsShareNoMutableInk` 先分别提取到两张卡，再清空原页，仅更新第一张附件。另写 `testFailedReplaceKeepsPreviousValue`，注入文件写失败、确认前取消或目标已消失，原有两卡均不变。
+- [x] **6.1 写失败测试。** `testWholeStrokesOnly` 构造一笔内部、一笔穿线、一笔变换后落在外部、一个内部点。断言只取第 0、3 笔。`testOffPageStrokeRejected` 断言越出页框的笔画不可暗中写入附件。`testCancelledLoopDoesNotMutate` 比较卡片数和原绘图。
+- [x] **6.2 验证独立更新。** `testCopyKeepsPencilAttributes` 复用任务 3 的合成笔，按原始笔画复制，核对原始控制点、压力、倾角、方向、颜色和变换，确认命中测试的采样点未写回。`testTwoCardsShareNoMutableInk` 先分别提取到两张卡，再清空原页，仅更新第一张附件。另写 `testFailedReplaceKeepsPreviousValue`，注入文件写失败、确认前取消或目标已消失，原有两卡均不变。
 
 ```swift
 XCTAssertEqual(updatedA.id, originalA.id)
@@ -258,11 +260,11 @@ XCTAssertEqual(updatedB.attachments, originalB.attachments)
 XCTAssertEqual(sourceAfterErase.strokes.count, 0)
 ```
 
-- [ ] **6.3 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/StrokeSelectionTests -only-testing:VibeReadingTests/AttachmentEditorTests`，预期误选笔画、连带更改或错误覆盖断言失败。
-- [ ] **6.4 实现图三到图四。** 套索开启时禁用画布绘制，仅收一条 Pencil 轨迹。按设计的采样、变换与全包含规则高亮整笔，空选或取消回到原工具和颜色。用 `PKDrawing(strokes:)` 复制所选笔画，切勿把整页私密批注打包进副本。
-- [ ] **6.5 实现主动提取和更新。** 显示「生成卡片」「加入已有卡片」「取消」，选已有卡后对有附件的卡再提供追加或指定「更新到卡片」预览。确认前不发布变更。保存后回到原位置，原墨迹继续可编辑，卡片可跳到手写区域。失败保留预览和原始附件，允许重试。
+- [x] **6.3 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/StrokeSelectionTests -only-testing:VibeReadingTests/AttachmentEditorTests`，预期误选笔画、连带更改或错误覆盖断言失败。
+- [x] **6.4 实现图三到图四。** 套索开启时禁用画布绘制，仅收一条 Pencil 轨迹。按设计的采样、变换与全包含规则高亮整笔，空选或取消回到原工具和颜色。用 `PKDrawing(strokes:)` 复制所选笔画，切勿把整页私密批注打包进副本。
+- [x] **6.5 实现主动提取和更新。** 显示「生成卡片」「加入已有卡片」「取消」，选已有卡后对有附件的卡再提供追加或指定「更新到卡片」预览。确认前不发布变更。保存后回到原位置，原墨迹继续可编辑，卡片可跳到手写区域。失败保留预览和原始附件，允许重试。
 - [ ] **6.6 复跑 6.3 至通过。** 在真机执行 B4、C3 的套索部分与 C7，核对同一页未选中的私人笔迹不出现在任何卡片副本。检查从卡片跳回已擦除原迹的位置。
-- [ ] **6.7 提交。** `feat(ink): 仅提取所选手写并独立更新指定附件`。
+- [x] **6.7 提交。** `feat(ink): 仅提取所选手写并独立更新指定附件`。
 
 ### Task 7 · 回归整章流程，记录真机证据
 
@@ -275,15 +277,15 @@ XCTAssertEqual(sourceAfterErase.strokes.count, 0)
 - Debug 使用启动参数 `-vr-fixture fresh` 创建隔离的自制 PDF 和已存卡片，`-vr-fixture resume` 从同一测试目录重开。禁止读取、重置任何真实书籍。Release 不包含入口。自动化通过稳定标识操作界面，Pencil 与手掌由真机验证。
 - 新增 VibeReadingUITests target、宿主 VibeReading 和 scheme test action。单测以任务 1–6 的真实存储和模拟服务跑一次完整跨次流程。
 
-- [ ] **7.1 写失败测试。** 单测 `testResumeAcrossChapterBoundary` 读到第 2 章、存两张卡和一页墨迹，释放会话重开，跳至第 3 章再回来。断言页码、卡片 ID、草稿、颜色和笔迹均保持。UI 用 `testCardDraftSurvivesRelaunch` 测已有卡展开、收起与重开。不要模拟 Apple Pencil。
+- [x] **7.1 写失败测试。** 单测 `testResumeAcrossChapterBoundary` 读到第 2 章、存两张卡和一页墨迹，释放会话重开，跳至第 3 章再回来。断言页码、卡片 ID、草稿、颜色和笔迹均保持。UI 用 `testCardDraftSurvivesRelaunch` 测已有卡展开、收起与重开。不要模拟 Apple Pencil。
 
 ```swift
 let app = XCUIApplication()
 app.launchArguments = ["-vr-fixture", "fresh"]
 app.launch()
 app.buttons["card.sample"].tap()
-XCTAssertTrue(app.staticTexts["模拟解释"].waitForExistence(timeout: 3))
-let input = app.textViews["chat.draft"]
+XCTAssertTrue(app.staticTexts["chat.local"].waitForExistence(timeout: 3))
+let input = app.textFields["chat.draft"]
 input.tap()
 input.typeText("stride 2")
 app.buttons["chat.back"].tap()
@@ -292,12 +294,12 @@ app.terminate()
 app.launchArguments = ["-vr-fixture", "resume"]
 app.launch()
 app.buttons["card.sample"].tap()
-XCTAssertEqual(app.textViews["chat.draft"].value as? String, "stride 2")
+XCTAssertEqual(app.textFields["chat.draft"].value as? String, "stride 2")
 ```
 
-- [ ] **7.2 跑红灯。** 新增两类测试和 target 后运行 `run_vibe_reader_tests -only-testing:VibeReadingTests/ReaderJourneyTests -only-testing:VibeReadingUITests/ReaderJourneyTests`。读档行为或界面断言应失败，找不到 scheme 不算测试。
-- [ ] **7.3 补齐可测入口。** 只在 Debug 构建允许测试数据根目录和合成页。让用户可见的「已保存」只在本次草稿及卡片最新修订得到确认后出现，未保存时不可命中成功标识。补齐各控件的无障碍标识和中文标签，确保测试不依赖屏幕坐标。
-- [ ] **7.4 全量复跑。** `run_vibe_reader_tests`，确认单测和 UI 两个套件均实际执行并通过。运行下列无签名构建后检查 Release 包内没有示例书、真实书、测试入口或密钥。
+- [x] **7.2 跑红灯。** 新增两类测试和 target 后运行 `run_vibe_reader_tests -only-testing:VibeReadingTests/ReaderJourneyTests -only-testing:VibeReadingUITests/ReaderJourneyTests`。读档行为或界面断言应失败，找不到 scheme 不算测试。
+- [x] **7.3 补齐可测入口。** 只在 Debug 构建允许测试数据根目录和合成页。让用户可见的「已保存」只在本次草稿及卡片最新修订得到确认后出现，未保存时不可命中成功标识。补齐各控件的无障碍标识和中文标签，确保测试不依赖屏幕坐标。
+- [x] **7.4 全量复跑。** `run_vibe_reader_tests`，确认单测和 UI 两个套件均实际执行并通过。运行下列无签名构建后检查 Release 包内没有示例书、真实书、测试入口或密钥。
 
 ```sh
 xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading \
@@ -306,7 +308,7 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading \
 ```
 
 - [ ] **7.5 真机运行。** 任务 2、3 也用本步骤。运行 `xcrun devicectl list devices`，确认真机可用。用 Xcode 打开生成工程，选已授权的本地签名配置、对应 iPad 和 Debug scheme，再运行。真机从「文件」选择本地样本，不把原书打进 App。新手观察安排在快捷手势教学之前。完成 A1–A5、B1–B6、C1–C7，按实际设备与笔分开记录。第二代需兼容的 iPad，当前 Air（M3）只可验收 Pro 或 USB-C 款。未连接笔、设备不可用、签名或招募未就绪时分别记阻塞，不能代填通过。
-- [ ] **7.6 交付。** 项目状态记录提交、命令、测试计数、真机与笔型、双击偏好、滑选与普通点按的落笔次数和用时、误触次数、最大漂移、恢复和新手观察结果，明确已测和未测。失败先定位、补直接回归、修复再复测。执行 `git diff --check`，仅提交本项工程和测试变动，状态文件保留既有交接内容。提交 `test(reader): 覆盖整章跨次阅读与卡片草稿恢复`。
+- [x] **7.6 交付。** 项目状态记录提交、命令、测试计数、真机与笔型、双击偏好、滑选与普通点按的落笔次数和用时、误触次数、最大漂移、恢复和新手观察结果，明确已测和未测。失败先定位、补直接回归、修复再复测。执行 `git diff --check`，仅提交本项工程和测试变动，状态文件保留既有交接内容。提交 `test(reader): 覆盖整章跨次阅读与卡片草稿恢复`。
 
 ## 交接判断
 

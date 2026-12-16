@@ -51,6 +51,11 @@ final class ReaderSession {
     var message: String?
     var saveFailed = false
     var saving = false
+    var inkSaving = false
+    var canReportSaved: Bool {
+        book != nil && record.revision > 0 && !busy && !readOnly && !saving && !saveFailed &&
+        !inkSaving && !attachmentSaving && tools.activity != .drawing
+    }
     var chapter: Chapter? { book?.chapters.first { $0.pages.contains(page) } }
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var delay: Task<Void, Never>?
@@ -64,6 +69,7 @@ final class ReaderSession {
         library = BookLibrary(root: root)
         store = ReaderStore(root: root, write: writer)
         ink = InkSession(store:store)
+        ink.writeProgress = { [weak self] in self?.inkSaving = $0 }
         ink.writeResult = { [weak self] success in
             if !success { self?.saveFailed = true }
         }

@@ -2,13 +2,48 @@
 
 面向新手的 AI 阅读 App：阅读完整章节，通过标记、选段解释和手写形成理解，再到独立的「输出」空间用自己的话讲清楚。
 
-首发平台为 **iPad App**，优先验证手写笔体验。已完成第一阶段阅读原型的技术选型、静态预览和开发计划，尚无 App 工程。
+首发平台为 **iPad**，优先验证手写笔体验。[第一阶段原型](ios/project.yml)已可运行。开发路线和验收条件见 [7 条 GitHub Issue](https://github.com/anbulang/vibe-reading/issues)。模拟器、实笔及新手观察的进度分别记录在[项目状态](PROJECT_STATUS.md)。
 
 ## 第一阶段 · iPad 阅读原型
 
 [六张预览](docs/design/2026-12-15/ipad-reader-p1/README.md) · [Apple Pencil 操作图](docs/design/2026-12-15/ipad-reader-p1/Vibe-Reading-Apple-Pencil-Guide.pdf) · [技术选型](docs/superpowers/specs/2026-12-15-ipad-reader-prototype-design.md) · [开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md) · [真机走查](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)
 
-首轮用一份本地 PDF 验证完整章节、原页书写、同卡模拟解释、手写提取和重开恢复。重点验证 Apple Pencil 第二代的压感、倾斜、双击与一次落笔选文后滑选。真实 AI、脑图和「输出」继续按产品规格分阶段推进。
+从「文件」打开一份可复制文字的本地 PDF。标题菜单可切换章节和文件。能识别的一级书签用作分章依据，缺少有效书签时保留整本连续阅读。
+
+- **选文**　用笔点词或拖选，也可用手指长按。松开后点「标记」或「解释」。同一选段复用一张卡。解释在本机按样例模拟，草稿和历史保留在卡内。
+- **书写**　切换到书写后用笔落墨，手指滚动和缩放。再次点击画笔可换笔种。套索圈住整笔后可生成卡片、追加或在对比后更新指定附件。擦掉原迹不会删除卡片副本。
+- **保存**　原文件不变，应用内副本、页笔迹、卡片及阅读位置存于本机。「未保存」时先重试，确认成功后再换书。删除 App 可能丢失本地记录。
+
+停笔或轻加压后滑向按钮、压感、倾斜、笔身双击和手掌防误触待兼容设备实测。真实 AI、EPUB、网页导入、脑图和「输出」列在后续阶段。
+
+## 本地运行
+
+需要 Xcode、XcodeGen 和 iPad 模拟器。原型采用 Swift 6，最低部署目标为 iPadOS 18。应用仅使用系统框架。工程由 [project.yml](ios/project.yml) 生成，新增或移除源文件后重新生成。
+
+```sh
+xcodegen generate --spec ios/project.yml
+open ios/VibeReading.xcodeproj
+```
+
+在 Xcode 中选择 `VibeReading` 和 iPad 模拟器运行。默认进入本地书库。调试时可在启动参数中添加 `-vr-fixture fresh`，用隔离目录新建三章五页的样例与一张高亮卡。改为 `-vr-fixture resume` 可重开同一份样例。移除参数即可回到普通书库。调试样例不会进入 Release。
+
+从仓库根目录运行全套测试。若本机没有同名模拟器，请用 `xcrun simctl list devices available` 查到的 iPad 名称和系统版本替换目标。
+
+```sh
+xcodegen generate --spec ios/project.yml
+xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading \
+  -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M4),OS=27.2' \
+  -derivedDataPath "$PWD/ios/.build/DerivedData" -jobs 2 \
+  -parallel-testing-enabled NO -collect-test-diagnostics never test
+```
+
+无签名设备构建只验证编译和打包。真机运行需要已授权的签名配置和兼容的笔，按[走查单](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)分别记录。
+
+```sh
+xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -derivedDataPath "$PWD/ios/.build/ReleaseCheck" -jobs 2 CODE_SIGNING_ALLOWED=NO build
+```
 
 ## 从这里开始
 

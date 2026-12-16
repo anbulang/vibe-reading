@@ -40,11 +40,11 @@ struct LocalExplanation: ExplanationProviding {
             guard ["步长是2呢", "步长为2呢", "步长是2", "步长为2"].contains(compact) else {
                 return "这个问题暂无模拟解答"
             }
-            return "步长为 2 时，窗口向前移动两个位置。\n\n举例，上一组从 A 开始，下一组就从 C 开始，首个预测目标是 D。"
+            return "窗口向前移动两个位置。\n举例，步长为 2 时，从 A 移到 C，首个预测目标变为 D。"
         }
         switch script {
         case .window:
-            return "每个位置都要预测下一个词元。把目标向后错开一位，就能一一对应。\n\n举例，输入是 A、B、C、D，目标就是 B、C、D、E。"
+            return "每个位置都要预测下一个词元。\n举例，输入 A、B、C、D，对应的目标就是 B、C、D、E。"
         case .stride:
             return "步长决定下一组从哪里开始。举例，步长为 1 时，窗口每次向前移动一个词元。"
         }

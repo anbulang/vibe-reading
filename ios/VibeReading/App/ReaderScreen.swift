@@ -3,7 +3,11 @@ import UniformTypeIdentifiers
 
 struct ReaderScreen: View {
     @Environment(\.scenePhase) private var phase
+    #if DEBUG
+    @State private var session = ReaderSession(root: DebugFixture.current?.root ?? BookLibrary.defaultRoot)
+    #else
     @State private var session = ReaderSession()
+    #endif
     @State private var choosingBook = false
 
     var body: some View {
@@ -50,7 +54,12 @@ struct ReaderScreen: View {
             if !open && session.activeCardID != nil { session.closeConversation() }
             session.syncPreferences()
         }
-        .task { await session.restore() }
+        .task {
+            #if DEBUG
+            if let fixture = DebugFixture.current { await fixture.prepare(session); return }
+            #endif
+            await session.restore()
+        }
         .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
             switch result {
             case .success(let url): Task { await session.load(url) }
@@ -109,19 +118,25 @@ struct ReaderScreen: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "book").font(.title2)
+                    Image(systemName: "book").font(.title2).foregroundStyle(Color.accentColor)
                     if !compact {
                         Text("Vibe Reading").font(.headline)
                         Divider().frame(height: 22).padding(.horizontal, 6)
+                    }
+                    Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(.secondary)
+                    if !compact {
                         Text(session.chapter?.title ?? book.title).lineLimit(1).frame(maxWidth: 320, alignment: .leading)
                     }
-                    Image(systemName: "chevron.down").font(.footnote.bold())
                 }
-                .foregroundStyle(.primary).frame(minHeight: 44)
+                .foregroundStyle(Color(uiColor: .label)).frame(minHeight: 44)
             }
             .accessibilityLabel("目录与文件")
             .accessibilityIdentifier("book.chapters")
             Spacer(minLength: 4)
+            if session.canReportSaved {
+                Text("已保存").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("reader.saved")
+            }
             modePicker(compact: compact)
             if !compact {
                 Text("\(session.page + 1) / \(book.pageCount)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
@@ -182,7 +197,7 @@ struct ReaderScreen: View {
                     CardList(session: session, wide: wide)
                         .frame(width: width)
                         .background(Color(uiColor: .secondarySystemBackground))
-                        .overlay(alignment: .leading) { Divider() }
+                        .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5) }
                 }
             }
         }

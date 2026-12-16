@@ -21,7 +21,7 @@ struct ConversationPane: View {
                 } label: {
                     Label("本章卡片", systemImage: "chevron.left").frame(minHeight: 44)
                 }
-                .accessibilityIdentifier("chat.close")
+                .accessibilityIdentifier("chat.back")
                 Spacer()
                 Text("模拟解释").font(.caption.weight(.medium))
                     .foregroundStyle(.tint).padding(.horizontal, 10).padding(.vertical, 5)
@@ -116,7 +116,10 @@ struct ConversationPane: View {
             .lineLimit(1...4).textFieldStyle(.plain)
             .padding(.leading, 15).padding(.vertical, 12)
             .accessibilityIdentifier("chat.draft")
-            Button { session.sendFollowUp(cardID: card.id) } label: {
+            Button {
+                session.sendFollowUp(cardID: card.id)
+                editing = false
+            } label: {
                 Image(systemName: "arrow.up.circle.fill").font(.system(size: 29))
                     .frame(width: 48, height: 48)
             }

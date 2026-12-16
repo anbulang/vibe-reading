@@ -74,6 +74,14 @@ struct CardList: View {
         if let first = firstVisible { session.rememberList(top: first, offset: scrollOffset) }
     }
 
+    private func cardIdentifier(_ card: ReadingCard) -> String {
+        #if DEBUG
+        if DebugFixture.current != nil, card.source.page.index == 0,
+           card.source.text?.quote == "The targets are shifted by one token." { return "card.sample" }
+        #endif
+        return "card." + card.id.uuidString
+    }
+
     private func row(_ card: ReadingCard) -> some View {
         let tint = Color(uiColor: card.highlight?.color ?? .systemBlue)
         return VStack(alignment: .leading, spacing: 8) {
@@ -99,7 +107,7 @@ struct CardList: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("card." + card.id.uuidString)
+            .accessibilityIdentifier(cardIdentifier(card))
             CardAttachments(session: session, card: card, wide: wide)
             if card.source.text?.needsReview == true {
                 Label("请核对原文", systemImage: "text.magnifyingglass").font(.caption).foregroundStyle(.orange)

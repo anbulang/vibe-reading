@@ -21,6 +21,7 @@ extension InkColor {
 }
 
 struct InkPalette: View {
+    static let gripSymbol = "circle.grid.3x3.fill"
     @Bindable var session: ReaderSession
     @State private var resting = CGSize.zero
     @GestureState private var dragging = CGSize.zero
@@ -52,9 +53,9 @@ struct InkPalette: View {
 
     private func row(compact: Bool) -> some View {
         HStack(spacing: 0) {
-            Image(systemName: "circle.grid.2x3.fill")
+            Image(systemName: Self.gripSymbol)
                 .font(.caption).foregroundStyle(.secondary)
-                .frame(width: 27,height: 44).contentShape(Rectangle())
+                .frame(width: compact ? 32 : 44,height: 44).contentShape(Rectangle())
                 .accessibilityLabel("移动工具栏")
                 .gesture(DragGesture(coordinateSpace: .global)
                     .updating($dragging) { value, state, _ in state = value.translation }
@@ -74,6 +75,7 @@ struct InkPalette: View {
                 }.accessibilityLabel("选择颜色")
             } else { InkSwatches(session: session) }
             button("lasso", "套索", session.tools.current == .lasso) { session.beginLasso() }
+                .accessibilityIdentifier("ink.lasso")
             button("eraser", "橡皮", session.tools.current == .eraser) {
                 if session.tools.current == .lasso { session.cancelAttachment() }
                 session.tools.choose(.eraser)

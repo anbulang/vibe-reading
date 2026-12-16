@@ -26,6 +26,7 @@ final class InkSession {
     private var pending: [PageKey: Edit] = [:]
     private var workers: [PageKey: Task<Void, Never>] = [:]
     private let store: ReaderStore?
+    var writeProgress: ((Bool) -> Void)?
     var writeResult: ((Bool) -> Void)?
 
     init(store: ReaderStore? = nil) { self.store = store }
@@ -67,6 +68,7 @@ final class InkSession {
               revision > (pending[key]?.revision ?? 0) else { return }
         pending[key] = Edit(revision: revision, geometry: geometry, drawing: drawing)
         guard workers[key] == nil else { return }
+        writeProgress?(true)
         workers[key] = Task {
             while let item = pending.removeValue(forKey: key) {
                 let data = await Task.detached(priority: .userInitiated) { item.drawing.dataRepresentation() }.value
@@ -79,6 +81,7 @@ final class InkSession {
                 } catch { writeResult?(false) }
             }
             workers.removeValue(forKey:key)
+            writeProgress?(!workers.isEmpty)
         }
     }
 

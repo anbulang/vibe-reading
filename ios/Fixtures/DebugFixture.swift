@@ -1,0 +1,40 @@
+#if DEBUG
+import PDFKit
+
+/// 只有带显式参数的调试进程才会走这里。每次 fresh 都新建独立目录，绝不重置用户书库。
+@MainActor
+struct DebugFixture {
+    let root: URL
+    let fresh: Bool
+    static let current: DebugFixture? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-vr-fixture"), args.indices.contains(index + 1) else { return nil }
+        let mode = args[index + 1]
+        guard mode == "fresh" || mode == "resume" else { return nil }
+        let key = "vr.fixture.currentID"
+        let recent = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:))
+        let id = mode == "fresh" ? UUID() : (recent ?? UUID())
+        if mode == "fresh" { UserDefaults.standard.set(id.uuidString, forKey: key) }
+        let root = URL.cachesDirectory.appending(path: "ReaderJourney/\(id.uuidString)/Books", directoryHint: .isDirectory)
+        return DebugFixture(root: root, fresh: mode == "fresh")
+    }()
+
+    func prepare(_ session: ReaderSession) async {
+        guard session.book == nil, session.library.root == root else { return }
+        if !fresh { await session.restore(); return }
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let source = root.deletingLastPathComponent().appending(path: "sample.pdf")
+            try SamplePDF.make(pages: 5).write(to: source, options: .atomic)
+            await session.load(source)
+            guard let book = session.book, let doc = PDFDocument(url: book.url),
+                  let text = doc.findString("The targets are shifted by one token.", withOptions: []).first,
+                  let anchor = SelectionController().anchor(from: text, in: doc, bookID: book.id) else {
+                throw LibraryError.damaged
+            }
+            session.apply(.mark(.yellow), to: anchor)
+            await session.flush()
+        } catch { session.message = "未能建立本地样例。" }
+    }
+}
+#endif
