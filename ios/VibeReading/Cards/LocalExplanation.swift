@@ -18,9 +18,15 @@ struct LocalExplanation: ExplanationProviding {
 
         init?(quote: String) {
             let text = quote.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if text.contains("the targets are shifted by one token") || text.contains("figure 2.13") {
+            // 只演示约定的例句、图号或代码参数，避免其他书里同形词触发虚假的讲解。
+            let related = text.contains(/\b(tokens?|sliding windows?|next[- ]word|training samples?)\b/)
+            let figure = text.wholeMatch(of: /(?:as shown in )?figure 2\.13[\s.,:!?…]*/) != nil
+                || (related && text.contains(/\bfigure 2\.13\b(?!\.\d)/))
+            if text.contains(/\bthe targets are shifted by one token\b/) || figure {
                 self = .window
-            } else if text.split(whereSeparator: { !$0.isLetter }).contains("stride") {
+            } else if text.wholeMatch(of: /stride(?:\s*=\s*\d+)?[.,]?/) != nil
+                        || text.contains(/\b(?:a short stride keeps more overlap|a longer stride skips more starting positions)\b/)
+                        || (related && text.contains(/\bstride\b/)) {
                 self = .stride
             } else { return nil }
         }

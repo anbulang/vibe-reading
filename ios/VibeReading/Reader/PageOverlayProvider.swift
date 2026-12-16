@@ -69,11 +69,10 @@ final class PageOverlayProvider: NSObject, @preconcurrency PDFPageOverlayViewPro
     }
 
     func undo(redo: Bool) {
-        guard let id = session.book?.id, session.tools.activity == .idle else { return }
+        guard let id = session.book?.id, !session.busy, !session.readOnly, session.tools.activity == .idle else { return }
         let current = PageKey(bookID: id, index: session.page)
-        let target = session.lastDrawn.flatMap { active[$0] }
-        let chosen = target?.window != nil && target?.key.bookID == id ? target : active[current]
-        if redo { chosen?.canvas.undoManager?.redo() }
-        else { chosen?.canvas.undoManager?.undo() }
+        guard let page = active[current], !detached.contains(current), !page.awaitingInk,
+              let manager = page.canvas.undoManager else { return }
+        if redo { manager.redo() } else { manager.undo() }
     }
 }

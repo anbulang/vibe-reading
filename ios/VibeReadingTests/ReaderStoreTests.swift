@@ -73,6 +73,43 @@ final class ReaderStoreTests: XCTestCase {
         XCTAssertFalse(dirty)
     }
 
+    func testInvalidAttachmentOrForeignCardKeepsEntireRecordReadOnly() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let book = try XCTUnwrap(reader.session.book)
+        let located = book.url.deletingLastPathComponent().appending(path: "reader.json")
+        let books = root.appending(path: "Books")
+        await reader.session.flush()
+        let valid = try LassoSample.attachment(book: book.id)
+        let damaged = InkAttachment(page: valid.page, region: valid.region, geometry: valid.geometry,
+                                    drawingData: Data([0x01, 0x02, 0xff]))
+        let empty = InkAttachment(page: valid.page, region: valid.region, geometry: valid.geometry,
+                                  drawingData: PKDrawing().dataRepresentation())
+        for copy in [damaged, empty, try LassoSample.attachment(book: "another-book")] {
+            var record = ReaderRecord()
+            record.revision = 8
+            let id = record.cards.upsert(CardSample.anchor(page: 0, book: copy.page.bookID), action: .mark(.blue))
+            record.cards.update(id) {
+                $0.attachments = [copy]
+                $0.conversation.draft = "保留这段草稿"
+            }
+            let badFile = try JSONEncoder().encode(record)
+            try badFile.write(to: located, options: .atomic)
+            let reopened = ReaderSession(root: books)
+            await reopened.restore()
+            XCTAssertTrue(reopened.readOnly)
+            XCTAssertNotNil(reopened.message)
+            XCTAssertTrue(reopened.record.cards.items.isEmpty)
+            var replacement = ReaderRecord()
+            replacement.revision = 9
+            do {
+                _ = try await reopened.store.saveRecord(replacement, for: book.id)
+                XCTFail("损坏或来自其他书的记录不可被覆盖")
+            } catch { }
+            XCTAssertEqual(try Data(contentsOf: located), badFile)
+        }
+    }
+
     func testDamagedDataNeverOverwritten() async throws {
         let folder = root.appendingPathComponent(key.bookID)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

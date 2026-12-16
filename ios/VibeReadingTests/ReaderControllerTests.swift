@@ -5,6 +5,79 @@ import PencilKit
 
 @MainActor
 final class ReaderControllerTests: XCTestCase {
+    func testChapterJumpUsesDisplayedUpperLeftOfRotatedCropAtZoom() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let pdf = reader.pdf
+        let page = try XCTUnwrap(pdf.document?.page(at: 2))
+        page.setBounds(CGRect(x: 12, y: 28, width: 579, height: 740), for: .cropBox)
+        pdf.scaleFactor = reader.fitScale * 2.5
+        for rotation in [90, 180, 270, 0] {
+            page.rotation = rotation
+            pdf.layoutDocumentView()
+            reader.go(toPage: 0)
+            reader.go(toPage: 2)
+            pdf.layoutIfNeeded()
+            let shown = pdf.convert(page.bounds(for: .cropBox), from: page)
+            XCTAssertEqual(shown.minX, 0, accuracy: 2, "旋转 \(rotation)° \(shown)")
+            XCTAssertEqual(shown.minY, 0, accuracy: 2, "旋转 \(rotation)° \(shown)")
+            XCTAssertEqual(reader.session.page, 2)
+        }
+    }
+
+    func testCannotChangeChapterWithPenDown() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let pdf = reader.pdf
+        let original = try XCTUnwrap(pdf.currentPage)
+        for activity in [PenActivity.drawing, .lasso] {
+            reader.session.tools.activity = activity
+            reader.go(toPage: 2)
+            XCTAssertTrue(pdf.currentPage === original)
+            XCTAssertEqual(reader.session.page, 0)
+        }
+        reader.session.tools.activity = .idle
+        reader.go(toPage: 2)
+        XCTAssertEqual(reader.session.page, 2)
+    }
+
+    func testUndoTargetsCurrentPageEvenWhenLastEditedNeighborIsInWindow() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let pdf = reader.pdf
+        let provider = PageOverlayProvider(session: reader.session, pdf: pdf)
+        provider.bookID = reader.bookID
+        let doc = try XCTUnwrap(pdf.document)
+        let a = try XCTUnwrap(provider.pdfView(pdf, overlayViewFor: XCTUnwrap(doc.page(at: 0))) as? InkCanvas)
+        let b = try XCTUnwrap(provider.pdfView(pdf, overlayViewFor: XCTUnwrap(doc.page(at: 1))) as? InkCanvas)
+        window.addSubview(a)
+        window.addSubview(b)
+        XCTAssertNotNil(b.window)
+        b.canvas.tool = PKEraserTool(.vector)
+        b.canvasViewDidBeginUsingTool(b.canvas)
+        b.canvasViewDidEndUsingTool(b.canvas)
+        let currentUndo = try XCTUnwrap(a.canvas.undoManager)
+        let neighborUndo = try XCTUnwrap(b.canvas.undoManager)
+        for manager in [currentUndo, neighborUndo] {
+            manager.groupsByEvent = false
+            manager.beginUndoGrouping()
+            manager.registerUndo(withTarget: self) { _ in }
+            manager.endUndoGrouping()
+        }
+        reader.session.page = 0
+        provider.undo(redo: false)
+        XCTAssertFalse(currentUndo.canUndo)
+        XCTAssertTrue(neighborUndo.canUndo)
+    }
+
     func testNewBookBeginsAtTopEvenAfterFittingWidth() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let reader = try await testReader(in: root)

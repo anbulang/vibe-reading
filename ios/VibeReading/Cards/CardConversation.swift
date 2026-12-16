@@ -4,6 +4,8 @@ enum Sidebar: Equatable { case cards, conversation(UUID) }
 struct CardListPosition: Codable, Sendable, Equatable {
     let top: UUID
     let offset: CGFloat
+    // 早期原型保存的是列表绝对距离。缺少该标记时仅按卡片 ID 找回。
+    var relativeToCard: Bool? = true
 }
 struct CardConversation: Codable, Equatable, Sendable {
     struct Message: Identifiable, Codable, Equatable, Sendable {

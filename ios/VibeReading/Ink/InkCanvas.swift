@@ -1,5 +1,54 @@
 import PDFKit
 import PencilKit
+import UIKit.UIGestureRecognizerSubclass
+
+/// 只观察笔尖是否还有待更新的属性。永不识别动作，不拦截 PencilKit 或手指手势。
+private final class PencilLiftObserver: UIGestureRecognizer {
+    private var estimates = Set<NSNumber>()
+    weak var owner: InkCanvas?
+
+    init(owner: InkCanvas) {
+        self.owner = owner
+        super.init(target: nil, action: nil)
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+    private func observe(_ touch: UITouch) {
+        guard let index = touch.estimationUpdateIndex else { return }
+        if touch.estimatedPropertiesExpectingUpdates.isEmpty { estimates.remove(index) }
+        else { estimates.insert(index) }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        estimates.removeAll()
+        touches.forEach(observe)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches { (event.coalescedTouches(for: touch) ?? [touch]).forEach(observe) }
+    }
+
+    override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        touches.forEach(observe)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        touches.forEach(observe)
+        owner?.pencilLifted(expectingUpdates: !estimates.isEmpty)
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        owner?.cancelPencil()
+        state = .failed
+    }
+}
 
 final class PageCanvasView: PKCanvasView {
     private let pageUndo = UndoManager()
@@ -23,7 +72,14 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     private var loading = true
     private var changedAfterBegin = false
     private(set) var usingTool = false
-    private(set) var awaitingInk = false
+    private var confirmedLift = false
+    private(set) var awaitingInk = false {
+        didSet {
+            if oldValue != awaitingInk {
+                provider?.session.ink.notePencil(key, token: token, awaiting: awaitingInk)
+            }
+        }
+    }
     private var outOfBounds = false
     private var inkTool: ReaderTool?
     private var inkColor: InkColor?
@@ -45,6 +101,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.layer.anchorPoint = .zero
         canvas.delegate = self
+        canvas.addGestureRecognizer(PencilLiftObserver(owner: self))
         canvas.drawingGestureRecognizer.addTarget(self, action: #selector(drawingMoved))
         addSubview(highlights)
         addSubview(canvas)
@@ -116,7 +173,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
             highlights.show(session.record.cards.items, on: key, geometry: displayGeometry, activeID: session.activeCardID)
         }
         let state = session.tools
-        let canDraw = state.mode == .write && !loading && !session.readOnly && displayGeometry != nil && key.bookID == session.book?.id
+        let canDraw = state.mode == .write && !loading && !session.busy && !session.readOnly && displayGeometry != nil && key.bookID == session.book?.id
         isUserInteractionEnabled = canDraw
         canvas.isDrawingEnabled = canDraw && state.current != .lasso
         lasso.frame = bounds
@@ -134,9 +191,8 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     @objc private func drawingMoved() {
         let recognizer = canvas.drawingGestureRecognizer
-        if recognizer.state == .cancelled || recognizer.state == .failed {
-            awaitingInk = false
-            endUse()
+        if recognizer.state == .cancelled || (recognizer.state == .failed && usingTool) {
+            cancelPencil()
             return
         }
         if recognizer.state == .changed, !bounds.contains(recognizer.location(in: self)), !outOfBounds {
@@ -149,13 +205,32 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         usingTool = true
         awaitingInk = true
         changedAfterBegin = false
+        confirmedLift = false
         outOfBounds = false
         provider?.session.tools.activity = .drawing
-        provider?.session.lastDrawn = key
+    }
+
+    func pencilLifted(expectingUpdates: Bool) {
+        confirmedLift = !expectingUpdates
+        if !usingTool && confirmedLift && changedAfterBegin {
+            capture()
+            awaitingInk = false
+            provider?.finishIfDetached(self)
+        }
+    }
+
+    func cancelPencil() {
+        guard usingTool || awaitingInk else { return }
+        capture()
+        awaitingInk = false
+        if usingTool { endUse() }
+        else { provider?.finishIfDetached(self) }
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-        if changedAfterBegin { awaitingInk = false }
+        capture()
+        // 橡皮不依赖压力，空擦也不会发变更回调。画笔则需已确认的变更或抬笔后的最终回调。
+        if canvasView.tool is PKEraserTool || (changedAfterBegin && confirmedLift) { awaitingInk = false }
         endUse()
     }
 
@@ -171,8 +246,8 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !loading else { return }
         changedAfterBegin = true
-        if !usingTool { awaitingInk = false }
         capture()
+        if !usingTool { awaitingInk = false }
         provider?.finishIfDetached(self)
     }
 

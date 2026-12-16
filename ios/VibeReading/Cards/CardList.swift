@@ -6,6 +6,8 @@ struct CardList: View {
     @State private var position = ScrollPosition(idType: UUID.self)
     @State private var firstVisible: UUID?
     @State private var scrollOffset: CGFloat = 0
+    @State private var frames: [UUID: CGRect] = [:]
+    @State private var restoring: CardListPosition?
 
     var body: some View {
         ZStack {
@@ -45,8 +47,15 @@ struct CardList: View {
                     LazyVStack(spacing: 14) {
                         ForEach(cards) { card in
                             row(card)
+                                .id(card.id)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("cardStack")) } action: { rect in
+                                    frames[card.id] = rect
+                                    if restoring?.top == card.id { alignToCard(rect) }
+                                }
+                                .onDisappear { frames.removeValue(forKey: card.id) }
                         }
                     }
+                    .coordinateSpace(name: "cardStack")
                     .scrollTargetLayout()
                     .padding(.horizontal, 16).padding(.bottom, 36)
                 }
@@ -58,20 +67,38 @@ struct CardList: View {
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top }
                     action: { _, y in scrollOffset = y }
                 .onScrollPhaseChange { _, phase in
+                    if phase == .tracking || phase == .interacting { restoring = nil }
                     if phase == .idle { rememberScroll() }
                 }
-                .onAppear {
-                    if let previous = session.record.listPosition, cards.contains(where: { $0.id == previous.top }) {
-                        position.scrollTo(y: previous.offset)
-                    } else { position.scrollTo(edge: .top) }
-                }
+                .onAppear { restoreList(cards) }
+                .onChange(of: wide) { restoreList(cards) }
             }
         }
         .frame(maxHeight: .infinity)
     }
 
+    private func restoreList(_ cards: [ReadingCard]) {
+        restoring = nil
+        guard let previous = session.record.listPosition, cards.contains(where: { $0.id == previous.top }) else {
+            position.scrollTo(edge: .top)
+            return
+        }
+        // 先让惰性列表显示目标卡片，再按新宽度下的实际卡高恢复卡内偏移。
+        position.scrollTo(id: previous.top, anchor: .top)
+        guard previous.relativeToCard == true, previous.offset > 0 else { return }
+        restoring = previous
+        if let rect = frames[previous.top] { alignToCard(rect) }
+    }
+
+    private func alignToCard(_ rect: CGRect) {
+        guard let restoring, rect.height > 0 else { return }
+        self.restoring = nil
+        position.scrollTo(y: rect.minY + min(restoring.offset, max(0, rect.height - 44)))
+    }
+
     private func rememberScroll() {
-        if let first = firstVisible { session.rememberList(top: first, offset: scrollOffset) }
+        guard restoring == nil, let first = firstVisible, let rect = frames[first] else { return }
+        session.rememberList(top: first, offset: max(0, scrollOffset - rect.minY))
     }
 
     private func cardIdentifier(_ card: ReadingCard) -> String {

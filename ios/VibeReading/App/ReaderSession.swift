@@ -44,7 +44,9 @@ final class ReaderSession {
     }
     var tools = ToolState()
     var showsSidebar = false
-    var lastDrawn: PageKey?
+    var canNavigate: Bool {
+        !busy && !attachmentSaving && tools.activity != .drawing && tools.activity != .lasso
+    }
     var toast: String?
     var busy = false
     var readOnly = false
@@ -94,7 +96,7 @@ final class ReaderSession {
     }
 
     func load(_ file: URL?) async {
-        guard let file, !busy, !attachmentSaving, tools.activity != .drawing else { return }
+        guard let file, canNavigate else { return }
         if tools.current == .lasso { cancelAttachment() }
         controller?.selection.cancel()
         controller?.captureState()
@@ -128,7 +130,6 @@ final class ReaderSession {
         tools.lastInk = incoming.inkTool
         if incoming.mode == .write { tools.choose(incoming.inkTool) }
         page = min(next.pageCount - 1, incoming.position?.pageIndex ?? 0)
-        lastDrawn = nil
         showsSidebar = incoming.showsSidebar
         book = next
     }

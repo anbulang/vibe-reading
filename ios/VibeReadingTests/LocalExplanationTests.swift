@@ -17,6 +17,19 @@ final class LocalExplanationTests: XCTestCase {
         XCTAssertEqual(followUp, "这个问题暂无模拟解答")
     }
 
+    func testUnrelatedFigureNumbersAndRunningNeverGetTokenExamples() async throws {
+        for quote in ["Figure 2.130", "Figure 2.13a", "Her running stride was confident.",
+                      "Figure 2.13 shows a penguin.", "The targets are shifted by one tokenizer."] {
+            let result = try await reply(quote)
+            XCTAssertNil(LocalExplanation.Script(quote: quote), quote)
+            XCTAssertEqual(result, "此选段暂无模拟解释", quote)
+        }
+        for quote in ["Figure 2.13", "A short stride keeps more overlap.",
+                      "A longer stride skips more starting positions.", "stride = 2", "STRIDE"] {
+            XCTAssertNotNil(LocalExplanation.Script(quote: quote), quote)
+        }
+    }
+
     func testExamplesAreMatchedAndLabelled() async throws {
         let initial = try await reply("The targets are shifted by one token.")
         let example = try await reply("As shown in Figure 2.13, ...")

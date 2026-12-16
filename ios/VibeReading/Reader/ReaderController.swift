@@ -104,9 +104,7 @@ final class ReaderController: UIViewController {
             pdf.go(to: PDFDestination(page:target,at:topLeft))
         } else if firstLayout, let first = pdf.document?.page(at: 0) {
             // PDFKit 调整倍率时默认保留视图中心，新书需显式定位到页首。
-            let rect = pdf.convert(first.bounds(for: .cropBox), from: first)
-            let point = pdf.convert(CGPoint(x: rect.minX, y: rect.minY), to: first)
-            pdf.go(to: PDFDestination(page: first, at: point))
+            showPageStart(first)
         }
         overlays.relayout()
         changingDocument = false
@@ -161,7 +159,7 @@ final class ReaderController: UIViewController {
     func go(to source: CardSource) {
         let key = source.page
         guard bookID == key.bookID, let target = pdf.document?.page(at: key.index),
-              session.tools.activity != .drawing else { return }
+              session.canNavigate else { return }
         selection.cancel()
         if let text = source.text, text.needsReview || !text.matches(target) {
             session.notice("请核对原文")
@@ -181,12 +179,19 @@ final class ReaderController: UIViewController {
         }
     }
 
+    private func showPageStart(_ page: PDFPage) {
+        // 旋转页的屏幕左上角未必对应 PDF 的最小 x、最大 y。
+        let rect = pdf.convert(page.bounds(for: .cropBox), from: page)
+        let point = pdf.convert(CGPoint(x: rect.minX, y: rect.minY), to: page)
+        pdf.go(to: PDFDestination(page: page, at: point))
+    }
+
     func go(toPage index: Int) {
-        guard let doc = pdf.document, (0..<doc.pageCount).contains(index), let target = doc.page(at: index) else { return }
+        guard session.canNavigate, let doc = pdf.document, (0..<doc.pageCount).contains(index),
+              let target = doc.page(at: index) else { return }
         selection.cancel()
-        let box = target.bounds(for: .cropBox)
         viewport = nil
-        pdf.go(to: PDFDestination(page: target, at: CGPoint(x: box.minX, y: box.maxY)))
+        showPageStart(target)
         session.page = index
     }
 }

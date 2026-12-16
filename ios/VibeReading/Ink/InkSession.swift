@@ -24,6 +24,7 @@ final class InkSession {
     private var tokens: [PageKey: UUID] = [:]
     private var pages: [PageKey: InkPage] = [:]
     private var pending: [PageKey: Edit] = [:]
+    private var unfinished = Set<UUID>()
     private var workers: [PageKey: Task<Void, Never>] = [:]
     private let store: ReaderStore?
     var writeProgress: ((Bool) -> Void)?
@@ -31,7 +32,14 @@ final class InkSession {
 
     init(store: ReaderStore? = nil) { self.store = store }
 
+    func notePencil(_ key: PageKey, token: UUID, awaiting: Bool) {
+        guard tokens[key] == token else { return }
+        if awaiting { unfinished.insert(token) } else { unfinished.remove(token) }
+        writeProgress?(!workers.isEmpty || !unfinished.isEmpty)
+    }
+
     func attach(_ key: PageKey) -> UUID {
+        if let old = tokens[key] { notePencil(key, token: old, awaiting: false) }
         let token = UUID()
         tokens[key] = token
         return token
@@ -39,14 +47,16 @@ final class InkSession {
 
     func detach(_ key: PageKey, token: UUID) {
         guard tokens[key] == token else { return }
+        notePencil(key, token: token, awaiting: false)
         tokens.removeValue(forKey: key)
         if workers[key] == nil { pages.removeValue(forKey: key) }
     }
 
     func restore(_ key: PageKey, token: UUID) async throws -> InkPage? {
         await workers[key]?.value
+        guard token == tokens[key] else { throw CancellationError() }
         if let page = pages[key] { return page }
-        let saved = try await store?.loadInk(key)
+        let saved = try await store?.inkForEditing(key)
         guard token == tokens[key] else { throw CancellationError() }
         if pages[key] == nil { pages[key] = saved }
         return pages[key]
@@ -75,13 +85,17 @@ final class InkSession {
                 let page = InkPage(revision: item.revision,geometry: item.geometry,drawingData: data)
                 if (pages[key]?.revision ?? 0) <= item.revision { pages[key] = page }
                 do {
-                    _ = try await store.saveInk(page, for: key)
-                    if tokens[key] == nil { pages.removeValue(forKey:key) }
-                    writeResult?(true)
+                    let written = try await store.saveInk(page, for: key)
+                    if !written, pages[key]?.revision == item.revision {
+                        pages.removeValue(forKey: key)
+                    }
+                    writeResult?(written)
                 } catch { writeResult?(false) }
+                // 即便写入失败，ReaderStore 也保有待重试的版本。
+                if tokens[key] == nil { pages.removeValue(forKey: key) }
             }
             workers.removeValue(forKey:key)
-            writeProgress?(!workers.isEmpty)
+            writeProgress?(!workers.isEmpty || !unfinished.isEmpty)
         }
     }
 

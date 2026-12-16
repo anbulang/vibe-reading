@@ -33,6 +33,23 @@ struct DebugFixture {
                 throw LibraryError.damaged
             }
             session.apply(.mark(.yellow), to: anchor)
+            if ProcessInfo.processInfo.arguments.contains("-vr-prior-highlights"),
+               let original = session.chapterItems.first {
+                // 首卡在原列表顶部。随后在章首和章末加入长短不一的真实选段，原首卡不再位于零偏移。
+                session.rememberList(top: original.id, offset: 0)
+                let selection = SelectionController()
+                for index in 0...1 {
+                    guard let page = doc.page(at: index), let text = page.string as NSString? else { continue }
+                    let stops = text.range(of: "The targets").location
+                    guard stops != NSNotFound else { continue }
+                    for start in stride(from: 0, to: stops - 18, by: 12) {
+                        guard let portion = page.selection(for: NSRange(location: start, length: stops - start)),
+                              let excerpt = selection.anchor(from: portion, in: doc, bookID: book.id) else { continue }
+                        _ = session.record.cards.upsert(excerpt, action: .mark(.green))
+                    }
+                }
+                session.changed(immediate: true)
+            }
             await session.flush()
         } catch { session.message = "未能建立本地样例。" }
     }

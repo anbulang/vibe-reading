@@ -4,9 +4,9 @@ import XCTest
 final class ReaderJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    private func launch(_ mode: String) -> XCUIApplication {
+    private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-vr-fixture", mode, "-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-vr-fixture", mode, "-AppleLanguages", "(zh-Hans)"] + extra
         app.launch()
         return app
     }
@@ -16,6 +16,26 @@ final class ReaderJourneyTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    func testCardListRestoresBySourceAfterInsertsAndRotation() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-prior-highlights"])
+        let card = app.buttons["card.sample"]
+        let close = app.buttons["cards.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 7))
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThan(card.frame.minY - close.frame.maxY, 100)
+        card.tap()
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 3))
+        app.buttons["chat.back"].tap()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        close.tap()
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["cards.toggle"].tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertLessThan(card.frame.minY - close.frame.maxY, 100)
     }
 
     func testCardDraftSurvivesRelaunch() {

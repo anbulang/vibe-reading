@@ -130,6 +130,7 @@ struct ReaderScreen: View {
                 }
                 .foregroundStyle(Color(uiColor: .label)).frame(minHeight: 44)
             }
+            .disabled(!session.canNavigate)
             .accessibilityLabel("目录与文件")
             .accessibilityIdentifier("book.chapters")
             Spacer(minLength: 4)
@@ -147,7 +148,7 @@ struct ReaderScreen: View {
             } label: {
                 Image(systemName: "sidebar.right").font(.title3).frame(width: 44, height: 44)
             }
-            .disabled(session.tools.activity == .drawing)
+            .disabled(!session.canNavigate)
             .accessibilityLabel("本章卡片").accessibilityIdentifier("cards.toggle")
         }
     }
