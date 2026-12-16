@@ -19,7 +19,8 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
     private var fixed = CGPoint.zero
     private var origin = CGRect.null
     private var crossed = false
-    private var draggingHandle = false
+    private var adjustment: (anchor: TextAnchor, tip: CGPoint)?
+    private var freshMarkID: UUID?
 
     private var canSelect: Bool {
         guard let reader else { return false }
@@ -41,6 +42,8 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         }
         pencil.onSample = { [weak self] in self?.sample($0) }
         menu.perform = { [weak self] in self?.perform($0) }
+        menu.removeMark = { [weak self] in self?.removeMark() }
+        menu.changeColor = { [weak self] in self?.changeColor($0) }
         start.onPan = { [weak self] in self?.adjust($0, first: true) }
         end.onPan = { [weak self] in self?.adjust($0, first: false) }
         for layer in [shade as UIView, start, end, menu] { reader.view.addSubview(layer) }
@@ -49,6 +52,8 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
     func refresh() {
         let available = canSelect
         if !available && temporary != nil { cancel() }
+        if available, !menu.isHidden, token == nil, let card = selectedCard,
+           card.hasExplanation != menu.hasExplanation { showMenu() }
         for gesture in [pencil as UIGestureRecognizer, finger, tap] where gesture.isEnabled != available {
             gesture.isEnabled = available
         }
@@ -66,12 +71,13 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         token = nil
         _ = choice.reduce(.cancel)
         temporary = nil
+        freshMarkID = nil
         shade.marks = []
         start.isHidden = true
         end.isHidden = true
         menu.isHidden = true
         crossed = false
-        draggingHandle = false
+        adjustment = nil
         if reader?.session.tools.activity == .selecting { reader?.session.tools.activity = .idle }
     }
 
@@ -97,7 +103,7 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         let position = pdf.convert(point, to: page)
         let key = PageKey(bookID: id, index: doc.index(for: page))
         let existing = reader.session.record.cards.items.reversed().first { card in
-            guard card.source.page == key, card.highlight != nil, let text = card.source.text else { return false }
+            guard card.source.page == key, card.displayHighlight != nil, let text = card.source.text else { return false }
             return text.rects.contains { $0.insetBy(dx: -2, dy: -1).contains(position) }
         }
         if let selected = existing?.source.text {
@@ -117,11 +123,16 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         return true
     }
 
+    private func onStartingPage(_ point: CGPoint) -> Bool {
+        guard let reader, visible.contains(point), let doc = reader.pdf.document,
+              let bookID = reader.bookID, let target = reader.pdf.page(for: point, nearest: false) else { return false }
+        return mayExtend(to: .init(bookID: bookID, index: doc.index(for: target)))
+    }
+
     private func extend(to point: CGPoint) {
         guard let reader, let doc = reader.pdf.document, let page, let bookID = reader.bookID else { return }
         let pdf = reader.pdf
-        guard let target = pdf.page(for: point, nearest: false),
-              mayExtend(to: .init(bookID: bookID, index: doc.index(for: target))) else {
+        guard onStartingPage(point) else {
             if !crossed { reader.session.notice("请分两页标记") }
             crossed = true
             timer?.cancel()
@@ -158,43 +169,105 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
     var proposedMenu: MenuFrames? {
         guard let page, let reader, let temporary else { return nil }
         let area = reader.pdf.convert(temporary.region, from: page)
-        return .place(near: tip, avoiding: area, inside: visible)
+        return .place(near: tip, avoiding: area, inside: visible) { candidate in
+            let box = reader.pdf.convert(candidate.insetBy(dx: -4, dy: -4), to: page)
+            return page.selection(for: box)?.string?.isEmpty == false
+        }
     }
 
-    private var color: HighlightColor? {
+    private var selectedCard: ReadingCard? {
         guard let temporary else { return nil }
-        return reader?.session.record.cards.items.first { $0.source.text?.key == temporary.key }?.highlight
+        return reader?.session.record.cards.items.first { $0.source.text?.key == temporary.key }
+    }
+
+    private var markingColor: HighlightColor {
+        if let color = selectedCard?.highlight { return color }
+        if let freshMarkID, let color = reader?.session.record.cards[freshMarkID]?.highlight { return color }
+        return .yellow
     }
 
     private func showMenu(sliding: Bool = false) {
         guard let reader, let temporary, canSelect else { cancel(); return }
         let frames = proposedMenu ?? .tapOnly(in: visible, near: tip)
-        let existing = color
-        menu.display(frames, color: existing ?? reader.session.record.highlightColor ?? .yellow,
-                     changeColor: existing != nil, sliding: sliding)
+        let card = selectedCard
+        let marked = card?.displayHighlight != nil
+        if marked && !sliding {
+            shade.marks = []
+            reader.session.tools.activity = .idle
+        }
+        menu.display(frames, color: card?.displayHighlight ?? markingColor, marked: marked,
+                     hasExplanation: card?.hasExplanation == true, sliding: sliding)
         if temporary.needsReview && !sliding { reader.session.notice("请核对原文") }
+    }
+
+    private func finishSelection(at point: CGPoint) {
+        checkViewport()
+        guard temporary != nil else { return }
+        // 最后一段移动可能被系统合并。抬笔时再核对一次，越界拖柄回到原选段。
+        guard !crossed, onStartingPage(point) else {
+            if !crossed { reader?.session.notice("请分两页标记") }
+            if let adjustment {
+                temporary = adjustment.anchor
+                tip = adjustment.tip
+                draw()
+            }
+            showMenu()
+            return
+        }
+        perform(.mark(markingColor))
     }
 
     func perform(_ action: CardAction) {
         checkViewport()
         guard let temporary, let reader, canSelect else { cancel(); return }
+        switch action {
+        case .mark(let color):
+            let existing = selectedCard
+            if existing?.highlight != color || (freshMarkID != nil && existing?.id != freshMarkID) {
+                guard let id = reader.session.apply(action, to: temporary, refining: freshMarkID) else {
+                    cancel()
+                    return
+                }
+                if existing?.id != freshMarkID { freshMarkID = nil }
+                if existing == nil { freshMarkID = id }
+                reader.overlays.updateTools()
+            }
+            showMenu()
+        case .explain:
+            cancel()
+            reader.session.apply(.explain, to: temporary)
+            reader.overlays.updateTools()
+        }
+    }
+
+    private func changeColor(_ color: HighlightColor) {
+        checkViewport()
+        guard canSelect, let reader, let id = selectedCard?.id else { cancel(); return }
+        reader.session.changeHighlight(color, on: id)
+        reader.overlays.updateTools()
+        showMenu()
+    }
+
+    private func removeMark() {
+        checkViewport()
+        guard canSelect, let reader, let id = selectedCard?.id else { cancel(); return }
         cancel()
-        reader.session.apply(action, to: temporary)
+        reader.session.removeHighlight(id)
         reader.overlays.updateTools()
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        guard token == nil, !draggingHandle else { return }
+        guard token == nil, adjustment == nil else { return }
         if beginSelection(at: gesture.location(in: reader?.pdf), existingOnly: true) { showMenu() }
     }
 
     @objc private func held(_ gesture: UILongPressGestureRecognizer) {
-        guard token == nil else { return }
+        guard token == nil, adjustment == nil else { return }
         let point = gesture.location(in: reader?.pdf)
         switch gesture.state {
         case .began: beginSelection(at: point)
         case .changed: extend(to: point)
-        case .ended: if temporary != nil { showMenu() }
+        case .ended: finishSelection(at: point)
         case .cancelled, .failed: cancel()
         default: break
         }
@@ -206,11 +279,14 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         case .began:
             guard let rect = first ? temporary.rects.last : temporary.rects.first else { return }
             fixed = CGPoint(x: first ? rect.maxX - 0.2 : rect.minX + 0.2, y: rect.midY)
-            draggingHandle = true
+            adjustment = (temporary, tip)
+            crossed = false
+            reader.session.tools.activity = .selecting
+            menu.isHidden = true
         case .changed: extend(to: gesture.location(in: reader.pdf))
         case .ended:
-            draggingHandle = false
-            showMenu()
+            finishSelection(at: gesture.location(in: reader.pdf))
+            adjustment = nil
         case .cancelled, .failed: cancel()
         default: break
         }
@@ -241,9 +317,14 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
             scheduledTime = nil
             token = nil
             let effect = choice.reduce(.end(id, point))
-            if case .commit(let target) = effect, !crossed {
-                perform(target == .mark ? .mark(color ?? reader?.session.record.highlightColor ?? .yellow) : .explain)
-            } else { showMenu() }
+            if crossed { showMenu(); return }
+            switch effect {
+            case .commit(.explain): perform(.explain)
+            case .commit(.mark): perform(.mark(markingColor))
+            case .finishSelection: finishSelection(at: point)
+            case .keep: showMenu()
+            default: cancel()
+            }
         case .cancelled: cancel()
         }
     }

@@ -101,6 +101,7 @@ extension ReaderSession {
             if let reply { $0.conversation.messages.append(.init(role: .assistant, text: reply)) }
             else { $0.conversation.failed = true }
         }
+        controller?.refreshTools()
         changed(immediate: true)
     }
 }

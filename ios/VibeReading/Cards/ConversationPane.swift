@@ -7,6 +7,9 @@ struct ConversationPane: View {
     @FocusState private var editing: Bool
     @State private var expanded = false
     private var chat: CardConversation { card.conversation }
+    private var accent: Color {
+        card.hasExplanation ? Color(uiColor: HighlightColor.aurora.color) : .accentColor
+    }
     private var title: String {
         guard let text = card.source.text else { return "手写笔记" }
         return LocalExplanation.Script(quote: text.quote)?.title ?? "选段解释"
@@ -24,8 +27,8 @@ struct ConversationPane: View {
                 .accessibilityIdentifier("chat.back")
                 Spacer()
                 Text("模拟解释").font(.caption.weight(.medium))
-                    .foregroundStyle(.tint).padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Color.accentColor.opacity(0.1), in: Capsule())
+                    .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(accent.opacity(0.1), in: Capsule())
                     .accessibilityIdentifier("chat.local")
             }
             .padding(.horizontal, 18).frame(height: 62)
@@ -69,7 +72,9 @@ struct ConversationPane: View {
                 Text(card.source.title).font(.system(.body, design: .serif))
                     .multilineTextAlignment(.leading).lineSpacing(4).lineLimit(expanded ? nil : 4)
                     .padding(.leading, 13).frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .leading) { Capsule().fill(.tint).frame(width: 3) }
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(card.displayHighlight.map { Color(uiColor: $0.color) } ?? .secondary).frame(width: 3)
+                    }
             }
             .buttonStyle(.plain)
             HStack(spacing: 10) {
@@ -96,7 +101,7 @@ struct ConversationPane: View {
         let reader = message.role == .reader
         return HStack(alignment: .top, spacing: 9) {
             if reader { Spacer(minLength: 28) }
-            else { Image(systemName: "sparkles").foregroundStyle(.tint).padding(.top, 9).accessibilityHidden(true) }
+            else { Image(systemName: "sparkles").foregroundStyle(accent).padding(.top, 9).accessibilityHidden(true) }
             Text(message.text).lineSpacing(4).textSelection(.enabled)
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .background(reader ? Color.accentColor.opacity(0.14) : Color(uiColor: .systemBackground),

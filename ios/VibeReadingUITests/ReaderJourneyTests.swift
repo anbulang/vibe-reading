@@ -18,6 +18,17 @@ final class ReaderJourneyTests: XCTestCase {
         add(attachment)
     }
 
+    private func rotateToPortrait(_ app: XCUIApplication) {
+        let portraitWidth = app.frame.height
+        XCUIDevice.shared.orientation = .portrait
+        // 方向通知会早于工具栏移到竖屏位置。等窗口和按钮都就位再点。
+        XCTAssertTrue(app.wait(for: \.frame.width, toEqual: portraitWidth, timeout: 4))
+        let toggle = app.buttons["cards.toggle"]
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(app.frame.contains(toggle.frame))
+        XCTAssertGreaterThan(app.frame.height, app.frame.width)
+    }
+
     func testCardListRestoresBySourceAfterInsertsAndRotation() {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch("fresh", extra: ["-vr-prior-highlights"])
@@ -31,7 +42,8 @@ final class ReaderJourneyTests: XCTestCase {
         app.buttons["chat.back"].tap()
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
         close.tap()
-        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        rotateToPortrait(app)
         app.buttons["cards.toggle"].tap()
         XCTAssertTrue(close.waitForExistence(timeout: 4))
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
@@ -80,13 +92,13 @@ final class ReaderJourneyTests: XCTestCase {
         let mark = app.buttons["selection.mark"]
         let explain = app.buttons["selection.explain"]
         XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        XCTAssertTrue(mark.isHittable)
+        XCTAssertEqual(mark.label, "标记")
+        XCTAssertEqual(mark.value as? String, "黄色")
         XCTAssertTrue(explain.isHittable)
-        capture("07-selection")
-        mark.tap()
         let actions = app.buttons.matching(identifier: "card.open")
         XCTAssertTrue(actions.element(boundBy: 1).waitForExistence(timeout: 4))
-        body.tap()
-        XCTAssertTrue(explain.waitForExistence(timeout: 3))
+        capture("07-selection")
         explain.tap()
         let reply = app.staticTexts["chat.reply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 4))
@@ -94,6 +106,81 @@ final class ReaderJourneyTests: XCTestCase {
         app.buttons["chat.back"].tap()
         XCTAssertTrue(actions.element(boundBy: 1).waitForExistence(timeout: 4))
         XCTAssertEqual(actions.count, 2)
+        body.tap()
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        XCTAssertEqual(mark.value as? String, "黄色")
+        XCTAssertFalse(app.images["card.explained"].exists)
+    }
+
+    func testAdjustingSelectionExtendsTheCardInPlace() {
+        let app = launch("fresh")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 6))
+        let body = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "A window moves along")).firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 4))
+        // 自制 PDF 的首行有时和后两行组成一个辅助功能段落。
+        let paragraph = body.label.contains("Each move")
+        let first = body.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: paragraph ? 0.13 : 0.5))
+        first.press(forDuration: 0.65)
+        let mark = app.buttons["selection.mark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        let quotes = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card.' AND label BEGINSWITH 'A'"))
+        let quote = quotes.firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: 3))
+        let id = quote.identifier
+        XCTAssertEqual(quote.label, "A")
+        let end = first.withOffset(CGVector(dx: 11, dy: 14))
+        let last = body.coordinate(withNormalizedOffset: CGVector(dx: paragraph ? 0.9 : 0.995,
+                                                                 dy: paragraph ? 0.13 : 0.5))
+        end.press(forDuration: 0.2, thenDragTo: last)
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        capture("09-adjusted")
+        XCTAssertEqual(app.buttons[id].label, "A window moves along a sequence of tokens.")
+        XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 2)
+        XCTAssertEqual(mark.value as? String, "黄色")
+
+        // 同页并列已解释的旧卡和刚保存的普通标记。
+        app.buttons["card.sample"].tap()
+        XCTAssertTrue(app.staticTexts["chat.reply"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["chat.back"].tap()
+        let explained = app.staticTexts["The targets are shifted by one token."].firstMatch
+        XCTAssertTrue(explained.waitForExistence(timeout: 3))
+        explained.tap()
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        XCTAssertEqual(mark.value as? String, "极光紫")
+        capture("11-aurora")
+    }
+
+    func testHighlightPaletteRecolorsAndRemovesWithoutOpeningSidebar() {
+        let app = launch("fresh")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let close = app.buttons["cards.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+        let body = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "A window moves along")).firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 4))
+        body.press(forDuration: 0.65)
+        let mark = app.buttons["selection.mark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        XCTAssertEqual(mark.value as? String, "黄色")
+        XCTAssertFalse(close.exists)
+        mark.tap()
+        let green = app.buttons["绿色"]
+        XCTAssertTrue(green.waitForExistence(timeout: 3))
+        capture("10-colors")
+        green.tap()
+        XCTAssertEqual(mark.value as? String, "绿色")
+        XCTAssertTrue(app.buttons["selection.explain"].isHittable)
+        mark.tap()
+        let undo = app.buttons["取消标记"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        undo.tap()
+        XCTAssertTrue(mark.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(close.exists)
+        app.buttons["cards.toggle"].tap()
+        XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
     }
 
     func testKnownFollowUpInExistingHighlight() {
@@ -120,6 +207,11 @@ final class ReaderJourneyTests: XCTestCase {
         app.buttons["chat.back"].tap()
         XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
+        body.tap()
+        let mark = app.buttons["selection.mark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        XCTAssertEqual(mark.value as? String, "极光紫")
+        XCTAssertTrue(app.images["card.explained"].exists)
     }
 
     func testReaderAndWritingTools() {
@@ -140,8 +232,13 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertFalse(lasso.isSelected)
         app.buttons["mode.select"].tap()
         XCTAssertTrue(lasso.waitForNonExistence(timeout: 3))
-        XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(toggle.isHittable)
+        rotateToPortrait(app)
+        let excerpt = app.staticTexts["The targets are shifted by one token."].firstMatch
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
         capture("06-portrait")
+        excerpt.tap()
+        let mark = app.buttons["selection.mark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        XCTAssertEqual(mark.value as? String, "黄色")
     }
 }

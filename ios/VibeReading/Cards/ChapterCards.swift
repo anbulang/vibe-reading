@@ -1,6 +1,6 @@
 import Foundation
 
-enum HighlightColor: String, Codable, CaseIterable { case yellow, green, pink, blue }
+enum HighlightColor: String, Codable, CaseIterable { case yellow, green, pink, blue, aurora }
 enum CardAction { case mark(HighlightColor), explain }
 
 enum CardSource: Codable, Equatable, Sendable {
@@ -34,6 +34,24 @@ struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
     var source: CardSource
     var highlight: HighlightColor?
     var chat: CardConversation?
+    // 旧记录未保存偏好，直接解释的卡片也可能没有基础颜色。
+    enum HighlightPreference: String, Codable, Sendable { case manual, removed }
+    var highlightPreference: HighlightPreference?
+    var hasExplanation: Bool {
+        chat?.messages.contains { $0.role == .assistant && LocalExplanation.providesContent($0.text) } == true
+    }
+    var displayHighlight: HighlightColor? {
+        guard highlightPreference != .removed else { return nil }
+        if source.text != nil, highlightPreference != .manual,
+           highlight == nil || highlight == .yellow, hasExplanation { return .aurora }
+        return highlight
+    }
+
+    mutating func mark(_ color: HighlightColor) {
+        highlight = color
+        if highlightPreference == .removed { highlightPreference = nil }
+    }
+
     var inkCopies: [InkAttachment]?
     var attachments: [InkAttachment] {
         get { inkCopies ?? [] }
@@ -76,13 +94,38 @@ struct ChapterCards: Codable, Equatable, Sendable {
         }
     }
 
-    mutating func upsert(_ anchor: TextAnchor, action: CardAction) -> UUID {
+    mutating func removeHighlight(_ id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }),
+              items[index].source.text != nil, items[index].displayHighlight != nil else { return }
+        if items[index].chat == nil && items[index].attachments.isEmpty {
+            items.remove(at: index)
+        } else {
+            items[index].highlight = nil
+            items[index].highlightPreference = .removed
+        }
+    }
+
+    mutating func upsert(_ anchor: TextAnchor, action: CardAction, refining id: UUID? = nil) -> UUID {
+        // 只移动本次选文刚建的纯标记。拖柄碰到已有选段时沿用原卡及其颜色。
+        if case .mark(let color) = action, let id, let index = items.firstIndex(where: { $0.id == id }),
+           let old = items[index].source.text, old.page == anchor.page, old.key != anchor.key,
+           items[index].highlight != nil, items[index].chat == nil, items[index].attachments.isEmpty {
+            if let target = items.first(where: { $0.source.text?.key == anchor.key }) {
+                items.remove(at: index)
+                if target.displayHighlight == nil { update(target.id) { $0.mark(color) } }
+                return target.id
+            }
+            items[index].source = .text(anchor)
+            items[index].mark(color)
+            sort()
+            return id
+        }
         if let index = items.firstIndex(where: { $0.source.text?.key == anchor.key }) {
-            if case .mark(let color) = action { items[index].highlight = color }
+            if case .mark(let color) = action { items[index].mark(color) }
             return items[index].id
         }
         var card = ReadingCard(id: UUID(), source: .text(anchor))
-        if case .mark(let color) = action { card.highlight = color }
+        if case .mark(let color) = action { card.mark(color) }
         insert(card)
         return card.id
     }

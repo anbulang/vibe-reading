@@ -41,7 +41,7 @@ struct CardList: View {
             .padding(.leading, 20).padding(.trailing, 8).frame(height: 64)
             if cards.isEmpty {
                 ContentUnavailableView("还没有卡片", systemImage: "rectangle.stack",
-                                       description: Text("用笔点选文字，或用手指长按。\n选择「标记」或「解释」后会保存在这里。"))
+                                       description: Text("用笔点选文字，或用手指长按。\n松开即标黄，选段会保存在这里。"))
             } else {
                 ScrollView {
                     LazyVStack(spacing: 14) {
@@ -110,10 +110,17 @@ struct CardList: View {
     }
 
     private func row(_ card: ReadingCard) -> some View {
-        let tint = Color(uiColor: card.highlight?.color ?? .systemBlue)
+        let color = card.displayHighlight
+        let tint = color.map { Color(uiColor: $0.color) } ?? .secondary
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: card.source.text == nil ? "pencil.line" : card.highlight == nil ? "sparkles" : "highlighter").foregroundStyle(tint)
+                if card.hasExplanation {
+                    Image(systemName: "sparkles").foregroundStyle(Color(uiColor: HighlightColor.aurora.color))
+                        .accessibilityLabel("已有解释").accessibilityIdentifier("card.explained")
+                } else {
+                    let icon = card.source.text == nil ? "pencil.line" : (color == nil ? "text.quote" : "highlighter")
+                    Image(systemName: icon).foregroundStyle(tint)
+                }
                 Text("第 \(card.source.page.index + 1) 页").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
                 Button {

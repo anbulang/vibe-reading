@@ -33,6 +33,55 @@ final class ChapterCardsTests: XCTestCase {
         XCTAssertEqual(cards.items.first?.highlight,.pink)
     }
 
+    func testAdjustingFreshMarkMovesOneCardAndRespectsExistingDestination() {
+        var cards = ChapterCards()
+        let old = CardSample.anchor(at: 2)
+        let existing = cards.upsert(old, action: .mark(.pink))
+        let fresh = cards.upsert(CardSample.anchor(at: 25), action: .mark(.green))
+        let expanded = CardSample.anchor(at: 25, text: "stride is two")
+        XCTAssertEqual(cards.upsert(expanded, action: .mark(.green), refining: fresh), fresh)
+        XCTAssertEqual(cards[fresh]?.source.text, expanded)
+        XCTAssertEqual(cards.items.count, 2)
+        XCTAssertEqual(cards.upsert(old, action: .mark(.green), refining: fresh), existing)
+        XCTAssertEqual(cards.items.map(\.id), [existing])
+        XCTAssertEqual(cards[existing]?.highlight, .pink)
+        XCTAssertTrue(cards.valid)
+    }
+
+    func testUnmarkKeepsConversationsAndInkAndRemovesOnlyPlainHighlights() throws {
+        var cards = ChapterCards()
+        let a = CardSample.anchor(at: 2)
+        let chat = cards.upsert(a, action: .mark(.blue))
+        cards.update(chat) { $0.conversation.draft = "这段再看看" }
+        let ink = cards.upsert(CardSample.anchor(at: 25), action: .mark(.pink))
+        let attachment = try LassoSample.attachment(book: "book")
+        cards.update(ink) { $0.attachments = [attachment] }
+        let plain = cards.upsert(CardSample.anchor(at: 45), action: .mark(.yellow), refining: chat)
+        XCTAssertEqual(cards[chat]?.source.text, a)
+        for id in [plain, chat, ink] { cards.removeHighlight(id) }
+        XCTAssertEqual(cards.items.map(\.id), [chat, ink])
+        XCTAssertTrue(cards.items.allSatisfy { $0.highlight == nil })
+        XCTAssertEqual(cards[chat]?.conversation.draft, "这段再看看")
+        XCTAssertEqual(cards[ink]?.attachments, [attachment])
+        XCTAssertEqual(cards.upsert(a, action: .mark(.yellow)), chat)
+        XCTAssertTrue(cards.valid)
+    }
+
+    func testNoExplanationForDraftPlaceholderOrEmptyReply() {
+        var card = ReadingCard(id: UUID(), source: .text(CardSample.anchor()), highlight: .yellow)
+        card.conversation.draft = "还没发出"
+        card.conversation.messages.append(.init(role: .reader, text: "为什么？"))
+        for text in ["此选段暂无模拟解释", "这个问题暂无模拟解答", " \n"] {
+            card.conversation.messages.append(.init(role: .assistant, text: text))
+        }
+        XCTAssertFalse(card.hasExplanation)
+        XCTAssertEqual(card.displayHighlight, .yellow)
+        card.conversation.messages.append(.init(role: .assistant, text: "先看第一组输入。"))
+        card.conversation.failed = true
+        XCTAssertTrue(card.hasExplanation)
+        XCTAssertEqual(card.displayHighlight, .aurora)
+    }
+
     func testOverlapStaysDistinct() {
         var cards = ChapterCards()
         let first = cards.upsert(CardSample.anchor(at:13),action:.mark(.yellow))

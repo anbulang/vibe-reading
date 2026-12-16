@@ -13,6 +13,15 @@ protocol ExplanationProviding: Sendable {
 }
 
 struct LocalExplanation: ExplanationProviding {
+    static let missingExcerpt = "此选段暂无模拟解释"
+    static let missingAnswer = "这个问题暂无模拟解答"
+
+    // 同时识别旧版已落盘的两条本地占位回复。
+    static func providesContent(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        text != missingExcerpt && text != missingAnswer
+    }
+
     enum Script {
         case window, stride
 
@@ -40,11 +49,11 @@ struct LocalExplanation: ExplanationProviding {
 
     func reply(to request: ExplanationRequest) async throws -> String {
         try Task.checkCancellation()
-        guard let script = Script(quote: request.quote) else { return "此选段暂无模拟解释" }
+        guard let script = Script(quote: request.quote) else { return Self.missingExcerpt }
         if let question = request.question {
             let compact = question.filter { !$0.isWhitespace && !$0.isPunctuation }
             guard ["步长是2呢", "步长为2呢", "步长是2", "步长为2"].contains(compact) else {
-                return "这个问题暂无模拟解答"
+                return Self.missingAnswer
             }
             return "窗口向前移动两个位置。\n举例，步长为 2 时，从 A 移到 C，首个预测目标变为 D。"
         }

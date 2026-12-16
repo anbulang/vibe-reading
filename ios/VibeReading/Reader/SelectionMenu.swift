@@ -3,6 +3,9 @@ import UIKit
 @MainActor
 final class SelectionMenu: UIView {
     var perform: ((CardAction) -> Void)?
+    var removeMark: (() -> Void)?
+    var changeColor: ((HighlightColor) -> Void)?
+    private(set) var hasExplanation = false
     private var markColor = HighlightColor.yellow
     private let mark = UIButton(type: .system)
     private let explain = UIButton(type: .system)
@@ -18,14 +21,19 @@ final class SelectionMenu: UIView {
             let marking = button === mark
             var config = UIButton.Configuration.plain()
             config.title = marking ? "标记" : "解释"
-            config.image = UIImage(systemName: marking ? "highlighter" : "sparkles")
-            config.imagePadding = 6
+            if marking {
+                config.imagePlacement = .trailing
+            } else {
+                config.image = UIImage(systemName: "sparkles")
+            }
+            config.imagePadding = 7
             config.contentInsets = .init(top: 0, leading: 0, bottom: 0, trailing: 0)
             config.cornerStyle = .medium
             button.configuration = config
             button.accessibilityIdentifier = marking ? "selection.mark" : "selection.explain"
+            button.accessibilityLabel = config.title
             button.addAction(UIAction { [weak self] _ in
-                guard let self else { return }
+                guard let self, !marking || mark.menu == nil else { return }
                 perform?(marking ? .mark(markColor) : .explain)
             }, for: .touchUpInside)
             addSubview(button)
@@ -40,26 +48,41 @@ final class SelectionMenu: UIView {
         explain.frame = mark.frame.offsetBy(dx: bounds.midX, dy: 0)
     }
 
-    func display(_ frames: MenuFrames, color: HighlightColor, changeColor: Bool, sliding: Bool) {
+    func display(_ frames: MenuFrames, color: HighlightColor, marked: Bool, hasExplanation: Bool, sliding: Bool) {
+        self.hasExplanation = hasExplanation
         frame = frames.frame
         markColor = color
-        mark.menu = changeColor && !sliding ? UIMenu(children: HighlightColor.allCases.map { option in
-            let image = UIImage(systemName: "circle.fill")?.withTintColor(option.color, renderingMode: .alwaysOriginal)
-            return UIAction(title: option.label, image: image, state: color == option ? .on : .off) { [weak self] _ in
-                self?.perform?(.mark(option))
-            }
-        }) : nil
+        mark.configuration?.image = UIImage(systemName: "circle.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))?
+            .withTintColor(color.color, renderingMode: .alwaysOriginal)
+        mark.accessibilityValue = color.label
+        mark.accessibilityHint = marked ? "更改颜色或取消标记" : "标记选中文字"
+        mark.menu = marked && !sliding ? palette(selected: color) : nil
         mark.showsMenuAsPrimaryAction = mark.menu != nil
-        mark.configuration?.title = mark.menu == nil ? "标记" : "换色"
         isUserInteractionEnabled = !sliding
         preview(nil)
         isHidden = false
     }
 
+    private func palette(selected: HighlightColor) -> UIMenu {
+        let options = HighlightColor.allCases.filter { $0 != .aurora || hasExplanation }
+        let colors = options.map { option in
+            let image = UIImage(systemName: "circle.fill")?.withTintColor(option.color, renderingMode: .alwaysOriginal)
+            return UIAction(title: option.label, image: image, state: selected == option ? .on : .off) { [weak self] _ in
+                self?.changeColor?(option)
+            }
+        }
+        let remove = UIAction(title: "取消标记", image: UIImage(systemName: "minus.circle")) { [weak self] _ in
+            self?.removeMark?()
+        }
+        return UIMenu(children: colors + [remove])
+    }
+
     func preview(_ choice: Choice?) {
         for button in [mark, explain] {
             let selected = choice == (button === mark ? Choice.mark : .explain)
-            button.configuration?.baseForegroundColor = selected ? .white : .label
+            let tint = button === explain && hasExplanation ? HighlightColor.aurora.color : UIColor.label
+            button.configuration?.baseForegroundColor = selected ? .white : tint
             button.configuration?.background.backgroundColor = selected ? .systemBlue : .clear
         }
     }

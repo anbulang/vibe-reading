@@ -32,6 +32,7 @@ struct DebugFixture {
                   let anchor = SelectionController().anchor(from: text, in: doc, bookID: book.id) else {
                 throw LibraryError.damaged
             }
+            session.showsSidebar = true
             session.apply(.mark(.yellow), to: anchor)
             if ProcessInfo.processInfo.arguments.contains("-vr-prior-highlights"),
                let original = session.chapterItems.first {

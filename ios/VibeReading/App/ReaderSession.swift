@@ -23,25 +23,51 @@ final class ReaderSession {
         }
     }
 
-    func apply(_ action: CardAction, to anchor: TextAnchor) {
+    @discardableResult
+    func apply(_ action: CardAction, to anchor: TextAnchor, refining previous: UUID? = nil) -> UUID? {
         guard !readOnly, !busy, tools.mode == .select, anchor.valid,
-              let book, book.id == anchor.page.bookID, anchor.page.index < book.pageCount else { return }
-        let id = record.cards.upsert(anchor, action: action)
+              let book, book.id == anchor.page.bookID, anchor.page.index < book.pageCount else { return nil }
+        let id = record.cards.upsert(anchor, action: action, refining: previous)
+        if let previous, previous != id { clearMissingListPosition(previous) }
         if let source = book.chapters.first(where: { $0.pages.contains(anchor.page.index) }), source.id != chapter?.id {
             page = anchor.page.index
         }
-        showsSidebar = true
         switch action {
-        case .mark(let color):
-            record.highlightColor = color
-            activeCardID = nil
+        case .mark:
+            // 选中就能继续阅读，保留侧栏开合、正在看的对话和正文宽度。
+            syncPreferences()
+            changed(immediate: true)
         case .explain:
+            // 直接滑到「解释」时同样标记，但不覆盖原有颜色。
+            if record.cards[id]?.displayHighlight == nil { record.cards.update(id) { $0.mark(.yellow) } }
             openExplanation(cardID: id)
-            return
         }
-        syncPreferences()
+        return id
+    }
+
+    func changeHighlight(_ color: HighlightColor, on id: UUID) {
+        guard !readOnly, !busy, tools.mode == .select, let card = record.cards[id],
+              card.source.page.bookID == book?.id, card.displayHighlight != nil,
+              color != .aurora || card.hasExplanation else { return }
+        record.cards.update(id) {
+            $0.highlight = color == .aurora ? .yellow : color
+            $0.highlightPreference = color == .aurora ? nil : .manual
+        }
         changed(immediate: true)
     }
+
+    func removeHighlight(_ id: UUID) {
+        guard !readOnly, !busy, tools.mode == .select, let card = record.cards[id],
+              card.source.page.bookID == book?.id, card.displayHighlight != nil else { return }
+        record.cards.removeHighlight(id)
+        clearMissingListPosition(id)
+        changed(immediate: true)
+    }
+
+    private func clearMissingListPosition(_ id: UUID) {
+        if record.listPosition?.top == id, record.cards[id] == nil { record.listPosition = nil }
+    }
+
     var tools = ToolState()
     var showsSidebar = false
     var canNavigate: Bool {

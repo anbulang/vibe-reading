@@ -6,11 +6,12 @@
 
 ## 第一阶段 · iPad 阅读原型
 
-[六张预览](docs/design/2026-12-15/ipad-reader-p1/README.md) · [Apple Pencil 操作图](docs/design/2026-12-15/ipad-reader-p1/Vibe-Reading-Apple-Pencil-Guide.pdf) · [技术选型](docs/superpowers/specs/2026-12-15-ipad-reader-prototype-design.md) · [开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md) · [真机走查](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)
+[标黄与极光紫对比](docs/design/2026-12-16/ipad-reader-p1/aurora.png) · [选文菜单](docs/design/2026-12-16/ipad-reader-p1/selection.png) · [早期静态稿](docs/design/2026-12-15/ipad-reader-p1/README.md) · [Apple Pencil 操作图](docs/design/2026-12-15/ipad-reader-p1/Vibe-Reading-Apple-Pencil-Guide.pdf) · [技术选型](docs/superpowers/specs/2026-12-15-ipad-reader-prototype-design.md) · [开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md) · [真机走查](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)
 
 从「文件」打开一份可复制文字的本地 PDF。标题菜单可切换章节和文件。能识别的一级书签用作分章依据，缺少有效书签时保留整本连续阅读。
 
-- **选文**　用笔点词或拖选，也可用手指长按。松开后点「标记」或「解释」。同一选段复用一张卡。解释在本机按样例模拟，草稿和历史保留在卡内。
+- **选文**　用笔点词或拖选，也可用手指长按。松开即标黄并保存，侧栏保持原样。点「标记 🟡」可换色或取消标记。点「解释」在原卡打开本地模拟对话，草稿和历史留在卡内。
+- **极光紫**　拿到解释后，默认高亮变为浅紫渐变，旁边有紫色星光。自己选过的颜色保留。紫色只表示有解释可回看，理解程度由读者自己判断。
 - **书写**　切换到书写后用笔落墨，手指滚动和缩放。再次点击画笔可换笔种。撤销和重做作用于当前页的本次书写。套索圈住整笔后可生成卡片、追加或在对比后更新指定附件。擦掉原迹不会删除卡片副本。
 - **保存**　原文件不变，应用内副本、页笔迹、卡片及阅读位置存于本机。看到「未保存，重试」请先重试，确认成功后再换书。遇到损坏的卡片或手写附件时保留原记录，以只读方式打开。删除 App 可能丢失本地记录。
 
@@ -27,7 +28,7 @@ open ios/VibeReading.xcodeproj
 
 在 Xcode 中选择 `VibeReading` 和 iPad 模拟器运行。默认进入本地书库。调试时可在启动参数中添加 `-vr-fixture fresh`，用隔离目录新建三章五页的样例与一张高亮卡。改为 `-vr-fixture resume` 可重开同一份样例。若需检查长列表在横竖屏切换后能否找回原卡，在 `-vr-fixture fresh` 后追加 `-vr-prior-highlights`。移除参数即可回到普通书库。调试样例不会进入 Release。
 
-从仓库根目录运行全套测试。若本机没有同名模拟器，请用 `xcrun simctl list devices available` 查到的 iPad 名称和系统版本替换目标。
+从仓库根目录运行全套测试。若本机没有同名模拟器，请用 `xcrun simctl list devices available` 查到的 iPad 名称和系统版本替换目标。多个项目同时做界面测试时，分配独立的模拟器，避免另一个 App 切到前台中断选文。
 
 ```sh
 xcodegen generate --spec ios/project.yml

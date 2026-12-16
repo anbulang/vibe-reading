@@ -50,6 +50,61 @@ final class CardConversationTests: XCTestCase {
         XCTAssertNil(session.record.cards[request.cardID]?.conversation.pendingID)
     }
 
+    func testOldExplanationWithoutColorIsVisibleUntilExplicitlyUnmarked() async throws {
+        let (session, _, _) = try await setupCards()
+        let book = try XCTUnwrap(session.book)
+        let anchor = CardSample.anchor(at: 85, page: 0, book: book.id)
+        // 旧版直接解释时只保存聊天，未写入高亮颜色。
+        let id = session.record.cards.upsert(anchor, action: .explain)
+        session.record.cards.update(id) {
+            $0.conversation.messages = [.init(role: .assistant, text: "保留旧对话")]
+        }
+        XCTAssertNil(session.record.cards[id]?.highlight)
+        session.changed(immediate: true)
+        await session.flush()
+        let restored = ReaderSession(root: books)
+        await restored.restore()
+        XCTAssertEqual(restored.record.cards[id]?.displayHighlight, .aurora)
+        restored.removeHighlight(id)
+        await restored.flush()
+        let unmarked = ReaderSession(root: books)
+        await unmarked.restore()
+        XCTAssertNil(unmarked.record.cards[id]?.displayHighlight)
+        XCTAssertEqual(unmarked.record.cards[id]?.conversation.messages.first?.text, "保留旧对话")
+        unmarked.apply(.mark(.yellow), to: anchor)
+        XCTAssertEqual(unmarked.record.cards[id]?.displayHighlight, .aurora)
+    }
+
+    func testAuroraFollowsRealReplyAndSurvivesReopenAndOverrides() async throws {
+        let (session, blue, yellow) = try await setupCards()
+        session.openExplanation(cardID: yellow)
+        let pending = try await bot.get(0)
+        XCTAssertEqual(session.record.cards[yellow]?.displayHighlight, .yellow)
+        try await resolve(pending, with: nil, session: session)
+        XCTAssertEqual(session.record.cards[yellow]?.displayHighlight, .yellow)
+        session.retryExplanation(cardID: yellow)
+        try await resolve(bot.get(1), with: "这是关于词元的解释。", session: session)
+        XCTAssertEqual(session.record.cards[yellow]?.displayHighlight, .aurora)
+        XCTAssertEqual(session.record.cards[yellow]?.highlight, .yellow)
+        session.openExplanation(cardID: blue)
+        try await resolve(bot.get(2), with: "第二段的解释", session: session)
+        XCTAssertTrue(session.record.cards[blue]?.hasExplanation == true)
+        XCTAssertEqual(session.record.cards[blue]?.displayHighlight, .blue)
+        session.closeConversation()
+        await session.flush()
+        let restored = ReaderSession(root: books)
+        await restored.restore()
+        XCTAssertEqual(restored.record.cards[yellow]?.displayHighlight, .aurora)
+        restored.changeHighlight(.yellow, on: yellow)
+        XCTAssertEqual(restored.record.cards[yellow]?.displayHighlight, .yellow)
+        restored.changeHighlight(.aurora, on: yellow)
+        XCTAssertEqual(restored.record.cards[yellow]?.displayHighlight, .aurora)
+        restored.removeHighlight(yellow)
+        XCTAssertNil(restored.record.cards[yellow]?.displayHighlight)
+        XCTAssertTrue(restored.record.cards[yellow]?.hasExplanation == true)
+        await restored.flush()
+    }
+
     func testReplyWhileOtherCardIsOpen() async throws {
         let (session, a, b) = try await setupCards()
         session.openExplanation(cardID: a)
@@ -191,6 +246,7 @@ final class CardConversationTests: XCTestCase {
         let request = try await bot.get(0)
         selection.sample(.ended(valid, target))
         XCTAssertEqual(session.record.cards.items.count, 1)
+        XCTAssertEqual(session.record.cards[request.cardID]?.highlight, .yellow)
         let count = await bot.requests.count
         XCTAssertEqual(count, 1)
         try await resolve(request, with: "已确认", session: session)

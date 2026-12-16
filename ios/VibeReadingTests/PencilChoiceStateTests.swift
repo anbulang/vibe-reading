@@ -17,7 +17,7 @@ final class PencilChoiceStateTests: XCTestCase {
         var state = started()
         XCTAssertEqual(state.reduce(.tick(id,349,frames)),.none)
         XCTAssertEqual(state.reduce(.tick(id,350,frames)),.show)
-        XCTAssertEqual(state.reduce(.end(id,tip)),.keep)
+        XCTAssertEqual(state.reduce(.end(id,tip)),.finishSelection)
     }
 
     func testRelativeForceOnlyOpensMenu() {
@@ -27,7 +27,7 @@ final class PencilChoiceStateTests: XCTestCase {
         _ = state.reduce(.move(id,tip,100,0.36))
         XCTAssertEqual(state.reduce(.tick(id,179,frames)),.none)
         XCTAssertEqual(state.reduce(.tick(id,180,frames)),.show)
-        XCTAssertEqual(state.reduce(.end(id,tip)),.keep)
+        XCTAssertEqual(state.reduce(.end(id,tip)),.finishSelection)
         for force: CGFloat? in [nil,0.97] {
             var other = started(0.97)
             _ = other.reduce(.move(id,tip,15,force))
@@ -45,6 +45,16 @@ final class PencilChoiceStateTests: XCTestCase {
         XCTAssertEqual(state.reduce(.move(id,explain,418,nil)),.preview(.explain))
         XCTAssertEqual(state.reduce(.end(id,explain)),.commit(.explain))
         XCTAssertEqual(state.reduce(.end(id,explain)),.none)
+    }
+
+    func testFinalSampleDeterminesButtonEvenIfMoveWasCoalesced() {
+        var state = started()
+        _ = state.reduce(.tick(id, 350, frames))
+        _ = state.reduce(.move(id, mark, 370, nil))
+        XCTAssertEqual(state.reduce(.end(id, explain)), .commit(.explain))
+        state = started()
+        _ = state.reduce(.tick(id, 350, frames))
+        XCTAssertEqual(state.reduce(.end(id, explain)), .commit(.explain))
     }
 
     func testOutsideLiftKeepsSelection() {
@@ -71,14 +81,14 @@ final class PencilChoiceStateTests: XCTestCase {
         XCTAssertEqual(state.reduce(.tick(id,500,frames)),.none)
         XCTAssertEqual(state.reduce(.move(id,tip,550,0.9)),.none)
         XCTAssertEqual(state.reduce(.end(id,explain)),.none)
-        XCTAssertEqual(state.reduce(.end(fresh,tip)),.keep)
+        XCTAssertEqual(state.reduce(.end(fresh,tip)),.finishSelection)
     }
 
-    func testNoRoomUsesTap() {
+    func testNoRoomStillMarksOnLift() {
         var state = started()
         XCTAssertNil(MenuFrames.place(near:tip, avoiding: CGRect(x:0,y:10,width:200,height:80),
                                        inside:CGRect(x:0,y:0,width:180,height:110)))
         XCTAssertEqual(state.reduce(.tick(id,360,nil)),.none)
-        XCTAssertEqual(state.reduce(.end(id,explain)),.keep)
+        XCTAssertEqual(state.reduce(.end(id,explain)),.finishSelection)
     }
 }

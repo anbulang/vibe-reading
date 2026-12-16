@@ -14,7 +14,7 @@
 
 - 仅 iPad，iPadOS 18.0 起，Swift 6 语言模式。应用无第三方运行时依赖。系统下限只针对原型。
 - 一次阅读一份本地文字 PDF。第 2 章的真实验收范围是 PDF 第 25–63 页，即 `24..<63`。不按书名或页数硬编码，目录决定范围。整章可跨次继续。
-- 顶部只有「选文」「书写」两种笔模式。先选文，再点按「标记」或「解释」，也可直接滑到对应按钮抬笔。新书默认选文。书写、套索或取消都不自动建卡。
+- 顶部只有「选文」「书写」两种笔模式。选文后松手即标黄并存卡，点「标记 🟡」可换色或取消。点按或滑到「解释」抬笔，在同卡打开对话。拿到有效解释后，默认标记显示极光紫。新书默认选文。书写、套索或取消都不自动建卡。
 - 第二代为原生支持目标。PencilKit 接手书写，UIKit 接收笔身双击与选文触点。双击遵循系统偏好。无压感可停笔滑选，普通点按始终可用。不依赖悬停或 Pencil Pro 专有动作。
 - 一笔归起笔页，一次选文限一页。坐标只绑定原始 PDF 页与原版面。黑、蓝、红、绿四种笔色，整笔橡皮、撤销、重做和套索。
 - 卡片使用稳定 UUID，聊天仅在原卡展开。模拟回答标「模拟解释」。全程离线可用，不接真实 AI，不上传内容，不改源文件。预览中的例文不得替换实际书页。
@@ -201,11 +201,11 @@ XCTAssertEqual(cards.items.count, 2)
 
 - [x] **4.2 补输入边界。** `testCancelHasNoEffects` 断言未确认、点空白或切至书写时无新高亮、卡片、请求。`testBrokenIdentifierKeepsLineRects` 用两个同基线但文字层拆开的片段，保留原文并置核对标志。`testCrossPageAndMissingText` 断言跨页拖动保留起页有效范围，纯图片不造引文。`testAnchorRoundTripOnRotatedCrop` 校验位置经缩放还原，错配只定位旧矩形。
 - [x] **4.3 先测快捷选择。** `testStillTipOpensWithoutMove` 在无压力且没有新触点时推进至 349 和 350 ms，分别断言隐藏和出现。`testRelativeForceOnlyOpensMenu` 检查压差 0.14、0.16 与 79、80 ms 边界，初始重压、估计值、预测值、恒定压力都不能单独触发。菜单出现时尚未提交。
-- [x] **4.4 补取消和命中测试。** `testLiftOverLastTargetCommitsOnce` 复现进入标记、移动到解释、松笔、重复结束，断言同一锚点仅一次解释。`testOutsideLiftKeepsSelection` 验证滑出不提交。`testResumeDragResetsDwell` 验证慢拖继续选文。`testStaleTimersAndLateForceIgnored` 覆盖旋转、翻页、切书、切模式、取消后出现新选区。`testNoRoomUsesTap` 保证按钮不压在笔尖上。书写与套索事件不进入这套逻辑。
+- [x] **4.4 补取消和命中测试。** `testLiftOverLastTargetCommitsOnce` 复现进入标记、移动到解释、松笔、重复结束，断言同一锚点仅一次解释。`testOutsideLiftKeepsSelection` 验证从按钮滑出不提交。`testFinalSampleDeterminesButtonEvenIfMoveWasCoalesced` 以抬笔落点确定按钮。`testExtendingFreshMarkOffPageRestoresOriginalBeforeExplaining` 验证拖柄越界后仍在原卡展开解释。`testResumeDragResetsDwell` 验证慢拖继续选文。`testStaleTimersAndLateForceIgnored` 覆盖旋转、翻页、切书、切模式、取消后出现新选区。`testNoRoomStillMarksOnLift` 保证按钮不压在笔尖上。书写与套索事件不进入这套逻辑。
 - [x] **4.5 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/SelectionControllerTests -only-testing:VibeReadingTests/ChapterCardsTests -only-testing:VibeReadingTests/PencilChoiceStateTests`，预期重复建卡、错误合并、菜单时序或误提交断言失败。
 - [x] **4.6 连接选文。** Pencil 手势限定触点类型，手指长按辅助选文。点词走 selectionForWord，拖选走起止点选取，端点可调。临时选区使用单套菜单和拖柄，避免叠出系统菜单。用 PDFSelection 的页内范围、selectionsByLine 与 bounds 提取锚点。相同基线被分段、文字与范围回读冲突则显示「请核对原文」，不重写符号。
-- [x] **4.7 接入[图 1b 滑选](../../design/2026-12-15/ipad-reader-p1/01b-pencil-action.png)。** 在有效选区延迟 350 ms 或可靠压力比本次基准高 0.15 达 80 ms 时显示菜单，移动超过 6 pt 重计。一次触点由同一个识别器跟踪。菜单在阅读区以至少 44 pt 的独立目标命中，随手势高亮。只有在目标内抬笔才能提交。无空间或直接抬笔显示点按菜单。失焦等取消路径同步清除计时和令牌。阈值集中在一处，按 C4、C5 调整。
-- [x] **4.8 存卡和回看。** 点按和滑选经同一入口按键复用原卡并原子写入 ReaderRecord。按页、位置、稳定 ID 排序。列表按本章过滤，点原文箭头定位。已标记色绘制在独立层，不修改源 PDF。点击已有高亮可换色或打开相同卡。解释先进入对应卡片，下一任务补全对话。自此所有卡片、视口和草稿写入都通过同一个 ReaderSession 的最新记录生成下一修订，禁止异步操作拿过期整份记录回写。
+- [x] **4.7 接入[图 1b 滑选](../../design/2026-12-15/ipad-reader-p1/01b-pencil-action.png)。** 在有效选区延迟 350 ms 或可靠压力比本次基准高 0.15 达 80 ms 时显示菜单，移动超过 6 pt 重计。一次触点由同一个识别器跟踪。菜单在阅读区以至少 44 pt 的独立目标命中，随手势高亮。普通抬笔直接标黄，滑到「解释」抬笔打开同卡对话。滑入按钮又滑出则保留临时选区。空间不足时松手再显示菜单。失焦等取消路径同步清除计时和令牌。阈值集中在一处，按 C4、C5 调整。
+- [x] **4.8 存卡和回看。** 点按和滑选经同一入口按键复用原卡并原子写入 ReaderRecord。按页、位置、稳定 ID 排序。列表按本章过滤，点原文箭头定位。已标记色绘制在独立层，不修改源 PDF。点击已有高亮可换色、取消标记或打开相同卡。拖柄只调整本次新建的纯标记。解释先进入对应卡片，下一任务补全对话。自此所有卡片、视口和草稿写入都通过同一个 ReaderSession 的最新记录生成下一修订，禁止异步操作拿过期整份记录回写。
 - [ ] **4.9 复跑 4.5 至通过。** 手查图一、图 1b、B2 和 C3–C6 的选文部分。两处 stride 各能回到对应位置。读取任务 3 的旧存档时默认空集合且墨迹不丢。
 - [x] **4.10 提交。** `feat(cards): 支持一次落笔选文并在同卡标记或打开解释`。
 

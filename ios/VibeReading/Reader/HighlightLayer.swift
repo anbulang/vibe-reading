@@ -1,4 +1,4 @@
-import UIKit
+import PDFKit
 
 extension HighlightColor {
     var color: UIColor {
@@ -7,6 +7,12 @@ extension HighlightColor {
         case .pink: .systemPink
         case .blue: .systemBlue
         case .green: .systemGreen
+        case .aurora:
+            UIColor { trait in
+                trait.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.73, green: 0.64, blue: 1, alpha: 1)
+                    : UIColor(red: 118/255, green: 82/255, blue: 232/255, alpha: 1)
+            }
         }
     }
     var label: String {
@@ -15,6 +21,7 @@ extension HighlightColor {
         case .pink: "粉色"
         case .blue: "蓝色"
         case .green: "绿色"
+        case .aurora: "极光紫"
         }
     }
 }
@@ -24,7 +31,11 @@ final class HighlightLayer: UIView {
     struct Mark: Equatable {
         let rect: CGRect
         let color: HighlightColor
+        var sparkle = false
     }
+    private weak var page: PDFPage?
+    private var canvasToPage = CGAffineTransform.identity
+    private let star = UIImage(systemName: "sparkles")?.withTintColor(HighlightColor.aurora.color, renderingMode: .alwaysOriginal)
     var marks: [Mark] = [] {
         didSet { if marks != oldValue { setNeedsDisplay() } }
     }
@@ -38,19 +49,58 @@ final class HighlightLayer: UIView {
     }
     required init?(coder: NSCoder) { nil }
 
-    func show(_ cards: [ReadingCard], on key: PageKey, geometry: PageGeometry, activeID: UUID?) {
-        let projection = geometry.canvasToPage.inverted()
+    func show(_ cards: [ReadingCard], on key: PageKey, geometry: PageGeometry, activeID: UUID?, page: PDFPage?) {
+        self.page = page
+        canvasToPage = geometry.canvasToPage
+        let projection = canvasToPage.inverted()
         marks = cards.compactMap { card -> [Mark]? in
-            guard let anchor = card.source.text, anchor.page == key,
-                  let color = card.highlight ?? (card.id == activeID ? .blue : nil) else { return nil }
-            return anchor.rects.map { Mark(rect: $0.applying(projection), color: color) }
+            guard let anchor = card.source.text, anchor.page == key, card.highlightPreference != .removed,
+                  let color = card.displayHighlight ?? (card.id == activeID ? .blue : nil) else { return nil }
+            let explained = card.hasExplanation
+            return anchor.rects.enumerated().map { index, rect in
+                Mark(rect: rect.applying(projection), color: color, sparkle: explained && index == 0)
+            }
         }.flatMap { $0 }
     }
 
     override func draw(_ rect: CGRect) {
         for mark in marks where mark.rect.intersects(rect) {
-            mark.color.color.withAlphaComponent(mark.color == .yellow ? 0.42 : 0.24).setFill()
-            UIBezierPath(roundedRect: mark.rect.insetBy(dx: -1, dy: -0.5), cornerRadius: 3).fill()
+            let band = mark.rect.insetBy(dx: -1, dy: -0.5)
+            let path = UIBezierPath(roundedRect: band, cornerRadius: 3)
+            if mark.color == .aurora, let context = UIGraphicsGetCurrentContext() {
+                drawAurora(in: band, clippedTo: path, context: context)
+            } else {
+                mark.color.color.withAlphaComponent(mark.color == .yellow ? 0.42 : 0.24).setFill()
+                path.fill()
+            }
+            if mark.sparkle { drawStar(beside: band) }
+        }
+    }
+
+    private func drawAurora(in rect: CGRect, clippedTo path: UIBezierPath, context: CGContext) {
+        let colors = [UIColor(red: 0.53, green: 0.32, blue: 1, alpha: 0.27).cgColor,
+                      UIColor(red: 0.32, green: 0.45, blue: 1, alpha: 0.19).cgColor]
+        guard let wash = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
+                                    locations: nil) else { return }
+        context.saveGState()
+        path.addClip()
+        context.drawLinearGradient(wash, start: CGPoint(x: rect.minX, y: rect.midY),
+                                   end: CGPoint(x: rect.maxX, y: rect.midY), options: [])
+        HighlightColor.aurora.color.withAlphaComponent(0.68).setFill()
+        context.fill(CGRect(x: rect.minX, y: rect.maxY - 1.4, width: rect.width, height: 1.4))
+        context.restoreGState()
+    }
+
+    private func drawStar(beside line: CGRect) {
+        // 优先紧跟引文的左边缘，句中选词则退到页边，始终让出正文。
+        let size = min(16, line.height * 0.84)
+        for x in [line.minX - size - 5, CGFloat(6)] {
+            let box = CGRect(x: x, y: line.midY - size / 2, width: size, height: size)
+            guard x >= 0, box.maxX < line.minX,
+                  page?.selection(for: box.insetBy(dx: -2, dy: -2).applying(canvasToPage))?.string?.isEmpty != false
+            else { continue }
+            star?.draw(in: box)
+            return
         }
     }
 }

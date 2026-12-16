@@ -9,17 +9,24 @@ struct MenuFrames {
         return point.x < frame.midX ? .mark : .explain
     }
 
-    static func place(near tip: CGPoint, avoiding text: CGRect, inside visible: CGRect) -> Self? {
+    static func place(near tip: CGPoint, avoiding text: CGRect, inside visible: CGRect,
+                      coversText: (CGRect) -> Bool = { _ in false }) -> Self? {
         let width: CGFloat = 210, height: CGFloat = 50
         let box = visible.insetBy(dx: 8, dy: 8)
         guard box.width >= width, box.height >= height else { return nil }
-        let x = min(box.maxX - width, max(box.minX, tip.x - width / 2))
         let avoid = text.union(CGRect(origin: tip, size: CGSize(width: 1, height: 1))).insetBy(dx: -15, dy: -18)
+        var nearest: Self?
+        // 先找选段上方的空白，再试下方。整页都是正文时仍靠近笔尖。
         for y in [avoid.minY - height, avoid.maxY] {
-            let rect = CGRect(x: x, y: y, width: width, height: height)
-            if box.contains(rect) { return Self(frame: rect) }
+            for offset in [width / 2, 28, width - 28] {
+                let x = min(box.maxX - width, max(box.minX, tip.x - offset))
+                let rect = CGRect(x: x, y: y, width: width, height: height)
+                guard box.contains(rect) else { continue }
+                if nearest == nil { nearest = Self(frame: rect) }
+                if !coversText(rect) { return Self(frame: rect) }
+            }
         }
-        return nil
+        return nearest
     }
 
     static func tapOnly(in visible: CGRect, near tip: CGPoint) -> Self {
@@ -37,7 +44,7 @@ enum ChoiceEvent {
     case cancel
 }
 enum ChoiceEffect: Equatable {
-    case none, show, drag, preview(Choice?), keep, commit(Choice), cancel
+    case none, show, drag, preview(Choice?), keep, finishSelection, commit(Choice), cancel
 }
 
 struct PencilChoiceState {
@@ -54,7 +61,6 @@ struct PencilChoiceState {
     private var pressed: Int?
     private var menu: MenuFrames?
     private var entered = false
-    private var hovered: Choice?
 
     var deadline: Int? {
         guard id != nil, menu == nil else { return nil }
@@ -87,7 +93,6 @@ struct PencilChoiceState {
                 if target != nil { entered = true }
                 let towardMenu = (menu.frame.midY - origin.y) * dy > 0 && abs(dy) > abs(dx) * 0.28
                 if entered || !moved || towardMenu {
-                    hovered = target
                     return .preview(target)
                 }
                 self.menu = nil
@@ -112,8 +117,9 @@ struct PencilChoiceState {
         case let .end(token, point):
             guard token == id else { return .none }
             defer { self = Self() }
-            if let hovered, menu?.choice(at: point) == hovered { return .commit(hovered) }
-            return .keep
+            if let target = menu?.choice(at: point) { return .commit(target) }
+            // 进入按钮后又滑出是撤回选择；普通抬笔默认标记。
+            return entered ? .keep : .finishSelection
         case .cancel:
             self = Self()
             return .cancel
