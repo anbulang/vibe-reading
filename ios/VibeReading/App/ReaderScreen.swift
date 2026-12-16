@@ -46,7 +46,10 @@ struct ReaderScreen: View {
         }
         .onChange(of: session.tools.current) { session.syncPreferences() }
         .onChange(of: session.tools.color) { session.syncPreferences() }
-        .onChange(of: session.showsSidebar) { session.syncPreferences() }
+        .onChange(of: session.showsSidebar) { _, open in
+            if !open && session.activeCardID != nil { session.closeConversation() }
+            session.syncPreferences()
+        }
         .task { await session.restore() }
         .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
             switch result {

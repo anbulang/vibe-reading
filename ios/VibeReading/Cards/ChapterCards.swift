@@ -26,6 +26,11 @@ struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     var source: CardSource
     var highlight: HighlightColor?
+    var chat: CardConversation?
+    var conversation: CardConversation {
+        get { chat ?? CardConversation() }
+        set { chat = newValue }
+    }
 }
 
 struct ChapterCards: Codable, Equatable, Sendable {
@@ -38,6 +43,18 @@ struct ChapterCards: Codable, Equatable, Sendable {
     }
 
     subscript(id: UUID) -> ReadingCard? { items.first { $0.id == id } }
+
+    mutating func update(_ id: UUID, _ edit: (inout ReadingCard) -> Void) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        edit(&items[index])
+    }
+
+    mutating func recoverInterruptedRequests() {
+        for index in items.indices where items[index].conversation.pendingID != nil {
+            items[index].conversation.pendingID = nil
+            items[index].conversation.failed = true
+        }
+    }
 
     mutating func upsert(_ anchor: TextAnchor, action: CardAction) -> UUID {
         if let index = items.firstIndex(where: { $0.source.text?.key == anchor.key }) {

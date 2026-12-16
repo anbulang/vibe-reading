@@ -1,0 +1,130 @@
+import SwiftUI
+
+struct ConversationPane: View {
+    let session: ReaderSession
+    let card: ReadingCard
+    let wide: Bool
+    @FocusState private var editing: Bool
+    @State private var expanded = false
+    private var chat: CardConversation { card.conversation }
+    private var title: String {
+        guard let text = card.source.text else { return "手写笔记" }
+        return LocalExplanation.Script(quote: text.quote)?.title ?? "选段解释"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button {
+                    editing = false
+                    session.closeConversation()
+                } label: {
+                    Label("本章卡片", systemImage: "chevron.left").frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("chat.close")
+                Spacer()
+                Text("模拟解释").font(.caption.weight(.medium))
+                    .foregroundStyle(.tint).padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Color.accentColor.opacity(0.1), in: Capsule())
+                    .accessibilityIdentifier("chat.local")
+            }
+            .padding(.horizontal, 18).frame(height: 62)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        source
+                        Divider()
+                        ForEach(chat.messages) { bubble($0) }
+                        if chat.pendingID != nil {
+                            ProgressView("正在准备示例…").font(.footnote)
+                        } else if chat.failed {
+                            Label("上次的解释未完成", systemImage: "exclamationmark.circle").font(.callout)
+                            Button("重试", systemImage: "arrow.clockwise") { session.retryExplanation(cardID: card.id) }
+                                .accessibilityIdentifier("chat.retry")
+                        }
+                        Color.clear.frame(height: 4).id("chat.end")
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: chat.messages.count) { _, _ in scroll.scrollTo("chat.end", anchor: .bottom) }
+                .onChange(of: editing) { _, focused in
+                    if focused { scroll.scrollTo("chat.end", anchor: .bottom) }
+                }
+            }
+            composer
+        }
+        .background(Color(uiColor: .secondarySystemBackground))
+        .onChange(of: editing) { _, focused in
+            if focused && session.tools.activity == .idle { session.tools.activity = .editing }
+            if !focused && session.tools.activity == .editing { session.tools.activity = .idle }
+        }
+        .onDisappear { if session.tools.activity == .editing { session.tools.activity = .idle } }
+    }
+
+    private var source: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title3.bold()).padding(.top, 6)
+            Button { expanded.toggle() } label: {
+                Text(card.source.title).font(.system(.body, design: .serif))
+                    .multilineTextAlignment(.leading).lineSpacing(4).lineLimit(expanded ? nil : 4)
+                    .padding(.leading, 13).frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .leading) { Capsule().fill(.tint).frame(width: 3) }
+            }
+            .buttonStyle(.plain)
+            HStack(spacing: 10) {
+                Text("第 \(card.source.page.index + 1) 页")
+                Button {
+                    editing = false
+                    if !wide { session.showsSidebar = false }
+                    session.controller?.go(to: card.source)
+                } label: {
+                    HStack(spacing: 4) { Text("回到原文"); Image(systemName: "arrow.up.right") }
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("chat.source")
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
+            if card.source.text?.needsReview == true {
+                Label("请核对原文", systemImage: "text.magnifyingglass").font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private func bubble(_ message: CardConversation.Message) -> some View {
+        let reader = message.role == .reader
+        return HStack(alignment: .top, spacing: 9) {
+            if reader { Spacer(minLength: 28) }
+            else { Image(systemName: "sparkles").foregroundStyle(.tint).padding(.top, 9).accessibilityHidden(true) }
+            Text(message.text).lineSpacing(4).textSelection(.enabled)
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(reader ? Color.accentColor.opacity(0.14) : Color(uiColor: .systemBackground),
+                            in: .rect(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(.quaternary, lineWidth: reader ? 0 : 0.6))
+                .accessibilityIdentifier(reader ? "chat.question" : "chat.reply")
+            if !reader { Spacer(minLength: 4) }
+        }
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            TextField("继续提问…", text: Binding(get: {
+                session.record.cards[card.id]?.conversation.draft ?? ""
+            }, set: { session.setDraft($0, cardID: card.id) }), axis: .vertical)
+            .focused($editing)
+            .lineLimit(1...4).textFieldStyle(.plain)
+            .padding(.leading, 15).padding(.vertical, 12)
+            .accessibilityIdentifier("chat.draft")
+            Button { session.sendFollowUp(cardID: card.id) } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 29))
+                    .frame(width: 48, height: 48)
+            }
+            .disabled(chat.pendingID != nil || chat.failed || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
+        }
+        .disabled(session.readOnly)
+        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(editing ? Color.accentColor : .secondary.opacity(0.25)))
+        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 20)
+    }
+}

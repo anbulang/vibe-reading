@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor @Observable
 final class ReaderSession {
     let library: BookLibrary
+    let explanation: any ExplanationProviding
     let store: ReaderStore
     let ink: InkSession
     @ObservationIgnored weak var controller: ReaderController?
@@ -29,7 +30,9 @@ final class ReaderSession {
         case .mark(let color):
             record.highlightColor = color
             activeCardID = nil
-        case .explain: activeCardID = id
+        case .explain:
+            openExplanation(cardID: id)
+            return
         }
         syncPreferences()
         changed(immediate: true)
@@ -50,7 +53,9 @@ final class ReaderSession {
     @ObservationIgnored private var queued: (String,ReaderRecord)?
     @ObservationIgnored private var dirty = false
 
-    init(root: URL = BookLibrary.defaultRoot, writer: @escaping ReaderStore.Write = AtomicFiles.write) {
+    init(root: URL = BookLibrary.defaultRoot, writer: @escaping ReaderStore.Write = AtomicFiles.write,
+         explanation: any ExplanationProviding = LocalExplanation()) {
+        self.explanation = explanation
         library = BookLibrary(root: root)
         store = ReaderStore(root: root, write: writer)
         ink = InkSession(store:store)
@@ -105,6 +110,7 @@ final class ReaderSession {
         dirty = false
         activeCardID = nil
         record = incoming
+        record.cards.recoverInterruptedRequests()
         tools = ToolState()
         tools.color = incoming.color
         tools.lastInk = incoming.inkTool

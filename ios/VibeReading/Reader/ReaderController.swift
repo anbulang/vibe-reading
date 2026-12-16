@@ -88,6 +88,7 @@ final class ReaderController: UIViewController {
         }
         selection.cancel()
         changingDocument = true
+        let firstLayout = laidOutSize == .zero
         laidOutSize = pdf.bounds.size
         let fit = fitScale
         pdf.minScaleFactor = fit
@@ -101,6 +102,11 @@ final class ReaderController: UIViewController {
             let center = pdf.convert(point,from:target)
             let topLeft = pdf.convert(CGPoint(x:center.x - pdf.bounds.width / 2,y:center.y),to:target)
             pdf.go(to: PDFDestination(page:target,at:topLeft))
+        } else if firstLayout, let first = pdf.document?.page(at: 0) {
+            // PDFKit 调整倍率时默认保留视图中心，新书需显式定位到页首。
+            let rect = pdf.convert(first.bounds(for: .cropBox), from: first)
+            let point = pdf.convert(CGPoint(x: rect.minX, y: rect.minY), to: first)
+            pdf.go(to: PDFDestination(page: first, at: point))
         }
         overlays.relayout()
         changingDocument = false

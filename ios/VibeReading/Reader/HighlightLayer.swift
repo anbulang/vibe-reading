@@ -38,10 +38,11 @@ final class HighlightLayer: UIView {
     }
     required init?(coder: NSCoder) { nil }
 
-    func show(_ cards: [ReadingCard], on key: PageKey, geometry: PageGeometry) {
+    func show(_ cards: [ReadingCard], on key: PageKey, geometry: PageGeometry, activeID: UUID?) {
         let projection = geometry.canvasToPage.inverted()
         marks = cards.compactMap { card -> [Mark]? in
-            guard let anchor = card.source.text, anchor.page == key, let color = card.highlight else { return nil }
+            guard let anchor = card.source.text, anchor.page == key,
+                  let color = card.highlight ?? (card.id == activeID ? .blue : nil) else { return nil }
             return anchor.rects.map { Mark(rect: $0.applying(projection), color: color) }
         }.flatMap { $0 }
     }

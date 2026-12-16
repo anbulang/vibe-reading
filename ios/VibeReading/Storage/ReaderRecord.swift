@@ -7,6 +7,7 @@ struct ReaderRecord: Codable, Sendable {
     var color: InkColor = .black
     var inkTool: ReaderTool = .pencil
     var showsSidebar = false
+    var listPosition: CardListPosition?
     var highlightColor: HighlightColor?
     private var cardSet: ChapterCards?
     var cards: ChapterCards {

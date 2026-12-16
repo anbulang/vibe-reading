@@ -3,9 +3,27 @@ import SwiftUI
 struct CardList: View {
     let session: ReaderSession
     let wide: Bool
+    @State private var position = ScrollPosition(idType: UUID.self)
+    @State private var firstVisible: UUID?
+    @State private var scrollOffset: CGFloat = 0
+
     var body: some View {
+        ZStack {
+            list
+                .opacity(session.activeCardID == nil ? 1 : 0)
+                .allowsHitTesting(session.activeCardID == nil)
+                .accessibilityHidden(session.activeCardID != nil)
+            if case let .conversation(id) = session.sidebar, let card = session.record.cards[id] {
+                ConversationPane(session: session, card: card, wide: wide)
+                    .id(id)
+            }
+        }
+        .disabled(session.tools.activity == .drawing)
+    }
+
+    private var list: some View {
         let cards = session.chapterItems
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Text("本章卡片").font(.title3.bold())
                 Text("\(cards.count)").font(.footnote.weight(.semibold))
@@ -29,12 +47,31 @@ struct CardList: View {
                             row(card)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 16).padding(.bottom, 36)
+                }
+                .id(session.chapter?.id)
+                .scrollPosition($position)
+                .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0.01) { ids in
+                    firstVisible = cards.first { ids.contains($0.id) }?.id
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top }
+                    action: { _, y in scrollOffset = y }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .idle { rememberScroll() }
+                }
+                .onAppear {
+                    if let previous = session.record.listPosition, cards.contains(where: { $0.id == previous.top }) {
+                        position.scrollTo(y: previous.offset)
+                    } else { position.scrollTo(edge: .top) }
                 }
             }
         }
         .frame(maxHeight: .infinity)
-        .disabled(session.tools.activity == .drawing)
+    }
+
+    private func rememberScroll() {
+        if let first = firstVisible { session.rememberList(top: first, offset: scrollOffset) }
     }
 
     private func row(_ card: ReadingCard) -> some View {
@@ -53,7 +90,8 @@ struct CardList: View {
                 .accessibilityLabel("回到原文").accessibilityIdentifier("card.source")
             }
             Button {
-                session.activeCardID = card.id
+                rememberScroll()
+                session.openExplanation(cardID: card.id)
             } label: {
                 Text(card.source.title).multilineTextAlignment(.leading)
                     .lineSpacing(4).padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading)
@@ -65,11 +103,23 @@ struct CardList: View {
             if card.source.text?.needsReview == true {
                 Label("请核对原文", systemImage: "text.magnifyingglass").font(.caption).foregroundStyle(.orange)
             }
-            if session.activeCardID == card.id {
-                Button("收起解释") { session.activeCardID = nil }.font(.subheadline).frame(minHeight: 44)
+            Button {
+                rememberScroll()
+                session.openExplanation(cardID: card.id)
+            } label: {
+                HStack {
+                    Image(systemName: card.chat == nil ? "sparkles" : "bubble.left.and.text.bubble.right")
+                    Text(card.chat == nil ? "解释" : "继续对话")
+                    Spacer()
+                    if !card.conversation.draft.isEmpty { Text("有草稿").foregroundStyle(.secondary) }
+                    Image(systemName: "chevron.right").font(.caption)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
+            .font(.subheadline)
+            .accessibilityIdentifier("card.open")
         }
-        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 18)
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(.quaternary, lineWidth: 0.6))
         .shadow(color: .black.opacity(0.03), radius: 4, y: 2)

@@ -155,7 +155,7 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         return rect
     }
 
-    private var proposedMenu: MenuFrames? {
+    var proposedMenu: MenuFrames? {
         guard let page, let reader, let temporary else { return nil }
         let area = reader.pdf.convert(temporary.region, from: page)
         return .place(near: tip, avoiding: area, inside: visible)
@@ -216,7 +216,7 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    private func sample(_ sample: PencilSelectionGesture.Sample) {
+    func sample(_ sample: PencilSelectionGesture.Sample) {
         switch sample {
         case let .began(id, point, time, force):
             guard beginSelection(at: point) else { return }
@@ -248,6 +248,11 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    func advance(_ id: UUID, time: Int) {
+        checkViewport()
+        if choice.reduce(.tick(id, time, proposedMenu)) == .show { showMenu(sliding: true) }
+    }
+
     private func schedule(_ id: UUID) {
         guard token == id, !crossed, let deadline = choice.deadline, deadline != scheduledTime else { return }
         timer?.cancel()
@@ -256,9 +261,7 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
             let delay = max(0, deadline - Int(ProcessInfo.processInfo.systemUptime * 1000))
             try? await Task.sleep(for: .milliseconds(delay))
             guard !Task.isCancelled, let self, self.token == id else { return }
-            self.checkViewport()
-            let now = Int(ProcessInfo.processInfo.systemUptime * 1000)
-            if self.choice.reduce(.tick(id, now, self.proposedMenu)) == .show { self.showMenu(sliding: true) }
+            self.advance(id, time: Int(ProcessInfo.processInfo.systemUptime * 1000))
         }
     }
 
@@ -269,11 +272,18 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
               let quote = selection.string, let source = page.string as NSString? else { return nil }
         let index = document.index(for: page)
         guard index != NSNotFound else { return nil }
-        let ranges = (0..<selection.numberOfTextRanges(on: page)).map { selection.range(at: $0, on: page) }
+        var ranges = (0..<selection.numberOfTextRanges(on: page)).map { selection.range(at: $0, on: page) }
             .filter { $0.location != NSNotFound && $0.length > 0 }
         guard ranges.allSatisfy({ $0.location >= 0 && $0.location <= source.length - $0.length }) else { return nil }
         let rects = selection.selectionsByLine().map { $0.bounds(for: page) }
-        let readback = ranges.map { source.substring(with: $0) }.joined()
+        var readback = ranges.map { source.substring(with: $0) }.joined()
+        // PDFKit 点选行末单词时可能把换行计入范围，却不放进引文。只裁掉可证实的尾部换行。
+        let extra = readback.utf16.count - quote.utf16.count
+        if extra > 0, readback.hasPrefix(quote), readback.dropFirst(quote.count).allSatisfy(\.isNewline),
+           let last = ranges.indices.last, ranges[last].length > extra {
+            ranges[last].length -= extra
+            readback = ranges.map { source.substring(with: $0) }.joined()
+        }
         return TextAnchor.make(page: PageKey(bookID: bookID, index: index), ranges: ranges,
                                rects: rects, quote: quote, source: readback)
     }

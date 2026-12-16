@@ -111,7 +111,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         guard let session = provider?.session, !usingTool else { return }
         if let displayGeometry {
             highlights.frame = bounds
-            highlights.show(session.record.cards.items, on: key, geometry: displayGeometry)
+            highlights.show(session.record.cards.items, on: key, geometry: displayGeometry, activeID: session.activeCardID)
         }
         let state = session.tools
         let canDraw = state.mode == .write && !loading && !session.readOnly && displayGeometry != nil && key.bookID == session.book?.id

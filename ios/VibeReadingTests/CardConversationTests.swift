@@ -1,0 +1,199 @@
+import XCTest
+import PDFKit
+@testable import VibeReading
+
+actor ControlledExplanations: ExplanationProviding {
+    var requests: [ExplanationRequest] = []
+    private var replies: [UUID: CheckedContinuation<String, Error>] = [:]
+
+    func reply(to request: ExplanationRequest) async throws -> String {
+        requests.append(request)
+        return try await withCheckedThrowingContinuation { replies[request.requestID] = $0 }
+    }
+
+    func get(_ n: Int) async throws -> ExplanationRequest {
+        for _ in 0..<100 where requests.count <= n { try await Task.sleep(for: .milliseconds(5)) }
+        guard requests.count > n else { throw CocoaError(.fileReadUnknown) }
+        return requests[n]
+    }
+
+    func answer(_ request: ExplanationRequest, with text: String?) {
+        let promise = replies.removeValue(forKey: request.requestID)
+        if let text { promise?.resume(returning: text) }
+        else { promise?.resume(throwing: CocoaError(.fileReadUnknown)) }
+    }
+}
+
+@MainActor
+final class CardConversationTests: XCTestCase {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let bot = ControlledExplanations()
+    var books: URL { root.appending(path: "Books") }
+
+    func setupCards() async throws -> (ReaderSession, UUID, UUID) {
+        let session = ReaderSession(root: books, explanation: bot)
+        let controller = try await testReader(in: root, session: session)
+        controller.stop()
+        session.controller = nil
+        let book = try XCTUnwrap(session.book?.id)
+        session.apply(.mark(.blue), to: CardSample.anchor(page: 0, book: book))
+        session.apply(.mark(.yellow), to: CardSample.anchor(at: 60, page: 0, book: book))
+        let cards = session.chapterItems
+        return (session, try XCTUnwrap(cards.first?.id), try XCTUnwrap(cards.last?.id))
+    }
+
+    func resolve(_ request: ExplanationRequest, with text: String?, session: ReaderSession) async throws {
+        await bot.answer(request, with: text)
+        for _ in 0..<100 where session.record.cards[request.cardID]?.conversation.pendingID != nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertNil(session.record.cards[request.cardID]?.conversation.pendingID)
+    }
+
+    func testReplyWhileOtherCardIsOpen() async throws {
+        let (session, a, b) = try await setupCards()
+        session.openExplanation(cardID: a)
+        session.openExplanation(cardID: a)
+        session.setDraft("还有一点", cardID: a)
+        let first = try await bot.get(0)
+        session.closeConversation()
+        session.openExplanation(cardID: b)
+        let second = try await bot.get(1)
+        try await resolve(first, with: "A 的模拟解释", session: session)
+        let requests = await bot.requests
+        XCTAssertEqual(requests.filter { $0.cardID == a }.count, 1)
+        XCTAssertEqual(session.sidebar, .conversation(b))
+        XCTAssertEqual(session.record.cards[a]?.conversation.draft, "还有一点")
+        XCTAssertEqual(session.record.cards[a]?.conversation.messages.last?.text, "A 的模拟解释")
+        XCTAssertTrue(session.record.cards[b]?.conversation.messages.isEmpty == true)
+        XCTAssertEqual(session.record.cards.items.count, 2)
+        try await resolve(second, with: "B 的说明", session: session)
+        session.openExplanation(cardID: a)
+        XCTAssertNil(session.record.cards[a]?.conversation.pendingID)
+        await session.flush()
+    }
+
+    func testRetryDoesNotDuplicateQuestion() async throws {
+        let (session, a, _) = try await setupCards()
+        session.openExplanation(cardID: a)
+        try await resolve(bot.get(0), with: "举例", session: session)
+        session.setDraft("步长是 2 呢？", cardID: a)
+        session.sendFollowUp(cardID: a)
+        session.sendFollowUp(cardID: a)
+        let failed = try await bot.get(1)
+        try await resolve(failed, with: nil, session: session)
+        XCTAssertEqual(session.record.cards[a]?.conversation.failed, true)
+        session.retryExplanation(cardID: a)
+        let fresh = try await bot.get(2)
+        XCTAssertNotEqual(failed.requestID, fresh.requestID)
+        XCTAssertEqual(failed.question, fresh.question)
+        session.receive(failed, reply: "过期解释")
+        try await resolve(fresh, with: "向前移动 2 个位置", session: session)
+        let chat = try XCTUnwrap(session.record.cards[a]?.conversation)
+        XCTAssertEqual(chat.messages.map(\.text), ["举例","步长是 2 呢？","向前移动 2 个位置"])
+        XCTAssertTrue(chat.draft.isEmpty)
+        XCTAssertFalse(chat.failed)
+        await session.flush()
+    }
+
+    func testRestoreUnsentDraft() async throws {
+        let (session, a, b) = try await setupCards()
+        session.rememberList(top: a, offset: 52)
+        session.openExplanation(cardID: a)
+        try await resolve(bot.get(0), with: "已完成", session: session)
+        session.setDraft("未发送", cardID: a)
+        session.closeConversation()
+        session.openExplanation(cardID: b)
+        let pending = try await bot.get(1)
+        session.closeConversation()
+        await session.flush()
+        let other = ReaderSession(root: books, explanation: bot)
+        await other.restore()
+        XCTAssertEqual(other.sidebar, .cards)
+        XCTAssertEqual(other.record.listPosition?.top, a)
+        XCTAssertEqual(other.record.listPosition?.offset, 52)
+        XCTAssertEqual(other.record.cards[a]?.conversation.draft, "未发送")
+        XCTAssertEqual(other.record.cards[a]?.conversation.messages.last?.text, "已完成")
+        XCTAssertEqual(other.record.cards[b]?.conversation.failed, true)
+        XCTAssertNil(other.record.cards[b]?.conversation.pendingID)
+        other.openExplanation(cardID: b)
+        let count = await bot.requests.count
+        XCTAssertEqual(count, 2)
+        XCTAssertNil(other.record.cards[b]?.conversation.pendingID)
+        try await resolve(pending, with: "原会话", session: session)
+        await session.flush()
+    }
+
+    func testLateReplyPreservesNewPosition() async throws {
+        let (session, a, _) = try await setupCards()
+        session.openExplanation(cardID: a)
+        let request = try await bot.get(0)
+        let later = ReadingPosition(pageIndex: 2, pagePoint: .init(x: 155, y: 340), fitRatio: 1.5)
+        session.savePosition(later)
+        try await resolve(request, with: "上一张卡", session: session)
+        await session.flush()
+        let restored = ReaderSession(root: books)
+        await restored.restore()
+        XCTAssertEqual(restored.record.position, later)
+        XCTAssertEqual(restored.record.cards[a]?.conversation.messages.last?.text, "上一张卡")
+    }
+
+    func testSwitchedBooksIgnoreOldReplies() async throws {
+        let (session, a, _) = try await setupCards()
+        session.openExplanation(cardID: a)
+        let request = try await bot.get(0)
+        let other = root.appending(path: "other.pdf")
+        try SamplePDF.make(pages: 4).write(to: other)
+        await session.load(other)
+        XCTAssertNotEqual(session.book?.id, request.bookID)
+        try await resolve(request, with: "旧书", session: session)
+        XCTAssertTrue(session.record.cards.items.isEmpty)
+        XCTAssertNil(session.activeCardID)
+        await session.flush()
+    }
+
+    func testPencilPreviewMakesNoRequest() async throws {
+        let session = ReaderSession(root: books, explanation: bot)
+        let reader = try await testReader(in: root, session: session)
+        defer { reader.stop() }
+        let doc = try XCTUnwrap(reader.pdf.document)
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let matched = try XCTUnwrap(doc.findString("window",withOptions: []).first)
+        let line = reader.pdf.convert(matched.bounds(for:page),from:page)
+        let point = CGPoint(x:line.midX,y:line.midY)
+        let selection = reader.selection
+        func start() throws -> (UUID,CGPoint) {
+            let id = UUID()
+            selection.sample(.began(id, point, 0, nil))
+            if let range = selection.temporary?.ranges.first, let contents = page.string as NSString? {
+                XCTAssertEqual(contents.substring(with: range), selection.temporary?.quote)
+            }
+            selection.advance(id, time: 350)
+            let frame = try XCTUnwrap(selection.proposedMenu?.frame,
+                "选区 \(String(describing: selection.temporary)) 落点 \(point) 阅读区 \(selection.visible)")
+            let target = CGPoint(x: frame.maxX - 40,y: frame.midY)
+            selection.sample(.moved(id, target, 370, nil))
+            return (id,target)
+        }
+        let (first, _) = try start()
+        XCTAssertTrue(session.record.cards.items.isEmpty)
+        selection.sample(.moved(first, point, 400, nil))
+        selection.sample(.ended(first, point))
+        XCTAssertTrue(session.record.cards.items.isEmpty)
+        selection.cancel()
+        let cancelled = try start()
+        selection.sample(.cancelled)
+        selection.sample(.ended(cancelled.0, cancelled.1))
+        let before = await bot.requests.count
+        XCTAssertEqual(before, 0)
+        let (valid,target) = try start()
+        selection.sample(.ended(valid, target))
+        let request = try await bot.get(0)
+        selection.sample(.ended(valid, target))
+        XCTAssertEqual(session.record.cards.items.count, 1)
+        let count = await bot.requests.count
+        XCTAssertEqual(count, 1)
+        try await resolve(request, with: "已确认", session: session)
+        await session.flush()
+    }
+}

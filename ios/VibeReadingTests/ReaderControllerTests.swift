@@ -5,6 +5,16 @@ import PencilKit
 
 @MainActor
 final class ReaderControllerTests: XCTestCase {
+    func testNewBookBeginsAtTopEvenAfterFittingWidth() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let page = try XCTUnwrap(reader.pdf.document?.page(at: 0))
+        let visible = reader.pdf.convert(page.bounds(for: .cropBox), from: page)
+        XCTAssertGreaterThanOrEqual(visible.minY, -1)
+        XCTAssertLessThan(visible.minY, 20)
+    }
+
     func testOpeningOnceJumpingAndCancelling() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
