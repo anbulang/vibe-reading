@@ -29,7 +29,7 @@ final class PencilInteractionController: NSObject, UIPencilInteractionDelegate {
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
         guard let reader, reader.view.window?.windowScene?.activationState == .foregroundActive,
-              !reader.session.busy, reader.presentedViewController == nil else { return }
+              !reader.session.busy, !reader.session.readOnly, reader.presentedViewController == nil else { return }
         reader.session.tools.doubleTap(UIPencilInteraction.preferredTapAction)
         reader.refreshTools()
     }

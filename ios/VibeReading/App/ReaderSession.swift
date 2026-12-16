@@ -9,6 +9,31 @@ final class ReaderSession {
     private(set) var book: Book?
     var record = ReaderRecord()
     var page = 0
+    var activeCardID: UUID?
+    var chapterItems: [ReadingCard] {
+        guard let book, let chapter else { return [] }
+        return record.cards.items.filter {
+            $0.source.page.bookID == book.id && chapter.pages.contains($0.source.page.index)
+        }
+    }
+
+    func apply(_ action: CardAction, to anchor: TextAnchor) {
+        guard !readOnly, !busy, tools.mode == .select, anchor.valid,
+              let book, book.id == anchor.page.bookID, anchor.page.index < book.pageCount else { return }
+        let id = record.cards.upsert(anchor, action: action)
+        if let source = book.chapters.first(where: { $0.pages.contains(anchor.page.index) }), source.id != chapter?.id {
+            page = anchor.page.index
+        }
+        showsSidebar = true
+        switch action {
+        case .mark(let color):
+            record.highlightColor = color
+            activeCardID = nil
+        case .explain: activeCardID = id
+        }
+        syncPreferences()
+        changed(immediate: true)
+    }
     var tools = ToolState()
     var showsSidebar = false
     var lastDrawn: PageKey?
@@ -54,6 +79,7 @@ final class ReaderSession {
 
     func load(_ file: URL?) async {
         guard let file, !busy, tools.activity != .drawing else { return }
+        controller?.selection.cancel()
         controller?.captureState()
         busy = true
         defer { busy = false }
@@ -77,6 +103,7 @@ final class ReaderSession {
         }
         delay?.cancel()
         dirty = false
+        activeCardID = nil
         record = incoming
         tools = ToolState()
         tools.color = incoming.color
@@ -154,6 +181,7 @@ final class ReaderSession {
     }
 
     func saveBeforeSuspension() {
+        controller?.selection.cancel()
         let identifier = UIApplication.shared.beginBackgroundTask(withName: "保存阅读进度")
         Task {
             await flush()

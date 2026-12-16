@@ -124,6 +124,7 @@ struct ReaderScreen: View {
                 Text("\(session.page + 1) / \(book.pageCount)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
             Button {
+                session.controller?.selection.cancel()
                 session.showsSidebar.toggle()
             } label: {
                 Image(systemName: "sidebar.right").font(.title3).frame(width: 44, height: 44)
@@ -139,6 +140,7 @@ struct ReaderScreen: View {
                 let selected = session.tools.mode == mode
                 let name = mode == .select ? "选文" : "书写"
                 Button {
+                    session.controller?.selection.cancel()
                     session.tools.choose(mode == .select ? .select : session.tools.lastInk)
                 } label: {
                     HStack(spacing: 6) {
@@ -164,11 +166,11 @@ struct ReaderScreen: View {
             let wide = proxy.size.width >= 960
             let width = min(proxy.size.width, min(420, max(320, proxy.size.width * 0.35)))
             ZStack(alignment: .trailing) {
-                PDFReader(book: book, session: session)
+                PDFReader(book: book, session: session, sidebarOverlap: !wide && session.showsSidebar ? width : 0)
                     .overlay { if session.tools.mode == .write { InkPalette(session: session) } }
                     .padding(.trailing, wide && session.showsSidebar ? width : 0)
                 if session.showsSidebar {
-                    ContentUnavailableView("本章还没有卡片", systemImage: "rectangle.stack")
+                    CardList(session: session, wide: wide)
                         .frame(width: width)
                         .background(Color(uiColor: .secondarySystemBackground))
                         .overlay(alignment: .leading) { Divider() }

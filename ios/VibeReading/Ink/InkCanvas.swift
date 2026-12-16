@@ -12,6 +12,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     let key: PageKey
     let token: UUID
     let canvas = PageCanvasView()
+    private let highlights = HighlightLayer()
     weak var provider: PageOverlayProvider?
     weak var page: PDFPage?
     private(set) var geometry: PageGeometry?
@@ -44,6 +45,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         canvas.layer.anchorPoint = .zero
         canvas.delegate = self
         canvas.drawingGestureRecognizer.addTarget(self, action: #selector(drawingMoved))
+        addSubview(highlights)
         addSubview(canvas)
         let ink = provider.session.ink
         Task { [weak self,token] in
@@ -107,6 +109,10 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     func updateTool() {
         guard let session = provider?.session, !usingTool else { return }
+        if let displayGeometry {
+            highlights.frame = bounds
+            highlights.show(session.record.cards.items, on: key, geometry: displayGeometry)
+        }
         let state = session.tools
         let canDraw = state.mode == .write && !loading && !session.readOnly && displayGeometry != nil && key.bookID == session.book?.id
         isUserInteractionEnabled = canDraw

@@ -7,7 +7,13 @@ struct ReaderRecord: Codable, Sendable {
     var color: InkColor = .black
     var inkTool: ReaderTool = .pencil
     var showsSidebar = false
+    var highlightColor: HighlightColor?
+    private var cardSet: ChapterCards?
+    var cards: ChapterCards {
+        get { cardSet ?? ChapterCards() }
+        set { cardSet = newValue }
+    }
     var isValid: Bool {
-        version == 1 && revision < UInt64.max && (position?.isValid ?? true) && (inkTool == .pen || inkTool == .pencil)
+        version == 1 && cards.valid && revision < UInt64.max && (position?.isValid ?? true) && (inkTool == .pen || inkTool == .pencil)
     }
 }

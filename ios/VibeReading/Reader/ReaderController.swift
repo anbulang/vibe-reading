@@ -3,6 +3,8 @@ import PDFKit
 @MainActor
 final class ReaderController: UIViewController {
     let pdf = PDFView()
+    let selection = SelectionController()
+    var sidebarOverlap: CGFloat = 0
     let session: ReaderSession
     private(set) var bookID: String?
     private var laidOutSize = CGSize.zero
@@ -37,12 +39,14 @@ final class ReaderController: UIViewController {
             pdf.topAnchor.constraint(equalTo: view.topAnchor),
             pdf.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+        selection.attach(to: self)
         pencil.attach(to: self)
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
                                               name: .PDFViewPageChanged, object: pdf)
     }
 
     func stop() {
+        selection.cancel()
         captureState()
         positionTimer?.invalidate()
         pencil.detach()
@@ -50,6 +54,7 @@ final class ReaderController: UIViewController {
     }
 
     func refreshTools() {
+        selection.refresh()
         let writing = session.tools.mode == .write
         if pdf.isInMarkupMode != writing { pdf.isInMarkupMode = writing }
         overlays.updateTools()
@@ -57,6 +62,7 @@ final class ReaderController: UIViewController {
 
     func open(_ book: Book) {
         guard book.id != bookID, let doc = PDFDocument(url: book.url) else { return }
+        selection.cancel()
         changingDocument = true
         viewport = session.record.position
         overlays.capture()
@@ -80,6 +86,7 @@ final class ReaderController: UIViewController {
             pendingLayout = true
             return
         }
+        selection.cancel()
         changingDocument = true
         laidOutSize = pdf.bounds.size
         let fit = fitScale
@@ -105,6 +112,7 @@ final class ReaderController: UIViewController {
     }
 
     private func observePosition() {
+        selection.checkViewport()
         if pendingLayout && session.tools.activity != .drawing {
             pendingLayout = false
             view.setNeedsLayout()
@@ -138,11 +146,38 @@ final class ReaderController: UIViewController {
         guard !changingDocument, let document = pdf.document, let current = pdf.currentPage,
               session.book?.id == bookID else { return }
         let number = document.index(for: current)
-        if number != NSNotFound, session.page != number { session.page = number }
+        if number != NSNotFound, session.page != number {
+            selection.cancel()
+            session.page = number
+        }
+    }
+
+    func go(to source: CardSource) {
+        let key = source.page
+        guard bookID == key.bookID, let target = pdf.document?.page(at: key.index),
+              session.tools.activity != .drawing else { return }
+        selection.cancel()
+        if let text = source.text, text.needsReview || !text.matches(target) {
+            session.notice("请核对原文")
+        }
+        viewport = nil
+        let rect = source.region
+        let box = target.bounds(for: .cropBox)
+        let point = pdf.convert(CGPoint(x: rect.midX, y: rect.maxY), from: target)
+        let inset = CGPoint(x: point.x - pdf.bounds.width / 2, y: point.y - pdf.bounds.height * 0.28)
+        let top = pdf.convert(inset, to: target)
+        pdf.go(to: PDFDestination(page: target, at: CGPoint(x: max(box.minX, min(top.x, box.maxX)),
+                                                           y: max(box.minY, min(top.y, box.maxY)))))
+        session.page = key.index
+        if let text = source.text, text.matches(target), let match = text.selection(on: target) {
+            pdf.setCurrentSelection(match, animate: true)
+            pdf.clearSelection()
+        }
     }
 
     func go(toPage index: Int) {
         guard let doc = pdf.document, (0..<doc.pageCount).contains(index), let target = doc.page(at: index) else { return }
+        selection.cancel()
         let box = target.bounds(for: .cropBox)
         viewport = nil
         pdf.go(to: PDFDestination(page: target, at: CGPoint(x: box.minX, y: box.maxY)))
