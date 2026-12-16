@@ -5,6 +5,7 @@ enum CardAction { case mark(HighlightColor), explain }
 
 enum CardSource: Codable, Equatable, Sendable {
     case text(TextAnchor)
+    case ink(PageKey, CGRect)
 
     var text: TextAnchor? {
         if case .text(let anchor) = self { return anchor }
@@ -12,11 +13,17 @@ enum CardSource: Codable, Equatable, Sendable {
     }
 
     var page: PageKey {
-        switch self { case .text(let anchor): anchor.page }
+        switch self {
+        case .text(let anchor): anchor.page
+        case .ink(let key, _): key
+        }
     }
 
     var region: CGRect {
-        switch self { case .text(let anchor): anchor.region }
+        switch self {
+        case .text(let anchor): anchor.region
+        case .ink(_, let box): box
+        }
     }
 
     var title: String { text?.quote ?? "手写笔记" }
@@ -27,6 +34,11 @@ struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
     var source: CardSource
     var highlight: HighlightColor?
     var chat: CardConversation?
+    var inkCopies: [InkAttachment]?
+    var attachments: [InkAttachment] {
+        get { inkCopies ?? [] }
+        set { inkCopies = newValue }
+    }
     var conversation: CardConversation {
         get { chat ?? CardConversation() }
         set { chat = newValue }
@@ -39,7 +51,15 @@ struct ChapterCards: Codable, Equatable, Sendable {
     var valid: Bool {
         let keys = items.compactMap { $0.source.text?.key }
         return Set(items.map(\.id)).count == items.count && keys.count == Set(keys).count
-            && items.allSatisfy { $0.source.text?.valid == true }
+            && items.allSatisfy { card in
+                let attachments = card.attachments
+                guard Set(attachments.map(\.id)).count == attachments.count,
+                      attachments.allSatisfy({ $0.valid && $0.page.bookID == card.source.page.bookID }) else { return false }
+                switch card.source {
+                case .text(let anchor): return anchor.valid
+                case .ink(let page, let box): return attachments.first?.page == page && attachments.first?.region == box
+                }
+            }
     }
 
     subscript(id: UUID) -> ReadingCard? { items.first { $0.id == id } }
@@ -67,8 +87,12 @@ struct ChapterCards: Codable, Equatable, Sendable {
         return card.id
     }
 
-    private mutating func insert(_ card: ReadingCard) {
+    mutating func insert(_ card: ReadingCard) {
         items.append(card)
+        sort()
+    }
+
+    mutating func sort() {
         items.sort { lhs, rhs in
             let a = lhs.source, b = rhs.source
             if a.page.index != b.page.index { return a.page.index < b.page.index }

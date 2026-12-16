@@ -144,6 +144,7 @@ struct ReaderScreen: View {
                 let name = mode == .select ? "选文" : "书写"
                 Button {
                     session.controller?.selection.cancel()
+                    if session.tools.current == .lasso { session.cancelAttachment() }
                     session.tools.choose(mode == .select ? .select : session.tools.lastInk)
                 } label: {
                     HStack(spacing: 6) {
@@ -160,7 +161,7 @@ struct ReaderScreen: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .disabled(session.tools.activity == .drawing || session.readOnly)
+        .disabled(session.tools.activity == .drawing || session.tools.activity == .lasso || session.readOnly)
         .popover(item: $session.tools.panel) { panel in ToolPanel(session: session, panel: panel) }
     }
 
@@ -171,6 +172,11 @@ struct ReaderScreen: View {
             ZStack(alignment: .trailing) {
                 PDFReader(book: book, session: session, sidebarOverlap: !wide && session.showsSidebar ? width : 0)
                     .overlay { if session.tools.mode == .write { InkPalette(session: session) } }
+                    .popover(item: Binding(get: { session.attachmentPreview }, set: { value in
+                        if value == nil { session.cancelAttachment() }
+                    }), attachmentAnchor: .rect(.rect(session.attachmentAnchor))) { copy in
+                        AttachmentPane(session: session, copy: copy)
+                    }
                     .padding(.trailing, wide && session.showsSidebar ? width : 0)
                 if session.showsSidebar {
                     CardList(session: session, wide: wide)

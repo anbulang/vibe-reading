@@ -37,6 +37,7 @@ final class PageOverlayProvider: NSObject, @preconcurrency PDFPageOverlayViewPro
 
     func pdfView(_ view: PDFView, willEndDisplayingOverlayView overlayView: UIView, for page: PDFPage) {
         guard let layer = overlayView as? InkCanvas else { return }
+        layer.lasso.abandonStroke()
         layer.capture()
         detached.insert(layer.key)
         finishIfDetached(layer)
@@ -53,6 +54,19 @@ final class PageOverlayProvider: NSObject, @preconcurrency PDFPageOverlayViewPro
     func updateTools() { active.values.forEach { $0.updateTool() } }
     func capture() { active.values.forEach { $0.capture() } }
     func relayout() { active.values.forEach { $0.setNeedsLayout() } }
+
+    func flash(_ source: CardSource) {
+        guard let layer = active[source.page], let geometry = layer.displayGeometry else { return }
+        let frame = source.region.applying(geometry.canvasToPage.inverted()).insetBy(dx: -5, dy: -5)
+        let border = UIView(frame: frame)
+        border.isUserInteractionEnabled = false
+        border.layer.cornerRadius = 6
+        border.layer.borderColor = UIColor.systemBlue.cgColor
+        border.layer.borderWidth = 2
+        layer.addSubview(border)
+        UIView.animate(withDuration: 0.65, delay: 0.55) { border.alpha = 0 }
+            completion: { _ in border.removeFromSuperview() }
+    }
 
     func undo(redo: Bool) {
         guard let id = session.book?.id, session.tools.activity == .idle else { return }

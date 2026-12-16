@@ -175,9 +175,9 @@ final class ReaderController: UIViewController {
         pdf.go(to: PDFDestination(page: target, at: CGPoint(x: max(box.minX, min(top.x, box.maxX)),
                                                            y: max(box.minY, min(top.y, box.maxY)))))
         session.page = key.index
-        if let text = source.text, text.matches(target), let match = text.selection(on: target) {
-            pdf.setCurrentSelection(match, animate: true)
-            pdf.clearSelection()
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.overlays.flash(source)
         }
     }
 

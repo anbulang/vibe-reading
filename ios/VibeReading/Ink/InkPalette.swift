@@ -63,6 +63,7 @@ struct InkPalette: View {
                         resting.height += value.translation.height
                     })
             button(session.tools.lastInk == .pencil ? "pencil" : "pencil.tip", "画笔", session.tools.isInking) {
+                if session.tools.current == .lasso { session.cancelAttachment() }
                 if session.tools.isInking { session.tools.panel = .ink }
                 else { session.tools.choose(session.tools.lastInk) }
             }
@@ -72,7 +73,11 @@ struct InkPalette: View {
                         .frame(width: 44, height: 44)
                 }.accessibilityLabel("选择颜色")
             } else { InkSwatches(session: session) }
-            button("eraser", "橡皮", session.tools.current == .eraser) { session.tools.choose(.eraser) }
+            button("lasso", "套索", session.tools.current == .lasso) { session.beginLasso() }
+            button("eraser", "橡皮", session.tools.current == .eraser) {
+                if session.tools.current == .lasso { session.cancelAttachment() }
+                session.tools.choose(.eraser)
+            }
             Divider().frame(height: 22).padding(.horizontal, 4)
             button("arrow.uturn.backward", "撤销") { session.controller?.overlays.undo(redo: false) }
             button("arrow.uturn.forward", "重做") { session.controller?.overlays.undo(redo: true) }
@@ -102,6 +107,7 @@ struct InkSwatches: View {
             let tint = Color(uiColor: color.uiColor)
             let selected = color == session.tools.color
             Button {
+                if session.tools.current == .lasso { session.cancelAttachment() }
                 session.tools.color = color
                 session.tools.choose(session.tools.lastInk)
                 session.tools.panel = nil

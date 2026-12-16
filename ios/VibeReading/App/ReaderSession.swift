@@ -11,6 +11,11 @@ final class ReaderSession {
     var record = ReaderRecord()
     var page = 0
     var activeCardID: UUID?
+    var attachmentPreview: InkAttachment?
+    var attachmentAnchor = CGRect.zero
+    var attachmentSaving = false
+    var toolBeforeLasso: ToolState?
+    @ObservationIgnored private var holdingRecord = false
     var chapterItems: [ReadingCard] {
         guard let book, let chapter else { return [] }
         return record.cards.items.filter {
@@ -83,7 +88,8 @@ final class ReaderSession {
     }
 
     func load(_ file: URL?) async {
-        guard let file, !busy, tools.activity != .drawing else { return }
+        guard let file, !busy, !attachmentSaving, tools.activity != .drawing else { return }
+        if tools.current == .lasso { cancelAttachment() }
         controller?.selection.cancel()
         controller?.captureState()
         busy = true
@@ -150,7 +156,7 @@ final class ReaderSession {
     }
 
     private func enqueueRecord() {
-        guard let book, dirty, !readOnly else { return }
+        guard let book, dirty, !readOnly, !holdingRecord else { return }
         dirty = false
         record.revision += 1
         queued = (book.id,record)
@@ -184,6 +190,38 @@ final class ReaderSession {
             try await store.retryPending()
             saveFailed = await store.hasPending
         } catch { saveFailed = true }
+    }
+
+    func commitAttachment(_ change: AttachmentChange) async throws {
+        guard let book, !attachmentSaving, !busy, !readOnly, change.attachment == attachmentPreview,
+              change.attachment.page.bookID == book.id else { throw LibraryError.damaged }
+        attachmentSaving = true
+        var succeeded = false
+        defer {
+            holdingRecord = false
+            attachmentSaving = false
+            if succeeded { cancelAttachment() }
+            if dirty { enqueueRecord() }
+        }
+        await flush()
+        guard !saveFailed, self.book?.id == book.id else { throw LibraryError.damaged }
+        holdingRecord = true
+        var next = record
+        next.cards = try AttachmentEditor.applying(change, to: record.cards)
+        next.revision += 1
+        next.showsSidebar = true
+        try await store.commitPreview(next, for: book.id)
+
+        // 等待文件替换时，前一张卡可能收到回答。保留最新会话和实际视口，只发布这次笔迹变动。
+        for card in record.cards.items where next.cards[card.id]?.chat != card.chat {
+            next.cards.update(card.id) { $0.chat = card.chat }
+        }
+        record.cards = next.cards
+        record.revision = next.revision
+        record.showsSidebar = true
+        activeCardID = nil
+        showsSidebar = true
+        succeeded = true
     }
 
     func saveBeforeSuspension() {

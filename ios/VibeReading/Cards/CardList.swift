@@ -78,7 +78,7 @@ struct CardList: View {
         let tint = Color(uiColor: card.highlight?.color ?? .systemBlue)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: card.highlight == nil ? "sparkles" : "highlighter").foregroundStyle(tint)
+                Image(systemName: card.source.text == nil ? "pencil.line" : card.highlight == nil ? "sparkles" : "highlighter").foregroundStyle(tint)
                 Text("第 \(card.source.page.index + 1) 页").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
                 Button {
@@ -100,6 +100,7 @@ struct CardList: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("card." + card.id.uuidString)
+            CardAttachments(session: session, card: card, wide: wide)
             if card.source.text?.needsReview == true {
                 Label("请核对原文", systemImage: "text.magnifyingglass").font(.caption).foregroundStyle(.orange)
             }

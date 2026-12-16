@@ -85,6 +85,7 @@ struct ConversationPane: View {
                 .accessibilityIdentifier("chat.source")
             }
             .font(.subheadline).foregroundStyle(.secondary)
+            CardAttachments(session: session, card: card, wide: wide)
             if card.source.text?.needsReview == true {
                 Label("请核对原文", systemImage: "text.magnifyingglass").font(.caption).foregroundStyle(.orange)
             }

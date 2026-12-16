@@ -55,6 +55,17 @@ actor ReaderStore {
         return try persist(JSONEncoder().encode(record), revision: record.revision, at: recordURL(bookID))
     }
 
+    // 预览由用户决定重试或取消。一次失败的预览不能留在普通记录的自动重试队列里。
+    func commitPreview(_ candidate: ReaderRecord, for bookID: String) throws {
+        let file = try recordURL(bookID)
+        guard candidate.isValid, pending[file] == nil else { throw LibraryError.damaged }
+        if let bytes = try AtomicFiles.read(file), try decodeRecord(bytes).revision >= candidate.revision {
+            throw LibraryError.damaged
+        }
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(JSONEncoder().encode(candidate), file)
+    }
+
     func saveInk(_ page: InkPage, for key: PageKey) throws -> Bool {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary

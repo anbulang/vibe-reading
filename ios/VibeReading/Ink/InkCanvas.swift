@@ -13,6 +13,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     let token: UUID
     let canvas = PageCanvasView()
     private let highlights = HighlightLayer()
+    private(set) lazy var lasso = LassoOverlay(owner: self)
     weak var provider: PageOverlayProvider?
     weak var page: PDFPage?
     private(set) var geometry: PageGeometry?
@@ -47,6 +48,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         canvas.drawingGestureRecognizer.addTarget(self, action: #selector(drawingMoved))
         addSubview(highlights)
         addSubview(canvas)
+        addSubview(lasso)
         let ink = provider.session.ink
         Task { [weak self,token] in
             do {
@@ -117,6 +119,8 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         let canDraw = state.mode == .write && !loading && !session.readOnly && displayGeometry != nil && key.bookID == session.book?.id
         isUserInteractionEnabled = canDraw
         canvas.isDrawingEnabled = canDraw && state.current != .lasso
+        lasso.frame = bounds
+        lasso.setVisible(canDraw && state.current == .lasso)
         guard state.mode == .write, state.current != .lasso,
               inkTool != state.current || inkColor != state.color else { return }
         inkTool = state.current
