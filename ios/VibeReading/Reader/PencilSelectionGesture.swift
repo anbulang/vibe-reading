@@ -6,7 +6,7 @@ final class PencilSelectionGesture: UIGestureRecognizer {
     enum Sample {
         case began(UUID, CGPoint, Int, CGFloat?)
         case moved(UUID, CGPoint, Int, CGFloat?)
-        case ended(UUID, CGPoint)
+        case ended(UUID, CGPoint, time: Int? = nil)
         case cancelled
     }
     var onSample: ((Sample) -> Void)?
@@ -42,7 +42,7 @@ final class PencilSelectionGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = pencil, touches.contains(touch) else { return }
         pencil = nil
-        onSample?(.ended(token, touch.preciseLocation(in: view)))
+        onSample?(.ended(token, touch.preciseLocation(in: view), time: Int(touch.timestamp * 1000)))
         state = .ended
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {

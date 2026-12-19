@@ -32,6 +32,7 @@ final class HighlightLayer: UIView {
         let rect: CGRect
         let color: HighlightColor
         var sparkle = false
+        var focused = false
     }
     private weak var page: PDFPage?
     private var canvasToPage = CGAffineTransform.identity
@@ -49,7 +50,8 @@ final class HighlightLayer: UIView {
     }
     required init?(coder: NSCoder) { nil }
 
-    func show(_ cards: [ReadingCard], on key: PageKey, geometry: PageGeometry, activeID: UUID?, page: PDFPage?) {
+    func show(_ cards: [ReadingCard], on key: PageKey, geometry: PageGeometry, activeID: UUID?,
+              page: PDFPage?, focusedID: UUID? = nil) {
         self.page = page
         canvasToPage = geometry.canvasToPage
         let projection = canvasToPage.inverted()
@@ -58,7 +60,8 @@ final class HighlightLayer: UIView {
                   let color = card.displayHighlight ?? (card.id == activeID ? .blue : nil) else { return nil }
             let explained = card.hasExplanation
             return anchor.rects.enumerated().map { index, rect in
-                Mark(rect: rect.applying(projection), color: color, sparkle: explained && index == 0)
+                Mark(rect: rect.applying(projection), color: color, sparkle: explained && index == 0,
+                     focused: card.id == focusedID)
             }
         }.flatMap { $0 }
     }
@@ -74,6 +77,13 @@ final class HighlightLayer: UIView {
                 path.fill()
             }
             if mark.sparkle { drawStar(beside: band) }
+        }
+        // 最后画轮廓，重叠选段仍能看清目标，原有颜色与星光不变。
+        for mark in marks where mark.focused && mark.rect.intersects(rect) {
+            let path = UIBezierPath(roundedRect: mark.rect.insetBy(dx: -2, dy: -1), cornerRadius: 4)
+            UIColor.systemBlue.withAlphaComponent(0.85).setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
         }
     }
 

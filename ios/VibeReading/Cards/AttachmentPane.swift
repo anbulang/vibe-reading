@@ -42,7 +42,7 @@ struct AttachmentPane: View {
             if session.attachmentSaving {
                 ProgressView("正在保存…").frame(maxWidth: .infinity, minHeight: 44)
             } else if let target {
-                Text(target.source.title).font(.subheadline).lineLimit(2)
+                Text(target.customTitle ?? target.source.title).font(.subheadline).lineLimit(2)
                 if let previous {
                     save("更新到卡片", .replace(target.id, previous.id, copy))
                 } else {
@@ -80,6 +80,7 @@ struct AttachmentPane: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("第 \(card.source.page.index + 1) 页").font(.caption).foregroundStyle(.secondary)
+                                if let title = card.customTitle { Text(title).font(.headline).lineLimit(1) }
                                 Text(card.source.title).lineLimit(2).multilineTextAlignment(.leading)
                                 if let first = card.attachments.first { InkPreview(copy: first, height: 40) }
                             }
@@ -170,18 +171,32 @@ struct CardAttachments: View {
 
     var body: some View {
         ForEach(card.attachments) { ink in
-            Button {
-                if !wide { session.showsSidebar = false }
-                session.controller?.go(to: .ink(ink.page, ink.region))
-            } label: {
-                InkPreview(copy: ink, height: 84)
-                    .overlay(alignment: .topTrailing) {
-                        Image(systemName: "arrow.up.right").font(.caption).padding(6).foregroundStyle(.blue)
+            HStack(spacing: 4) {
+                Button {
+                    if !wide { session.showsSidebar = false }
+                    session.controller?.go(to: .ink(ink.page, ink.region))
+                } label: {
+                    InkPreview(copy: ink, height: 84)
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "arrow.up.right").font(.caption).padding(6).foregroundStyle(.blue)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint("跳到原页手写位置")
+                .buttonStyle(.plain)
+                if card.canRemoveAttachment {
+                    Menu {
+                        Button("移除手写附件", systemImage: "minus.circle", role: .destructive) {
+                            session.removeAttachment(ink.id, from: card.id)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .disabled(!session.canManageCards)
+                    .accessibilityLabel("手写附件操作")
+                    .accessibilityIdentifier("attachment.actions")
+                }
             }
-            .accessibilityHint("跳到原页手写位置")
-            .buttonStyle(.plain)
         }
     }
 }

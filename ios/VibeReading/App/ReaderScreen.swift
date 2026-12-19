@@ -1,6 +1,35 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// 并排阅读沿用原宽度。窄屏从原文找卡时，卡片靠在点选行的另一端，保留整行菜单空间。
+struct CardPanelLayout {
+    let wide: Bool
+    let width: CGFloat
+    var height: CGFloat?
+    var alignment = Alignment.trailing
+    var insets = UIEdgeInsets.zero
+
+    static func panelWidth(in width: CGFloat) -> CGFloat {
+        min(width, min(420, max(320, width * 0.35)))
+    }
+
+    init(size: CGSize, visible: Bool, markY: CGFloat?) {
+        wide = size.width >= 960
+        width = Self.panelWidth(in: size.width)
+        guard visible, !wide else { return }
+        guard let markY else { insets.right = width; return }
+        let space = min(420, size.height * 0.4)
+        height = space
+        if markY < 0.5 {
+            alignment = .bottomTrailing
+            insets.bottom = space
+        } else {
+            alignment = .topTrailing
+            insets.top = space
+        }
+    }
+}
+
 struct ReaderScreen: View {
     @Environment(\.scenePhase) private var phase
     #if DEBUG
@@ -39,10 +68,14 @@ struct ReaderScreen: View {
             }
         }
         .overlay(alignment: .top) {
-            if let toast = session.toast {
-                Text(toast).font(.callout).padding(12).background(.regularMaterial, in: Capsule())
-                    .padding(.top, 64).allowsHitTesting(false)
+            VStack(spacing: 6) {
+                RemovalBanner(session: session)
+                if let toast = session.toast {
+                    Text(toast).font(.callout).padding(12).background(.regularMaterial, in: Capsule())
+                        .allowsHitTesting(false)
+                }
             }
+            .padding(.top, 64)
         }
         .disabled(session.busy)
         .onChange(of: phase) { _, value in
@@ -183,22 +216,23 @@ struct ReaderScreen: View {
 
     private func content(_ book: Book) -> some View {
         GeometryReader { proxy in
-            let wide = proxy.size.width >= 960
-            let width = min(proxy.size.width, min(420, max(320, proxy.size.width * 0.35)))
-            ZStack(alignment: .trailing) {
-                PDFReader(book: book, session: session, sidebarOverlap: !wide && session.showsSidebar ? width : 0)
+            let markY = session.activeCardID == nil && session.tools.mode == .select ? session.panelMarkY : nil
+            let panel = CardPanelLayout(size: proxy.size, visible: session.showsSidebar, markY: markY)
+            ZStack(alignment: panel.alignment) {
+                PDFReader(book: book, session: session, sidebarInsets: panel.insets)
                     .overlay { if session.tools.mode == .write { InkPalette(session: session) } }
                     .popover(item: Binding(get: { session.attachmentPreview }, set: { value in
                         if value == nil { session.cancelAttachment() }
                     }), attachmentAnchor: .rect(.rect(session.attachmentAnchor))) { copy in
                         AttachmentPane(session: session, copy: copy)
                     }
-                    .padding(.trailing, wide && session.showsSidebar ? width : 0)
+                    .padding(.trailing, panel.wide && session.showsSidebar ? panel.width : 0)
                 if session.showsSidebar {
-                    CardList(session: session, wide: wide)
-                        .frame(width: width)
+                    CardList(session: session, wide: panel.wide)
+                        .frame(width: panel.width, height: panel.height)
                         .background(Color(uiColor: .secondarySystemBackground))
                         .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5) }
+                        .shadow(color: .black.opacity(panel.height == nil ? 0 : 0.10), radius: 10)
                 }
             }
         }

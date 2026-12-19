@@ -84,6 +84,32 @@ final class PencilChoiceStateTests: XCTestCase {
         XCTAssertEqual(state.reduce(.end(fresh,tip)),.finishSelection)
     }
 
+    func testPressurePreviewDoesNotCountAsDeliberateHold() {
+        var state = started(0.1)
+        _ = state.reduce(.move(id, tip, 10, 0.5))
+        XCTAssertEqual(state.reduce(.tick(id, 90, frames)), .show)
+        XCTAssertFalse(state.isLongPress(at: tip, time: 95))
+        XCTAssertTrue(state.isLongPress(at: tip, time: 350))
+        XCTAssertFalse(state.isLongPress(at: explain, time: 370))
+        _ = state.reduce(.move(id, mark, 380, nil))
+        XCTAssertFalse(state.isLongPress(at: tip, time: 410))
+    }
+
+    func testDeleteMenuStaysInsideNarrowVisiblePDFAndHasNoSlideToDelete() throws {
+        let available = CGRect(x: 6, y: 24, width: 248, height: 550)
+        let text = CGRect(x: 201, y: 40, width: 44, height: 22)
+        let point = CGPoint(x: 230, y: 55)
+        let menu = try XCTUnwrap(MenuFrames.place(near: point, avoiding: text, inside: available, includesDelete: true))
+        XCTAssertTrue(available.contains(menu.frame))
+        XCTAssertGreaterThanOrEqual(menu.frame.width, 3 * 44)
+        XCTAssertFalse(menu.frame.intersects(text))
+        XCTAssertNil(menu.choice(at: CGPoint(x: menu.frame.maxX - 15, y: menu.frame.midY)))
+        let edge = MenuFrames.tapOnly(in: available, near: point, includesDelete: true)
+        XCTAssertTrue(available.contains(edge.frame))
+        XCTAssertNil(edge.choice(at: CGPoint(x: edge.frame.maxX - 15, y: edge.frame.midY)))
+    }
+
+
     func testNoRoomStillMarksOnLift() {
         var state = started()
         XCTAssertNil(MenuFrames.place(near:tip, avoiding: CGRect(x:0,y:10,width:200,height:80),

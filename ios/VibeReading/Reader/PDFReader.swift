@@ -4,7 +4,7 @@ import PDFKit
 struct PDFReader: UIViewControllerRepresentable {
     let book: Book
     let session: ReaderSession
-    let sidebarOverlap: CGFloat
+    let sidebarInsets: UIEdgeInsets
 
     func makeUIViewController(context: Context) -> ReaderController {
         let controller = ReaderController(session: session)
@@ -14,9 +14,11 @@ struct PDFReader: UIViewControllerRepresentable {
 
     func updateUIViewController(_ reader: ReaderController, context: Context) {
         reader.loadViewIfNeeded()
-        if reader.sidebarOverlap != sidebarOverlap {
+        if reader.sidebarInsets != sidebarInsets {
+            let menu = reader.selection.menuForLayout
             reader.selection.cancel()
-            reader.sidebarOverlap = sidebarOverlap
+            reader.sidebarInsets = sidebarInsets
+            reader.selection.restoreMenu(menu)
         }
         reader.open(book)
         reader.refreshTools()

@@ -8,6 +8,7 @@ struct CardList: View {
     @State private var scrollOffset: CGFloat = 0
     @State private var frames: [UUID: CGRect] = [:]
     @State private var restoring: CardListPosition?
+    @State private var editingCard: ReadingCard?
 
     var body: some View {
         ZStack {
@@ -16,11 +17,17 @@ struct CardList: View {
                 .allowsHitTesting(session.activeCardID == nil)
                 .accessibilityHidden(session.activeCardID != nil)
             if case let .conversation(id) = session.sidebar, let card = session.record.cards[id] {
-                ConversationPane(session: session, card: card, wide: wide)
+                ConversationPane(session: session, card: card, wide: wide) { editingCard = card }
                     .id(id)
             }
         }
         .disabled(session.tools.activity == .drawing)
+        .sheet(item: $editingCard, onDismiss: {
+            if session.tools.activity == .editing { session.tools.activity = .idle }
+        }) { card in
+            CardEditor(session: session, card: card)
+                .onAppear { session.tools.activity = .editing }
+        }
     }
 
     private var list: some View {
@@ -72,6 +79,7 @@ struct CardList: View {
                 }
                 .onAppear { restoreList(cards) }
                 .onChange(of: wide) { restoreList(cards) }
+                .onChange(of: session.cardReveal) { _ = revealCard(in: cards) }
             }
         }
         .frame(maxHeight: .infinity)
@@ -79,6 +87,7 @@ struct CardList: View {
 
     private func restoreList(_ cards: [ReadingCard]) {
         restoring = nil
+        if revealCard(in: cards) { return }
         guard let previous = session.record.listPosition, cards.contains(where: { $0.id == previous.top }) else {
             position.scrollTo(edge: .top)
             return
@@ -88,6 +97,15 @@ struct CardList: View {
         guard previous.relativeToCard == true, previous.offset > 0 else { return }
         restoring = previous
         if let rect = frames[previous.top] { alignToCard(rect) }
+    }
+
+    // 只消费一次明确的选中请求。之后手动滚动列表或更新草稿不会把卡片拉回去。
+    private func revealCard(in cards: [ReadingCard]) -> Bool {
+        guard let request = session.cardReveal, cards.contains(where: { $0.id == request.id }) else { return false }
+        restoring = nil
+        session.cardReveal = nil
+        position.scrollTo(id: request.id, anchor: .top)
+        return true
     }
 
     private func alignToCard(_ rect: CGRect) {
@@ -112,6 +130,8 @@ struct CardList: View {
     private func row(_ card: ReadingCard) -> some View {
         let color = card.displayHighlight
         let tint = color.map { Color(uiColor: $0.color) } ?? .secondary
+        let focused = session.focusedCardID == card.id
+        let locate: () -> Void = { session.controller?.locateCard(card.id, collapseSidebar: !wide) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if card.hasExplanation {
@@ -122,19 +142,17 @@ struct CardList: View {
                     Image(systemName: icon).foregroundStyle(tint)
                 }
                 Text("第 \(card.source.page.index + 1) 页").font(.subheadline).foregroundStyle(.secondary)
+                    .onTapGesture { locate() }
                 Spacer()
-                Button {
-                    if !wide { session.showsSidebar = false }
-                    session.controller?.go(to: card.source)
-                } label: {
-                    Image(systemName: "arrow.up.right").font(.callout.weight(.medium)).frame(width: 44,height: 44)
+                CardActions(session: session, card: card, wide: wide, inConversation: false) {
+                    editingCard = card
                 }
-                .accessibilityLabel("回到原文").accessibilityIdentifier("card.source")
             }
-            Button {
-                rememberScroll()
-                session.openExplanation(cardID: card.id)
-            } label: {
+            if let title = card.customTitle {
+                Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    .onTapGesture { locate() }
+            }
+            Button { locate() } label: {
                 Text(card.source.title).multilineTextAlignment(.leading)
                     .lineSpacing(4).padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .leading) { Capsule().fill(tint).frame(width: 4) }
@@ -142,6 +160,9 @@ struct CardList: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(cardIdentifier(card))
+            .accessibilityHint("定位到书页上的原文")
+            .accessibilityAddTraits(focused ? .isSelected : [])
+            if let note = card.note { CardNote(text: note).onTapGesture { locate() } }
             CardAttachments(session: session, card: card, wide: wide)
             if card.source.text?.needsReview == true {
                 Label("请核对原文", systemImage: "text.magnifyingglass").font(.caption).foregroundStyle(.orange)
@@ -163,8 +184,18 @@ struct CardList: View {
             .accessibilityIdentifier("card.open")
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
-        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.quaternary, lineWidth: 0.6))
+        .background {
+            RoundedRectangle(cornerRadius: 16).fill(Color(uiColor: .systemBackground))
+                .contentShape(Rectangle()).onTapGesture { locate() }.accessibilityHidden(true)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(focused ? Color.accentColor : Color(uiColor: .quaternaryLabel),
+                              lineWidth: focused ? 2 : 0.6)
+                .allowsHitTesting(false)
+        }
         .shadow(color: .black.opacity(0.03), radius: 4, y: 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("row." + cardIdentifier(card))
     }
 }

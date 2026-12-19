@@ -29,6 +29,134 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertGreaterThan(app.frame.height, app.frame.width)
     }
 
+    func testTapCardLocatesPDFAndKeepsConversationExplicit() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        let card = app.buttons["card.sample"]
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let row = app.otherElements["row.card.sample"]
+        XCTAssertTrue(row.buttons["card.actions"].isHittable)
+        XCTAssertFalse(row.buttons["card.source"].exists, "卡片正文已可定位原文，右上角不再显示重复入口")
+        let excerpt = app.staticTexts["The targets are shifted by one token."].firstMatch
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 3))
+        let start = excerpt.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -170)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+        let before = excerpt.frame.midY
+        card.tap()
+        XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertFalse(app.buttons["chat.back"].exists)
+        XCTAssertTrue(excerpt.isHittable)
+        XCTAssertGreaterThan(abs(excerpt.frame.midY - before), 10)
+        app.buttons["card.open"].tap()
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 3))
+        app.buttons["chat.back"].tap()
+        XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 3))
+    }
+
+    func testTappingSameHighlightFindsCardAfterListScrollAndReopeningSidebar() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-prior-highlights"])
+        let close = app.buttons["cards.close"]
+        let card = app.buttons["card.sample"]
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        let excerpt = app.staticTexts["The targets are shifted by one token."].firstMatch
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        excerpt.tap()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(card.isSelected)
+        let menu = app.buttons["selection.mark"]
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertFalse(app.buttons["selection.delete"].exists)
+        let middle = close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let from = middle.withOffset(CGVector(dx: -110, dy: app.frame.height * 0.7))
+        from.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: -110, dy: 70)),
+                   withVelocity: .fast, thenHoldForDuration: 0.2)
+        XCTAssertFalse(card.exists && card.isHittable)
+        excerpt.tap()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(card.isSelected)
+        XCTAssertFalse(app.buttons["chat.back"].exists)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        rotateToPortrait(app)
+        app.buttons["cards.toggle"].tap()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(card.isSelected)
+    }
+
+    func testClosingExplicitConversationPreservesPDFLocation() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        let open = app.buttons["card.open"]
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let excerpt = app.staticTexts["The targets are shifted by one token."].firstMatch
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 4))
+        let before = excerpt.frame.midY
+        open.tap()
+        let back = app.buttons["chat.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 4))
+        back.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 4))
+        XCTAssertEqual(excerpt.frame.midY, before, accuracy: 2)
+    }
+
+    func testPortraitLongPressKeepsMarkMenuAndCardInView() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("fresh")
+        let close = app.buttons["cards.close"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+        let excerpt = app.staticTexts["The targets are shifted by one token."].firstMatch
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        excerpt.press(forDuration: 0.65)
+        let delete = app.buttons["selection.delete"]
+        XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(app.buttons["card.sample"].isHittable)
+        XCTAssertGreaterThan(close.frame.minY, excerpt.frame.maxY)
+        XCTAssertLessThan(delete.frame.maxY, close.frame.minY)
+    }
+
+    func testLongPressExistingHighlightDeletesCardAndUndoRestoresExplanation() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        let card = app.buttons["card.sample"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        app.buttons["card.open"].tap()
+        let reply = app.staticTexts["chat.reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 4))
+        let answer = reply.label
+        app.buttons["chat.back"].tap()
+        let excerpt = app.staticTexts["The targets are shifted by one token."].firstMatch
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        excerpt.press(forDuration: 0.65)
+        let delete = app.buttons["selection.delete"]
+        XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertEqual(app.buttons["selection.mark"].value as? String, "极光紫")
+        XCTAssertTrue(app.buttons["selection.explain"].isHittable)
+        delete.tap()
+        let undo = app.buttons["card.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertFalse(card.exists)
+        XCTAssertFalse(delete.exists)
+        excerpt.tap()
+        XCTAssertFalse(app.buttons["selection.mark"].exists)
+        undo.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        excerpt.tap()
+        XCTAssertTrue(app.buttons["selection.mark"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons["selection.mark"].value as? String, "极光紫")
+        XCTAssertFalse(delete.exists)
+        app.buttons["selection.explain"].tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 3))
+        XCTAssertEqual(reply.label, answer)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "chat.reply").count, 1)
+    }
+
+
     func testCardListRestoresBySourceAfterInsertsAndRotation() {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch("fresh", extra: ["-vr-prior-highlights"])
@@ -37,7 +165,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 7))
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertLessThan(card.frame.minY - close.frame.maxY, 100)
-        card.tap()
+        app.otherElements["row.card.sample"].buttons["card.open"].tap()
         XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 3))
         app.buttons["chat.back"].tap()
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
@@ -50,13 +178,127 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertLessThan(card.frame.minY - close.frame.maxY, 100)
     }
 
+    func testEditCardAndUnmarkPreservesSourceAfterRelaunch() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        let actions = app.buttons["card.actions"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        actions.tap()
+        app.buttons["编辑卡片"].tap()
+        let title = app.textFields["card.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        title.tap()
+        title.typeText("Window")
+        let note = app.textViews["card.note"]
+        note.tap()
+        note.typeText("Step 2")
+        app.buttons["card.save"].tap()
+        XCTAssertTrue(app.staticTexts["Window"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["card.sample"].label, "The targets are shifted by one token.")
+        actions.tap()
+        app.buttons["取消标记"].tap()
+        XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["reader.saved"].waitForExistence(timeout: 5))
+        app.terminate()
+        let reopened = launch("resume")
+        XCTAssertTrue(reopened.staticTexts["Window"].waitForExistence(timeout: 6))
+        XCTAssertTrue(reopened.staticTexts["Step 2"].exists)
+        XCTAssertEqual(reopened.buttons.matching(identifier: "card.open").count, 1)
+        reopened.buttons["card.actions"].tap()
+        XCTAssertTrue(reopened.buttons["重新标记"].waitForExistence(timeout: 4))
+    }
+
+    func testDeleteFromConversationIsImmediateAndUndoRestoresHistory() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        let card = app.buttons["card.sample"]
+        XCTAssertTrue(card.waitForExistence(timeout: 6))
+        app.buttons["card.open"].tap()
+        let reply = app.staticTexts["chat.reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        let text = reply.label
+        app.buttons["chat.actions"].tap()
+        app.buttons["删除卡片"].tap()
+        let undo = app.buttons["card.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["还没有卡片"].exists)
+        XCTAssertFalse(card.exists)
+        XCTAssertFalse(app.buttons["chat.back"].exists)
+        undo.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 4))
+        app.buttons["card.open"].tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 4))
+        XCTAssertEqual(reply.label, text)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "chat.reply").count, 1)
+    }
+
+    func testCancelEditAndRecolorFromCardKeepsOriginalSelection() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        let menu = app.buttons["card.actions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 6))
+        menu.tap()
+        app.buttons["编辑卡片"].tap()
+        let title = app.textFields["card.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        title.tap()
+        title.typeText("Discard")
+        XCTAssertEqual(title.value as? String, "Discard")
+        app.buttons["card.cancel"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["Discard"].exists)
+        menu.tap()
+        app.buttons["标记颜色"].tap()
+        app.buttons["绿色"].tap()
+        menu.tap()
+        app.buttons["调整选段"].tap()
+        let mark = app.buttons["selection.mark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 4))
+        XCTAssertEqual(mark.value as? String, "绿色")
+        XCTAssertEqual(app.buttons["card.sample"].label, "The targets are shifted by one token.")
+        XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
+    }
+
+    func testRemarkExplainedCardThenDeleteFromListAndRelaunch() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        let card = app.buttons["card.sample"]
+        XCTAssertTrue(card.waitForExistence(timeout: 6))
+        app.buttons["card.open"].tap()
+        XCTAssertTrue(app.staticTexts["chat.reply"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["chat.actions"].tap()
+        app.buttons["取消标记"].tap()
+        app.buttons["chat.back"].tap()
+        let menu = app.buttons["card.actions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        menu.tap()
+        app.buttons["重新标记"].tap()
+        menu.tap()
+        app.buttons["调整选段"].tap()
+        let mark = app.buttons["selection.mark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 4))
+        XCTAssertEqual(mark.value as? String, "极光紫")
+        XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
+        menu.tap()
+        app.buttons["删除卡片"].tap()
+        XCTAssertTrue(mark.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["card.undo"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["还没有卡片"].exists)
+        XCTAssertTrue(app.staticTexts["reader.saved"].waitForExistence(timeout: 4))
+        app.terminate()
+        let restored = launch("resume")
+        XCTAssertTrue(restored.staticTexts["还没有卡片"].waitForExistence(timeout: 5))
+        XCTAssertFalse(restored.buttons["card.sample"].exists)
+        XCTAssertFalse(restored.buttons["card.undo"].exists)
+    }
+
     func testCardDraftSurvivesRelaunch() {
         let app = launch("fresh")
         XCUIDevice.shared.orientation = .landscapeLeft
         let card = app.buttons["card.sample"]
         XCTAssertTrue(card.waitForExistence(timeout: 6))
         capture("02-cards")
-        card.tap()
+        app.buttons["card.open"].tap()
         XCTAssertTrue(app.staticTexts["chat.local"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.staticTexts["chat.local"].label, "模拟解释")
         XCTAssertTrue(app.staticTexts["chat.reply"].firstMatch.waitForExistence(timeout: 4))
@@ -64,7 +306,12 @@ final class ReaderJourneyTests: XCTestCase {
         let draft = app.textFields["chat.draft"]
         XCTAssertTrue(draft.waitForExistence(timeout: 3))
         draft.tap()
-        draft.typeText("stride 2")
+        let text = "stride 2"
+        draft.typeText(text)
+        // 分开验证输入、写入和重开。系统键盘没有提交文字时，先报告输入失败。
+        XCTAssertTrue(app.buttons["chat.send"].wait(for: \.isEnabled, toEqual: true, timeout: 3),
+                      "输入后发送按钮仍不可用，尚未验证草稿恢复")
+        XCTAssertEqual(draft.value as? String, text)
         app.buttons["chat.back"].tap()
         XCTAssertTrue(card.waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["reader.saved"].waitForExistence(timeout: 4))
@@ -73,10 +320,10 @@ final class ReaderJourneyTests: XCTestCase {
         let reopened = launch("resume")
         let restored = reopened.buttons["card.sample"]
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
-        restored.tap()
+        reopened.buttons["card.open"].tap()
         let value = reopened.textFields["chat.draft"]
         XCTAssertTrue(value.waitForExistence(timeout: 4))
-        XCTAssertEqual(value.value as? String, "stride 2")
+        XCTAssertEqual(value.value as? String, text)
         XCTAssertEqual(reopened.staticTexts.matching(identifier: "chat.reply").count, 1)
         capture("04-restored")
     }
@@ -140,7 +387,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertEqual(mark.value as? String, "黄色")
 
         // 同页并列已解释的旧卡和刚保存的普通标记。
-        app.buttons["card.sample"].tap()
+        app.otherElements["row.card.sample"].buttons["card.open"].tap()
         XCTAssertTrue(app.staticTexts["chat.reply"].firstMatch.waitForExistence(timeout: 4))
         app.buttons["chat.back"].tap()
         let explained = app.staticTexts["The targets are shifted by one token."].firstMatch
@@ -196,8 +443,21 @@ final class ReaderJourneyTests: XCTestCase {
         let box = app.textFields["chat.draft"]
         XCTAssertTrue(box.waitForExistence(timeout: 4))
         box.tap()
-        box.typeText("步长是 2 呢？")
-        app.buttons["chat.send"].tap()
+        let text = "步长是 2 呢？"
+        box.typeText(text)
+        let send = app.buttons["chat.send"]
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        XCTAssertEqual(box.value as? String, text, "发送前应能看到完整的追问")
+        // 横屏真机上，辅助触控会贴着右边缘停在键盘上方，覆盖最右侧约 90 点。
+        capture("12-follow-up-composer")
+        XCTAssertGreaterThanOrEqual(app.frame.maxX - send.frame.maxX, 90)
+        XCTAssertTrue(send.isHittable)
+        send.tap()
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 4),
+                      "点击发送后输入栏仍有可发送的草稿")
+        let question = app.staticTexts["chat.question"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 4))
+        XCTAssertEqual(question.label, text)
         let reply = app.staticTexts.matching(identifier: "chat.reply").element(boundBy: 1)
         XCTAssertTrue(reply.waitForExistence(timeout: 4))
         XCTAssertTrue(reply.label.contains("移动两个位置"))

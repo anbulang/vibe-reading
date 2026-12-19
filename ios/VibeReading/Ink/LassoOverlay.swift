@@ -77,7 +77,7 @@ final class LassoOverlay: UIView {
         case let .moved(id, point, _, _):
             guard token == id else { return }
             add(point)
-        case let .ended(id, point):
+        case let .ended(id, point, _):
             guard token == id, let drawing else { return }
             guard originalTransform == owner.canvas.transform else { abandonStroke(); return }
             add(point)

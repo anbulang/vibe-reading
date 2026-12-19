@@ -4,11 +4,13 @@ import UIKit
 final class SelectionMenu: UIView {
     var perform: ((CardAction) -> Void)?
     var removeMark: (() -> Void)?
+    var deleteCard: ((UUID) -> Void)?
     var changeColor: ((HighlightColor) -> Void)?
     private(set) var hasExplanation = false
     private var markColor = HighlightColor.yellow
     private let mark = UIButton(type: .system)
     private let explain = UIButton(type: .system)
+    private var deleteButton: UIButton?
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .secondarySystemGroupedBackground
@@ -44,11 +46,14 @@ final class SelectionMenu: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        mark.frame = CGRect(x: 0, y: 0, width: bounds.midX, height: bounds.height)
-        explain.frame = mark.frame.offsetBy(dx: bounds.midX, dy: 0)
+        let width = bounds.width / (deleteButton == nil ? 2 : 3)
+        mark.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+        explain.frame = mark.frame.offsetBy(dx: width, dy: 0)
+        deleteButton?.frame = mark.frame.offsetBy(dx: width * 2, dy: 0)
     }
 
-    func display(_ frames: MenuFrames, color: HighlightColor, marked: Bool, hasExplanation: Bool, sliding: Bool) {
+    func display(_ frames: MenuFrames, color: HighlightColor, marked: Bool, hasExplanation: Bool,
+                 sliding: Bool, deleteID: UUID? = nil) {
         self.hasExplanation = hasExplanation
         frame = frames.frame
         markColor = color
@@ -59,9 +64,32 @@ final class SelectionMenu: UIView {
         mark.accessibilityHint = marked ? "更改颜色或取消标记" : "标记选中文字"
         mark.menu = marked && !sliding ? palette(selected: color) : nil
         mark.showsMenuAsPrimaryAction = mark.menu != nil
+        configureDelete(marked && !sliding && frames.includesDelete ? deleteID : nil)
         isUserInteractionEnabled = !sliding
         preview(nil)
         isHidden = false
+    }
+
+    private func configureDelete(_ id: UUID?) {
+        deleteButton?.removeFromSuperview()
+        deleteButton = nil
+        setNeedsLayout()
+        guard let id else { return }
+        let button = UIButton(type: .system)
+        var config = UIButton.Configuration.plain()
+        config.title = "删除"
+        config.baseForegroundColor = .systemRed
+        config.contentInsets = .zero
+        button.configuration = config
+        button.accessibilityIdentifier = "selection.delete"
+        button.accessibilityLabel = "删除"
+        button.accessibilityHint = "删除标记和对应卡片，10 秒内可撤销"
+        button.addAction(UIAction { [weak self, weak button] _ in
+            guard let self, let button, deleteButton === button, !isHidden else { return }
+            deleteCard?(id)
+        }, for: .touchUpInside)
+        deleteButton = button
+        addSubview(button)
     }
 
     private func palette(selected: HighlightColor) -> UIMenu {
@@ -94,6 +122,8 @@ final class SelectionHandle: UIView {
     let bar = UIView()
     let dot = UIView()
     var onPan: ((UIPanGestureRecognizer) -> Void)?
+    var touchesOtherMark: ((CGPoint) -> Bool)?
+    private var textArea = CGRect.zero
 
     init(isStart: Bool) {
         self.isStart = isStart
@@ -108,10 +138,20 @@ final class SelectionHandle: UIView {
     }
     required init?(coder: NSCoder) { nil }
     @objc private func pan(_ gesture: UIPanGestureRecognizer) { onPan?(gesture) }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // 短词可能完全落在两个拖柄的热区里。保留端点和外围热区，让词内点按到达 PDF。
+        guard super.point(inside: point, with: event) else { return false }
+        if dot.frame.contains(point) || bar.frame.contains(point) { return true }
+        return !textArea.contains(point) && touchesOtherMark?(convert(point, to: superview)) != true
+    }
+
     func place(at rect: CGRect) {
-        center = CGPoint(x: isStart ? rect.minX : rect.maxX, y: isStart ? rect.minY : rect.maxY)
+        // 细线与圆点完全放在文字外侧。PDFKit 的辅助点按可能恰好落在首字左上角。
+        center = CGPoint(x: isStart ? rect.minX - 1 : rect.maxX + 1, y: isStart ? rect.minY : rect.maxY)
+        textArea = rect.offsetBy(dx: -frame.minX, dy: -frame.minY)
         bar.frame = CGRect(x: 21, y: isStart ? 22 : 22 - rect.height, width: 2, height: rect.height)
-        dot.frame = CGRect(x: 17, y: isStart ? 13 : 21, width: 10, height: 10)
+        dot.frame = CGRect(x: 17, y: isStart ? 12 : 22, width: 10, height: 10)
         isHidden = false
     }
 }

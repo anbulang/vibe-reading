@@ -6,11 +6,48 @@ final class ReaderSession {
     let explanation: any ExplanationProviding
     let store: ReaderStore
     let ink: InkSession
+    let removals = CardRemovalHistory()
     @ObservationIgnored weak var controller: ReaderController?
     private(set) var book: Book?
     var record = ReaderRecord()
-    var page = 0
+    var page = 0 {
+        didSet {
+            guard page != oldValue, let focusedCardID,
+                  let card = record.cards[focusedCardID] else { return }
+            if chapter?.pages.contains(card.source.page.index) != true { focus(on: nil) }
+        }
+    }
     var activeCardID: UUID?
+    // 定位原文不发起解释。每次明确点选都允许把滚远的列表移回同一张卡。
+    struct CardReveal: Equatable {
+        let id: UUID
+        private let event = UUID()
+        init(id: UUID) { self.id = id }
+    }
+    private(set) var focusedCardID: UUID?
+    var cardReveal: CardReveal?
+
+    func focus(on id: UUID?, reveal: Bool = false) {
+        focusedCardID = id
+        cardReveal = reveal ? id.map { CardReveal(id: $0) } : nil
+    }
+
+    func focusMark(_ id: UUID, existing: Bool, markY: CGFloat? = nil) {
+        guard let card = record.cards[id], card.source.page.bookID == book?.id,
+              card.displayHighlight != nil else { return }
+        if existing {
+            if activeCardID != nil, activeCardID != id { closeConversation() }
+            if chapter?.pages.contains(card.source.page.index) != true { page = card.source.page.index }
+            panelMarkY = markY
+            showsSidebar = true
+            syncPreferences()
+        }
+        guard activeCardID == nil else { return }
+        focus(on: id, reveal: true)
+        // 瞬时滚动可能不会发出 idle，先保存目标，再让后来的手动滚动覆盖。
+        if showsSidebar { rememberList(top: id, offset: 0) }
+    }
+
     var attachmentPreview: InkAttachment?
     var attachmentAnchor = CGRect.zero
     var attachmentSaving = false
@@ -27,7 +64,11 @@ final class ReaderSession {
     func apply(_ action: CardAction, to anchor: TextAnchor, refining previous: UUID? = nil) -> UUID? {
         guard !readOnly, !busy, tools.mode == .select, anchor.valid,
               let book, book.id == anchor.page.bookID, anchor.page.index < book.pageCount else { return nil }
+        let newSelection = previous == nil && removals.last != nil &&
+            !record.cards.items.contains { $0.source.text?.key == anchor.key }
         let id = record.cards.upsert(anchor, action: action, refining: previous)
+        if newSelection { removals.trackRedraw(id, for: anchor.key) }
+        removals.forgetHighlight(on: id)
         if let previous, previous != id { clearMissingListPosition(previous) }
         if let source = book.chapters.first(where: { $0.pages.contains(anchor.page.index) }), source.id != chapter?.id {
             page = anchor.page.index
@@ -45,31 +86,17 @@ final class ReaderSession {
         return id
     }
 
-    func changeHighlight(_ color: HighlightColor, on id: UUID) {
-        guard !readOnly, !busy, tools.mode == .select, let card = record.cards[id],
-              card.source.page.bookID == book?.id, card.displayHighlight != nil,
-              color != .aurora || card.hasExplanation else { return }
-        record.cards.update(id) {
-            $0.highlight = color == .aurora ? .yellow : color
-            $0.highlightPreference = color == .aurora ? nil : .manual
-        }
-        changed(immediate: true)
-    }
-
-    func removeHighlight(_ id: UUID) {
-        guard !readOnly, !busy, tools.mode == .select, let card = record.cards[id],
-              card.source.page.bookID == book?.id, card.displayHighlight != nil else { return }
-        record.cards.removeHighlight(id)
-        clearMissingListPosition(id)
-        changed(immediate: true)
-    }
-
-    private func clearMissingListPosition(_ id: UUID) {
-        if record.listPosition?.top == id, record.cards[id] == nil { record.listPosition = nil }
+    func clearMissingListPosition(_ id: UUID) {
+        guard record.cards[id] == nil else { return }
+        if record.listPosition?.top == id { record.listPosition = nil }
+        if focusedCardID == id { focus(on: nil) }
     }
 
     var tools = ToolState()
-    var showsSidebar = false
+    private(set) var panelMarkY: CGFloat?
+    var showsSidebar = false {
+        didSet { if !showsSidebar { panelMarkY = nil } }
+    }
     var canNavigate: Bool {
         !busy && !attachmentSaving && tools.activity != .drawing && tools.activity != .lasso
     }
@@ -148,6 +175,9 @@ final class ReaderSession {
         }
         delay?.cancel()
         dirty = false
+        removals.clear()
+        panelMarkY = nil
+        focus(on: nil)
         activeCardID = nil
         record = incoming
         record.cards.recoverInterruptedRequests()

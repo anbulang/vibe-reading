@@ -9,3 +9,4 @@ DerivedData/
 LocalSamples/
 xcuserdata/
 .build/
+/Signing.local.xcconfig

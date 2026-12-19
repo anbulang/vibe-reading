@@ -4,6 +4,7 @@ struct ConversationPane: View {
     let session: ReaderSession
     let card: ReadingCard
     let wide: Bool
+    let edit: () -> Void
     @FocusState private var editing: Bool
     @State private var expanded = false
     private var chat: CardConversation { card.conversation }
@@ -11,13 +12,14 @@ struct ConversationPane: View {
         card.hasExplanation ? Color(uiColor: HighlightColor.aurora.color) : .accentColor
     }
     private var title: String {
+        if let customTitle = card.customTitle { return customTitle }
         guard let text = card.source.text else { return "手写笔记" }
         return LocalExplanation.Script(quote: text.quote)?.title ?? "选段解释"
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
                 Button {
                     editing = false
                     session.closeConversation()
@@ -30,14 +32,29 @@ struct ConversationPane: View {
                     .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(accent.opacity(0.1), in: Capsule())
                     .accessibilityIdentifier("chat.local")
+                CardActions(session: session, card: card, wide: wide, inConversation: true) {
+                    editing = false
+                    edit()
+                }
             }
-            .padding(.horizontal, 18).frame(height: 62)
+            .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 62)
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         source
                         Divider()
-                        ForEach(chat.messages) { bubble($0) }
+                        ForEach(chat.messages) { message in
+                            if let quote = message.excerpt, quote != card.source.text?.quote {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Label("当时的选段", systemImage: "text.quote").font(.caption.weight(.medium))
+                                    Text(quote).font(.callout).textSelection(.enabled)
+                                }
+                                .foregroundStyle(.secondary)
+                            } else if message.excerpt != nil, message.id != chat.messages.first?.id {
+                                Text("当前选段").font(.caption).foregroundStyle(.secondary)
+                            }
+                            bubble(message)
+                        }
                         if chat.pendingID != nil {
                             ProgressView("正在准备示例…").font(.footnote)
                         } else if chat.failed {
@@ -81,8 +98,7 @@ struct ConversationPane: View {
                 Text("第 \(card.source.page.index + 1) 页")
                 Button {
                     editing = false
-                    if !wide { session.showsSidebar = false }
-                    session.controller?.go(to: card.source)
+                    session.controller?.locateCard(card.id, collapseSidebar: !wide)
                 } label: {
                     HStack(spacing: 4) { Text("回到原文"); Image(systemName: "arrow.up.right") }
                         .frame(minHeight: 44)
@@ -90,6 +106,7 @@ struct ConversationPane: View {
                 .accessibilityIdentifier("chat.source")
             }
             .font(.subheadline).foregroundStyle(.secondary)
+            if let note = card.note { CardNote(text: note) }
             CardAttachments(session: session, card: card, wide: wide)
             if card.source.text?.needsReview == true {
                 Label("请核对原文", systemImage: "text.magnifyingglass").font(.caption).foregroundStyle(.orange)
@@ -134,6 +151,9 @@ struct ConversationPane: View {
         .disabled(session.readOnly)
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 15))
         .overlay(RoundedRectangle(cornerRadius: 15).stroke(editing ? Color.accentColor : .secondary.opacity(0.25)))
-        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 20)
+        // 键盘弹出时，右侧的辅助触控悬浮球会贴在输入栏旁。给整颗发送按钮留出可点区域。
+        .padding(.leading, 14)
+        .padding(.trailing, editing ? 96 : 14)
+        .padding(.top, 10).padding(.bottom, 20)
     }
 }

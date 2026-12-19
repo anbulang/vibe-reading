@@ -13,11 +13,28 @@ struct CardConversation: Codable, Equatable, Sendable {
         var id = UUID()
         let role: Role
         let text: String
+        // 每次选段变化后只在第一条消息记录当时的引文。
+        var excerpt: String?
     }
     var messages: [Message] = []
     var draft = ""
     var pendingID: UUID?
+    var pendingQuote: String?
     var failed = false
+
+    mutating func rememberSource(_ quote: String) {
+        if (failed || pendingID != nil) && pendingQuote == nil { pendingQuote = quote }
+        if !messages.isEmpty, messages[0].excerpt == nil {
+            messages[0].excerpt = quote
+        }
+    }
+
+    mutating func append(_ role: Message.Role, text: String, quote: String?) {
+        if let quote, !quote.isEmpty { rememberSource(quote) }
+        let previous = messages.last { $0.excerpt != nil }?.excerpt
+        let excerpt = quote == previous || quote?.isEmpty == true ? nil : quote
+        messages.append(.init(role: role, text: text, excerpt: excerpt))
+    }
 }
 
 
@@ -35,6 +52,7 @@ extension ReaderSession {
     func openExplanation(cardID id: UUID) {
         guard !busy, let card = record.cards[id], card.source.page.bookID == book?.id else { return }
         controller?.selection.cancel()
+        focus(on: id, reveal: cardReveal?.id == id)
         activeCardID = id
         showsSidebar = true
         syncPreferences()
@@ -64,7 +82,8 @@ extension ReaderSession {
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
         record.cards.update(id) {
-            $0.conversation.messages.append(.init(role: .reader, text: question))
+            let quote = $0.source.text?.quote
+            $0.conversation.append(.reader, text: question, quote: quote)
             $0.conversation.draft = ""
         }
         startReply(for: id, question: question)
@@ -74,16 +93,17 @@ extension ReaderSession {
         guard id == activeCardID, !busy, !readOnly, let chat = record.cards[id]?.conversation,
               chat.pendingID == nil, chat.failed else { return }
         let last = chat.messages.last
-        startReply(for: id, question: last?.role == .reader ? last?.text : nil)
+        startReply(for: id, question: last?.role == .reader ? last?.text : nil, quote: chat.pendingQuote)
     }
 
-    private func startReply(for id: UUID, question: String?) {
+    private func startReply(for id: UUID, question: String?, quote: String? = nil) {
         guard let card = record.cards[id], let book, card.source.page.bookID == book.id,
               card.conversation.pendingID == nil else { return }
         let request = ExplanationRequest(bookID: book.id, cardID: id, requestID: UUID(),
-                                         quote: card.source.text?.quote ?? "", question: question)
+                                         quote: quote ?? card.source.text?.quote ?? "", question: question)
         record.cards.update(id) {
             $0.conversation.pendingID = request.requestID
+            $0.conversation.pendingQuote = request.quote
             $0.conversation.failed = false
         }
         changed(immediate: true)
@@ -98,8 +118,10 @@ extension ReaderSession {
               card.source.page.bookID == book?.id, card.conversation.pendingID == request.requestID else { return }
         record.cards.update(request.cardID) {
             $0.conversation.pendingID = nil
-            if let reply { $0.conversation.messages.append(.init(role: .assistant, text: reply)) }
-            else { $0.conversation.failed = true }
+            if let reply {
+                $0.conversation.append(.assistant, text: reply, quote: request.quote)
+                $0.conversation.pendingQuote = nil
+            } else { $0.conversation.failed = true }
         }
         controller?.refreshTools()
         changed(immediate: true)

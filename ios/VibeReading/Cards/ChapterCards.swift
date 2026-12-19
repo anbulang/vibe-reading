@@ -32,8 +32,14 @@ enum CardSource: Codable, Equatable, Sendable {
 struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     var source: CardSource
+    var customTitle: String?
+    var note: String?
     var highlight: HighlightColor?
     var chat: CardConversation?
+    var hasDetails: Bool {
+        customTitle != nil || note != nil || chat != nil || !attachments.isEmpty
+    }
+    var canRemoveAttachment: Bool { source.text != nil || attachments.count > 1 }
     // 旧记录未保存偏好，直接解释的卡片也可能没有基础颜色。
     enum HighlightPreference: String, Codable, Sendable { case manual, removed }
     var highlightPreference: HighlightPreference?
@@ -94,10 +100,14 @@ struct ChapterCards: Codable, Equatable, Sendable {
         }
     }
 
+    mutating func remove(_ id: UUID) {
+        items.removeAll { $0.id == id }
+    }
+
     mutating func removeHighlight(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }),
               items[index].source.text != nil, items[index].displayHighlight != nil else { return }
-        if items[index].chat == nil && items[index].attachments.isEmpty {
+        if !items[index].hasDetails {
             items.remove(at: index)
         } else {
             items[index].highlight = nil
@@ -109,7 +119,7 @@ struct ChapterCards: Codable, Equatable, Sendable {
         // 只移动本次选文刚建的纯标记。拖柄碰到已有选段时沿用原卡及其颜色。
         if case .mark(let color) = action, let id, let index = items.firstIndex(where: { $0.id == id }),
            let old = items[index].source.text, old.page == anchor.page, old.key != anchor.key,
-           items[index].highlight != nil, items[index].chat == nil, items[index].attachments.isEmpty {
+           items[index].highlight != nil, !items[index].hasDetails {
             if let target = items.first(where: { $0.source.text?.key == anchor.key }) {
                 items.remove(at: index)
                 if target.displayHighlight == nil { update(target.id) { $0.mark(color) } }

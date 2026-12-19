@@ -4,7 +4,7 @@ import PDFKit
 final class ReaderController: UIViewController {
     let pdf = PDFView()
     let selection = SelectionController()
-    var sidebarOverlap: CGFloat = 0
+    var sidebarInsets = UIEdgeInsets.zero
     let session: ReaderSession
     private(set) var bookID: String?
     private var laidOutSize = CGSize.zero
@@ -86,6 +86,7 @@ final class ReaderController: UIViewController {
             pendingLayout = true
             return
         }
+        let menu = selection.menuForLayout
         selection.cancel()
         changingDocument = true
         let firstLayout = laidOutSize == .zero
@@ -108,6 +109,7 @@ final class ReaderController: UIViewController {
         }
         overlays.relayout()
         changingDocument = false
+        selection.restoreMenu(menu)
     }
 
     func captureState() {
@@ -156,7 +158,16 @@ final class ReaderController: UIViewController {
         }
     }
 
-    func go(to source: CardSource) {
+    func locateCard(_ id: UUID, collapseSidebar: Bool) {
+        guard session.canNavigate, let card = session.record.cards[id],
+              card.source.page.bookID == bookID, pdf.document?.page(at: card.source.page.index) != nil else { return }
+        if collapseSidebar { session.showsSidebar = false }
+        go(to: card.source, flash: card.displayHighlight == nil)
+        session.focus(on: id)
+        overlays.updateTools()
+    }
+
+    func go(to source: CardSource, flash: Bool = true) {
         let key = source.page
         guard bookID == key.bookID, let target = pdf.document?.page(at: key.index),
               session.canNavigate else { return }
@@ -173,10 +184,31 @@ final class ReaderController: UIViewController {
         pdf.go(to: PDFDestination(page: target, at: CGPoint(x: max(box.minX, min(top.x, box.maxX)),
                                                            y: max(box.minY, min(top.y, box.maxY)))))
         session.page = key.index
+        guard flash else { return }
         Task { @MainActor [weak self] in
             await Task.yield()
             self?.overlays.flash(source)
         }
+    }
+
+    func adjustSelection(for id: UUID, collapseSidebar: Bool) {
+        guard let card = session.editableCard(id), let anchor = card.source.text,
+              anchor.page.bookID == bookID, let page = pdf.document?.page(at: anchor.page.index),
+              anchor.matches(page) else {
+            session.notice("暂时无法定位选段，请核对原文")
+            return
+        }
+        view.window?.endEditing(true)
+        if session.tools.activity == .editing { session.tools.activity = .idle }
+        if session.tools.current == .lasso { session.cancelAttachment() }
+        session.tools.choose(.select)
+        if collapseSidebar {
+            session.showsSidebar = false
+            sidebarInsets = .zero
+        }
+        refreshTools()
+        locateCard(id, collapseSidebar: false)
+        selection.present(anchor)
     }
 
     private func showPageStart(_ page: PDFPage) {

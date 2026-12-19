@@ -3,6 +3,8 @@ options:
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
+configFiles:
+  Debug: Debug.xcconfig
 settings:
   base:
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
