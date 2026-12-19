@@ -10,6 +10,8 @@
 
 **Spec:** [第一阶段技术选型与设计](../specs/2026-12-15-ipad-reader-prototype-design.md) · [交互基线](../../product/mvp-v0.3.md) · [原型预览](../../design/2026-12-15/ipad-reader-p1/README.md) · [真机走查单](2026-12-15-ipad-reader-field-check.md)
 
+2026-12-19 补充　原任务 4–5 的选段与回看交互以[标记与卡片双向定位](2026-12-19-mark-card-sync.md)为准。点两侧均能找回同一出处，长按高亮可直接删除整卡。
+
 ## Global Constraints
 
 - 仅 iPad，iPadOS 18.0 起，Swift 6 语言模式。应用无第三方运行时依赖。系统下限只针对原型。
@@ -36,7 +38,7 @@
 
 [iPad 工程](../../../ios/project.yml)已建立。实际提交、命令和验证结论见[项目状态](../../../PROJECT_STATUS.md)。勾选表示该步骤已执行。涉及真机或实笔的复合步骤保留未勾选状态，自动测试结果单独记录。
 
-每项先加入可编译但尚不满足断言的最小接口和测试，确认行为失败，再补最小实现。只看到缺文件、签名失败或无法连接模拟器时，先修环境，不能算红灯。每项只提交该项文件，执行前核对已有改动。
+每项先加入可编译但尚不满足断言的最小接口和测试，确认行为失败，再补最小实现。只看到缺文件、签名失败或无法连接真机时，先修环境，不能算红灯。每项只提交该项文件，执行前核对已有改动。
 
 任务末尾的提交说明用于划分改动范围。仅在相应分支及提交动作已获授权时执行。未获授权时记录文件、差异和测试结果，不修改默认分支历史，不推送。
 
@@ -60,18 +62,17 @@
 
 ### 开发和验证命令
 
-以下命令从仓库根目录在同一 zsh 会话执行。每次新增文件重新生成工程。运行前确认模拟器名称和 runtime，若设备变更则替换 `VR_SIM`。不把个人开发团队写进工程。
+以下命令从仓库根目录在同一 zsh 会话执行。每次新增文件重新生成工程。按[本地运行说明](../../../README.md#本地运行)配置签名和环境变量 `VR_IPAD_UDID`。仅使用指定的 iPad 真机，不启用模拟器。个人团队和设备标识均保留在本机。
 
 ```sh
 xcodebuild -version
 xcodegen --version
-xcrun simctl list devices available
-export VR_SIM='platform=iOS Simulator,name=iPad Air 11-inch (M4),OS=27.2'
 export VR_DERIVED="$PWD/ios/.build/DerivedData"
 run_vibe_reader_tests() {
+  [[ -n "$VR_IPAD_UDID" ]] || { echo '请先指定真机 UDID' >&2; return 1; }
   xcodegen generate --spec ios/project.yml || return 1
   xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading \
-    -destination "$VR_SIM" -derivedDataPath "$VR_DERIVED" \
+    -destination "platform=iOS,id=$VR_IPAD_UDID" -derivedDataPath "$VR_DERIVED" \
     -jobs 2 -parallel-testing-enabled NO -collect-test-diagnostics never test "$@"
 }
 ```
@@ -173,7 +174,7 @@ XCTAssertEqual(disk?.drawingData, newer.drawingData)
 - [x] **3.4 实现文件层。** 读写技术设计中四种文件。按书、页和文件种类独立编号，首次读盘初始化修订号。同一 actor 内完成校验与原子替换，中间无可重入的 await。写入失败的最新修订保留待重试，旧任务不能覆盖。非空存档解码失败显示只读错误。
 - [x] **3.5 连接绘图和生命周期。** 变更回调立即抓取 PKDrawing 快照，序列化和 I/O 在主线程外排队。抬笔时不能直接丢掉委托。若同一页在末笔回调到达前重新显示，复用该页未结束的画布和令牌，不能先挂载空画布。完全卸载后才换代。离屏、换书、后台刷新，写入确认后才标记已保存。加载完成回调核对书、页、令牌和修订号。程序恢复不生成新编辑。仅保留可见页、待写入页及当前工具需要的画布。
 - [x] **3.6 保存和恢复视口。** 在页变更、缩放及滚动稳定后按页上缘采样。用公开的可见页或滚动结束监测补足同一页内的位移，300 ms 合并写入，后台立即刷新。记录相对适宽倍率并在新视口恢复位置。模式或侧栏切换等当前笔画完成。失败显示「未保存，重试」并保留当前书。
-- [ ] **3.7 复跑 3.3 与前序测试。** `run_vibe_reader_tests -only-testing:VibeReadingTests` 应全绿。在真机执行[走查 A1–A5 和 C1–C3 已接入部分](2026-12-15-ipad-reader-field-check.md)。发现错位、串页、丢笔先补回归和修正。设备缺席仍可做独立测试，记录未验证，不能据模拟器宣布通过。
+- [ ] **3.7 复跑 3.3 与前序测试。** `run_vibe_reader_tests -only-testing:VibeReadingTests` 应全绿。在真机执行[走查 A1–A5 和 C1–C3 已接入部分](2026-12-15-ipad-reader-field-check.md)。发现错位、串页、丢笔先补回归和修正。设备不可用时可继续静态检查，真机项目记录为未验证。
 - [x] **3.8 提交。** `feat(storage): 恢复原始墨迹与阅读位置并防止过期写入`。
 
 ### Task 4 · 选文后才出现动作，同一位置只留一张卡
@@ -205,7 +206,7 @@ XCTAssertEqual(cards.items.count, 2)
 - [x] **4.5 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/SelectionControllerTests -only-testing:VibeReadingTests/ChapterCardsTests -only-testing:VibeReadingTests/PencilChoiceStateTests`，预期重复建卡、错误合并、菜单时序或误提交断言失败。
 - [x] **4.6 连接选文。** Pencil 手势限定触点类型，手指长按辅助选文。点词走 selectionForWord，拖选走起止点选取，端点可调。临时选区使用单套菜单和拖柄，避免叠出系统菜单。用 PDFSelection 的页内范围、selectionsByLine 与 bounds 提取锚点。相同基线被分段、文字与范围回读冲突则显示「请核对原文」，不重写符号。
 - [x] **4.7 接入[图 1b 滑选](../../design/2026-12-15/ipad-reader-p1/01b-pencil-action.png)。** 在有效选区延迟 350 ms 或可靠压力比本次基准高 0.15 达 80 ms 时显示菜单，移动超过 6 pt 重计。一次触点由同一个识别器跟踪。菜单在阅读区以至少 44 pt 的独立目标命中，随手势高亮。普通抬笔直接标黄，滑到「解释」抬笔打开同卡对话。滑入按钮又滑出则保留临时选区。空间不足时松手再显示菜单。失焦等取消路径同步清除计时和令牌。阈值集中在一处，按 C4、C5 调整。
-- [x] **4.8 存卡和回看。** 点按和滑选经同一入口按键复用原卡并原子写入 ReaderRecord。按页、位置、稳定 ID 排序。列表按本章过滤，点原文箭头定位。已标记色绘制在独立层，不修改源 PDF。点击已有高亮可换色、取消标记或打开相同卡。拖柄只调整本次新建的纯标记。解释先进入对应卡片，下一任务补全对话。自此所有卡片、视口和草稿写入都通过同一个 ReaderSession 的最新记录生成下一修订，禁止异步操作拿过期整份记录回写。
+- [x] **4.8 存卡和回看。** 点按和滑选经同一入口按键复用原卡并原子写入 ReaderRecord。按页、位置、稳定 ID 排序。列表按本章过滤，点卡片定位原文。已标记色绘制在独立层，不修改源 PDF。点击已有高亮可换色、取消标记或打开相同卡。拖柄只调整本次新建的纯标记。解释先进入对应卡片，下一任务补全对话。自此所有卡片、视口和草稿写入都通过同一个 ReaderSession 的最新记录生成下一修订，禁止异步操作拿过期整份记录回写。
 - [ ] **4.9 复跑 4.5 至通过。** 手查图一、图 1b、B2 和 C3–C6 的选文部分。两处 stride 各能回到对应位置。读取任务 3 的旧存档时默认空集合且墨迹不丢。
 - [x] **4.10 提交。** `feat(cards): 支持一次落笔选文并在同卡标记或打开解释`。
 
@@ -312,7 +313,7 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading \
 
 ## 交接判断
 
-主流程可交付需要任务 1–7 的可运行版本、模拟器测试和真机记录。未在第二代实笔上测试时，须单列第二代未验证。书页错位、丢笔、串卡、修改源文件或错误覆盖均须修正。招募未完成时只报告功能实测结果，不能推断新手已能独立完成。不据此推断 AI 效果或宣布三种格式全部支持。
+主流程可交付需要任务 1–7 的可运行版本、真机自动化结果和现场走查记录。未在第二代实笔上测试时，须单列第二代未验证。书页错位、丢笔、串卡、修改源文件或错误覆盖均须修正。招募未完成时只报告功能实测结果，不能推断新手已能独立完成。不据此推断 AI 效果或宣布三种格式全部支持。
 
 | 设计要求 | 自动检查 | 真机或观察 |
 |---|---|---|
