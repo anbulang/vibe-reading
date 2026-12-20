@@ -366,6 +366,26 @@ final class SelectionControllerTests: XCTestCase {
         await reader.session.flush()
     }
 
+    func testLeavingViewportTowardMenuThenReturningCannotCreateMark() async throws {
+        let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { reader.stop() }
+        let point = try tip("window moves", in: reader, offset: 2)
+        let token = UUID(), selection = reader.selection
+        selection.sample(.began(token, point, 0, nil))
+        selection.advance(token, time: 350)
+        let menu = try XCTUnwrap(selection.proposedMenu?.frame)
+        let far = CGPoint(x: point.x, y: menu.midY < point.y ? -40 : selection.visible.maxY + 40)
+        // 合并的触点跳过了按钮，下一次采样已回到原词。
+        selection.sample(.moved(token, far, 400, nil))
+        selection.sample(.ended(token, point, time: 450))
+        XCTAssertTrue(reader.session.record.cards.items.isEmpty)
+        XCTAssertNil(reader.session.activeCardID)
+        XCTAssertEqual(selection.temporary?.quote, "window")
+        selection.perform(.mark(.green))
+        XCTAssertEqual(reader.session.chapterItems.map(\.highlight), [.green])
+        await reader.session.flush()
+    }
+
 
     func testNarrowWindowsLeaveThreeButtonsAndTouchedLineUncovered() {
         for width in [320.0, 375.0, 820.0] {
