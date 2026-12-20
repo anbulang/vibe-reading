@@ -23,18 +23,22 @@ struct LibraryGroup: Identifiable, Codable, Equatable, Sendable {
     }
 
     private static func nameKey(_ name: String) -> String {
-        name.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+        // 粘贴时带入的不可见边界不能伪装成系统分类。保留字间连接符和组合表情。
+        let scalars = name.unicodeScalars
+        func visible(_ scalar: Unicode.Scalar) -> Bool {
+            !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
+        }
+        guard let first = scalars.firstIndex(where: visible), let last = scalars.lastIndex(where: visible)
+        else { return "" }
+        return String(scalars[first...last]).folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
     }
 
     static func checkedName(_ input: String, in groups: [LibraryGroup], except id: UUID? = nil) throws -> String {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasContent = name.unicodeScalars.contains {
-            !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
-        }
-        guard hasContent, !name.contains(where: \.isNewline),
+        let key = nameKey(name)
+        guard !key.isEmpty, !name.contains(where: \.isNewline),
               !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
         else { throw LibraryGroupError.invalidName }
-        let key = nameKey(name)
         guard key != "全部", key != "未分组" else { throw LibraryGroupError.reservedName }
         guard !groups.contains(where: { $0.id != id && nameKey($0.name) == key })
         else { throw LibraryGroupError.duplicateName }

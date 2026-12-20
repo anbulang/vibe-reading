@@ -2,6 +2,41 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryGroupTests: LibraryTestCase {
+    func testPastedInvisibleEdgesCannotDisguiseSystemOrExistingGroupNames() throws {
+        let catalog = LibraryCatalog(books: [], groups: [LibraryGroup(name: "AI"), LibraryGroup(name: "在读")])
+        for name in ["全部\u{200D}", "\u{2060} 未分组", "AI\u{200D}", "\u{FEFF} ａｉ　"] {
+            XCTAssertThrowsError(try catalog.applying(.create(name)), "不能在菜单中显示两个同名选项")
+            XCTAssertThrowsError(try catalog.applying(.rename(catalog.groups[1].id, to: name)))
+        }
+        let emoji = "👩‍💻 编程"
+        let created = try catalog.applying(.create(emoji))
+        XCTAssertEqual(created.groups.last?.name, emoji)
+        XCTAssertNoThrow(try created.applying(.create("👩💻 编程")))
+    }
+
+    func testOrphanedIDInDamagedGroupCannotAttachOnFreshImport() async throws {
+        let library = BookLibrary(root: root)
+        let source = try sample("从头再读", pages: 4)
+        let removed = try await library.importPDF(from: source)
+        let kept = try await library.importPDF(from: sample("保留", pages: 3))
+        let initial = try await library.catalog()
+        let group = LibraryGroup(name: "项目")
+        let grouped = try await library.updateGroups(.membership(kept.id, [group.id], adding: [group]), from: initial)
+        _ = try await library.delete(grouped.books[1])
+        // 模拟只有一条旧分组关系还在，书目和本机副本均已移除。
+        var index = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as? [String: Any])
+        index["groups"] = [["id": group.id.uuidString, "name": group.name, "bookIDs": [removed.id, kept.id]]]
+        try JSONSerialization.data(withJSONObject: index).write(to: marker, options: .atomic)
+        let restart = BookLibrary(root: root)
+        let before = try await restart.catalog()
+        XCTAssertEqual(before.groups.first?.bookIDs, [kept.id])
+        _ = try await restart.importPDF(from: source)
+        let after = try await BookLibrary(root: root).catalog()
+        XCTAssertEqual(after.groups, before.groups)
+        XCTAssertEqual(after.visible(in: .ungrouped).map(\.id), [removed.id])
+        XCTAssertEqual(after.visible(in: .group(group.id)).map(\.id), [kept.id])
+    }
+
     func testUncheckingDraftGroupBeforeSavingDoesNotLeaveAnEmptyGroup() async throws {
         let library = BookLibrary(root: root)
         let book = try await library.importPDF(from: sample("选读", pages: 3))

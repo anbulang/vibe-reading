@@ -200,7 +200,7 @@ extension BookLibrary {
                    groups: [LibraryGroup]? = nil) throws {
         let active = currentID.flatMap { id in books.first { $0.id == id } }
         let previous = try storedIndex()
-        let retained = LibraryGroup.retained(groups ?? previous?.groups?.values ?? [], for: books)
+        let retained = groups ?? LibraryGroup.retained(previous?.groups?.values ?? [], for: books)
         let index = LibraryIndex(id: active?.id, title: active?.title, recent: books,
                                  lastRemoval: removal ?? previous?.lastRemoval,
                                  groups: retained.isEmpty ? nil : StoredGroups(retained))
@@ -226,14 +226,17 @@ extension BookLibrary {
 
     func makeCurrent(_ candidate: Book) throws -> Book {
         var book = candidate
-        var recent = try indexForUpdate().map(indexedBooks) ?? []
+        let index = try indexForUpdate()
+        var recent = index.map(indexedBooks) ?? []
+        // 先用旧书单核对归属，防止损坏记录中的孤立标识在同一 PDF 重导后重新生效。
+        let groups = LibraryGroup.retained(index?.groups?.values ?? [], for: recent)
         let previous = recent.first { $0.id == book.id }
         if let previous, previous.customTitle == true { book.title = previous.title }
         recent.removeAll { $0.id == book.id }
         // 同一份 PDF 删除后再导入时，旧的操作确认不能作用于新记录。
         recent.insert(ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount,
                                 customTitle: previous?.customTitle, entryID: previous?.entryID ?? UUID()), at: 0)
-        try saveShelf(recent, currentID: book.id)
+        try saveShelf(recent, currentID: book.id, groups: groups)
         return book
     }
 
