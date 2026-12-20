@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-20 23:22（Asia/Shanghai）
+最后更新：2026-12-20 23:27（Asia/Shanghai）
 更新者：Codex
 当前分支：`codex/reader-next`（每次接手时重新核对）
 
@@ -18,6 +18,7 @@
 
 ## 已完成
 
+- 2026-12-20 23:27 完成[导入进度、停止及分项结果](ios/VibeReading/Books/LibraryImport.swift)。区分书库已有、本批重复、缺失副本和失败原因，停止保留已入库的书。13 项导入测试通过，Mac 全套 153/153 通过，界面待接入。
 - 2026-12-20 23:22 在[书库批量导入 PDF](docs/superpowers/plans/2026-12-20-library-pdf-import.md)中完成[按内容识别和逐份入库](ios/VibeReading/Books/LibraryImport.swift)。已有书和本批重复自动跳过，同名不同内容保留。新增 6 条[独立回归](ios/VibeReadingTests/Library/LibraryImportTests.swift)，Mac 全套 146/146 通过。进度、停止和结果界面待接入。
 - 2026-12-20 23:03 完成[书库多选与批量管理审查](docs/superpowers/plans/2026-12-20-library-batch.md#审查与回归记录)。修复副本错位时可能误删未选书和其他书目损坏时可能恢复已删书的问题。新增 4 条[删除与恢复检查](ios/VibeReadingTests/Library/LibraryBatchDeletionTests.swift)。仅在当前本地分支提交，未合并、未推送。
 - 2026-12-20 22:53 已在[书库](ios/VibeReading/App/LibraryView.swift)接入网格和列表多选、全选当前结果、切组与搜索保留勾选、[批量分组和删除核对页](ios/VibeReading/App/LibraryBatchView.swift)。核对页列出同名短标识、正在读和筛选外的书。取消保留选择。同步[使用说明](README.md#多选书籍)和[产品规格](docs/product/mvp-v0.3.md#本机-pdf-书库2026-12-20-确认)。

@@ -42,10 +42,10 @@
 
 **接口**　扩展第 1 步入口为 `importPDFs(_ files: [URL], progress: @Sendable (LibraryImportProgress) -> Void = { _ in }) -> LibraryImportReport`。报告提供 `summary`、`importedIDs` 和按结果分组的文件明细。
 
-- [ ] 写 `testMixedReportCountsEveryFileOnceAndExplainsSkippedFiles`，断言 `XCTAssertEqual(report.summary, "导入 2 本 · 跳过 2 份 · 失败 1 份")`。另测全部重复、加密、无效输入、写满重试、停止与重启、空选择。
-- [ ] 运行第 1 步的定向命令，确认缺少进度或明细。
-- [ ] 逐份通知进度，检查任务取消。按成功、重复、失败、未处理分类，保留来源文件名和原因，省略完整路径。
-- [ ] 复跑定向和全套测试，零失败。更新交接并按路径提交。
+- [x] 写 `testMixedReportCountsEveryFileOnceAndExplainsSkippedFiles`，断言 `XCTAssertEqual(report.summary, "导入 2 本 · 跳过 2 份 · 失败 1 份")`。另测全部重复、加密、无效输入、写满重试、停止与重启、空选择。
+- [x] 运行第 1 步的定向命令，确认缺少进度或明细。
+- [x] 逐份通知进度，检查任务取消。按成功、重复、失败、未处理分类，保留来源文件名和原因，省略完整路径。
+- [x] 复跑定向和全套测试，零失败。更新交接并按路径提交。
 
 ### Task 3 · 文件选择与结果界面
 

@@ -1,4 +1,5 @@
 import PDFKit
+import Synchronization
 import XCTest
 @testable import VibeReading
 
@@ -173,5 +174,155 @@ final class LibraryImportTests: LibraryTestCase {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path).sorted(), before)
         XCTAssertEqual(try Data(contentsOf: marker), broken)
         XCTAssertTrue(fm.fileExists(atPath: kept.url.path))
+    }
+
+    func testMixedReportCountsEveryFileOnceAndExplainsSkippedFiles() async throws {
+        let library = BookLibrary(root: root)
+        let first = try sample("第一本", pages: 3)
+        let old = try await library.importPDF(from: first)
+        let added = try sample("第一本", pages: 8)
+        let name = try copy(added, named: "同批副本")
+        let invalid = folder.appending(path: "坏文件.pdf")
+        try Data("这是无效内容".utf8).write(to: invalid)
+        let end = try sample("第二本", pages: 2)
+        let files = [old.url, invalid, added, name, end]
+        let signals = Mutex([LibraryImportProgress]())
+        let report = await library.importPDFs(files) { item in signals.withLock { $0.append(item) } }
+        let progress = signals.withLock { $0 }
+        XCTAssertEqual(progress.map(\.completed), [0, 1, 2, 3, 4])
+        XCTAssertEqual(progress.map(\.total), [5, 5, 5, 5, 5])
+        XCTAssertEqual(progress.map(\.fileName), ["source.pdf", "坏文件.pdf", "第一本.pdf", "同批副本.pdf", "第二本.pdf"])
+        XCTAssertEqual(report.summary, "导入 2 本 · 跳过 2 份 · 失败 1 份")
+        XCTAssertEqual(report.entries.map(\.id), [0, 1, 2, 3, 4])
+        XCTAssertEqual(report.imported.map(\.id), [2, 4])
+        XCTAssertEqual(report.skipped.map(\.id), [0, 3])
+        XCTAssertEqual(report.failed.map(\.id), [1])
+        XCTAssertTrue(report.unprocessed.isEmpty)
+        let catalog = try await library.catalog()
+        XCTAssertEqual(report.catalog, catalog)
+        XCTAssertEqual(report.importedIDs, Set(catalog.books.dropFirst().map(\.id)))
+        let oldCode = try XCTUnwrap(catalog.codes[old.id])
+        let newCode = try XCTUnwrap(catalog.codes[catalog.books[1].id])
+        XCTAssertNotEqual(oldCode, newCode)
+        let details = report.entries.map(report.detail)
+        XCTAssertTrue(details[0].contains("书库已有《第一本》"))
+        XCTAssertTrue(details[0].contains(oldCode))
+        XCTAssertTrue(details[1].contains("PDF"))
+        XCTAssertTrue(details[2].contains(newCode))
+        XCTAssertTrue(details[3].contains("本次导入"))
+        XCTAssertTrue(details[3].contains(newCode))
+        XCTAssertFalse(details.contains { $0.contains(folder.path) })
+    }
+
+    func testEncryptedMissingAndInvalidFilesDoNotBlockTheNextReadableFile() async throws {
+        let library = BookLibrary(root: root)
+        let file = try sample("可读", pages: 2)
+        let document = try XCTUnwrap(PDFDocument(url: file))
+        let protected = folder.appending(path: "加密.pdf")
+        XCTAssertTrue(document.write(to: protected, withOptions: [
+            .ownerPasswordOption: "owner", .userPasswordOption: "reader"
+        ]))
+        let missing = folder.appending(path: "找不到.pdf")
+        let invalid = folder.appending(path: "空白文件.pdf")
+        try Data().write(to: invalid)
+        let report = await library.importPDFs([protected, missing, invalid, file])
+        XCTAssertEqual(report.failed.map(\.outcome), [.failed(.protected), .failed(.unreadable), .failed(.unreadable)])
+        XCTAssertEqual(report.imported.map(\.fileName), ["可读.pdf"])
+        XCTAssertEqual(report.failed.map(\.fileName), ["加密.pdf", "找不到.pdf", "空白文件.pdf"])
+        XCTAssertTrue(report.detail(for: report.entries[0]).contains("加密"))
+        XCTAssertFalse(report.detail(for: report.entries[1]).contains(folder.path))
+        let after = try await BookLibrary(root: root).shelf()
+        XCTAssertEqual(after.map(\.title), ["可读"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
+    func testFailedFileCanSucceedLaterInSameBatchAndOnlyThenCountsAsDuplicate() async throws {
+        let first = try sample("尝试一次", pages: 3)
+        let second = try copy(first, named: "后来成功")
+        let third = try copy(first, named: "再来一次")
+        let failOnce = Mutex(true)
+        let library = BookLibrary(root: root, writeCurrent: { data, file in
+            if failOnce.withLock({ first in defer { first = false }; return first }) {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try AtomicFiles.write(data, to: file)
+        })
+        let report = await library.importPDFs([first, second, third])
+        let books = try await library.shelf()
+        let added = try XCTUnwrap(books.first)
+        XCTAssertEqual(books.map(\.title), ["后来成功"])
+        XCTAssertEqual(report.entries.map(\.outcome), [.failed(.outOfSpace), .imported(added), .skipped(added, .inBatch)])
+        XCTAssertTrue(report.detail(for: report.entries[0]).contains("空间"))
+        let repeated = await library.importPDFs([first, second, third])
+        XCTAssertEqual(repeated.summary, "导入 0 本 · 跳过 3 份 · 失败 0 份")
+        XCTAssertTrue(repeated.importedIDs.isEmpty)
+        XCTAssertEqual(repeated.skipped.count, 3)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
+    func testStopBeforeSecondFileKeepsFirstReportsRemainderAndAllowsRetry() async throws {
+        let files = try [sample("保留", pages: 2), sample("稍后", pages: 3), sample("最后", pages: 4)]
+        let library = BookLibrary(root: root)
+        let task = Task {
+            await library.importPDFs(files) { event in
+                if event.completed == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        let stopped = await task.value
+        XCTAssertEqual(stopped.imported.map(\.fileName), ["保留.pdf"])
+        XCTAssertEqual(stopped.unprocessed.map(\.fileName), ["稍后.pdf", "最后.pdf"])
+        XCTAssertTrue(stopped.failed.isEmpty)
+        XCTAssertTrue(stopped.skipped.isEmpty)
+        XCTAssertTrue(stopped.summary.contains("未处理 2 份"))
+        let restart = BookLibrary(root: root)
+        let after = try await restart.shelf()
+        XCTAssertEqual(after.map(\.title), ["保留"])
+        XCTAssertEqual(stopped.catalog?.books, after)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path).count, 2)
+        let retry = await restart.importPDFs(files)
+        XCTAssertEqual(retry.summary, "导入 2 本 · 跳过 1 份 · 失败 0 份")
+    }
+
+    func testEmptySelectionAndCancellationBeforeStartingWriteNothing() async throws {
+        let file = try sample("取消", pages: 4)
+        let library = BookLibrary(root: root)
+        let empty = await library.importPDFs([])
+        XCTAssertTrue(empty.entries.isEmpty)
+        XCTAssertNil(empty.catalog)
+        let cancelled = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await library.importPDFs([file])
+        }.value
+        XCTAssertEqual(cancelled.unprocessed.map(\.fileName), ["取消.pdf"])
+        XCTAssertTrue(cancelled.failed.isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: root.path))
+    }
+
+    func testCancellationDuringIndexWriteReportsOnlyCommittedBooks() async throws {
+        let files = try [sample("保留", pages: 3), sample("剩余", pages: 4)]
+        let library = BookLibrary(root: root, writeCurrent: { data, file in
+            try AtomicFiles.write(data, to: file)
+            withUnsafeCurrentTask { $0?.cancel() }
+        })
+        let report = await Task { await library.importPDFs(files) }.value
+        XCTAssertEqual(report.imported.map(\.fileName), ["保留.pdf"])
+        XCTAssertEqual(report.unprocessed.map(\.fileName), ["剩余.pdf"])
+        let after = try await BookLibrary(root: root).shelf()
+        XCTAssertEqual(after.map(\.title), ["保留"])
+    }
+
+    func testUnavailableDuplicateNamesRecoveryRouteAndNeverHidesAValidFile() async throws {
+        let source = try sample("已有书", pages: 3)
+        let library = BookLibrary(root: root)
+        let old = try await library.importPDF(from: source)
+        try fm.moveItem(at: old.url, to: folder.appending(path: "另存.pdf"))
+        let report = await library.importPDFs([source, try sample("新书", pages: 5)])
+        let unavailable = try XCTUnwrap(report.skipped.first)
+        let detail = report.detail(for: unavailable)
+        XCTAssertTrue(detail.contains("已有书"))
+        XCTAssertTrue(detail.contains("副本不可用"))
+        XCTAssertTrue(detail.contains("打开 PDF"))
+        XCTAssertEqual(report.imported.map(\.fileName), ["新书.pdf"])
+        XCTAssertFalse(fm.fileExists(atPath: old.url.path))
     }
 }
