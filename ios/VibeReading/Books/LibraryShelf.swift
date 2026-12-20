@@ -255,6 +255,27 @@ extension BookLibrary {
         return (books, offset, try indexForUpdate()?.id)
     }
 
+    /// 只按已核对的书目删除。相同 PDF 删后重导的 entryID 不同，旧确认不能作用于新书。
+    func shelfAfterRemoving(_ confirmed: [ShelfBook]) throws -> (books: [ShelfBook], currentID: String?) {
+        var targets = [String: ShelfBook]()
+        guard !confirmed.isEmpty else { throw LibraryEditError.stale }
+        for item in confirmed {
+            guard Self.validBookID(item.id), targets.updateValue(item, forKey: item.id) == nil else {
+                throw LibraryEditError.stale
+            }
+        }
+        var remaining = [ShelfBook]()
+        for book in try shelf() {
+            if let target = targets.removeValue(forKey: book.id) {
+                guard book == target else { throw LibraryEditError.stale }
+            } else {
+                remaining.append(book)
+            }
+        }
+        guard targets.isEmpty else { throw LibraryEditError.stale }
+        return (remaining, try indexForUpdate()?.id)
+    }
+
     func rename(_ item: ShelfBook, to title: String) throws -> [ShelfBook] {
         guard let name = item.newTitle(title) else { throw LibraryEditError.invalidTitle }
         var state = try editableShelf(for: item)

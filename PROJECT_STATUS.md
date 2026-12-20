@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-20 22:10（Asia/Shanghai）
+最后更新：2026-12-20 22:38（Asia/Shanghai）
 更新者：Codex
 当前分支：`codex/reader-next`（每次接手时重新核对）
 
@@ -18,6 +18,7 @@
 
 ## 已完成
 
+- 2026-12-20 22:38 开始[书库多选和批量管理](docs/superpowers/plans/2026-12-20-library-batch.md)，按机主选择保留未操作的分组归属。完成[整批删除与恢复](ios/VibeReading/Books/LibraryDeletion.swift)，核对所有书目和路径后一次提交，旧单书删除也共用此流程。新增 9 条[独立测试](ios/VibeReadingTests/Library/LibraryBatchDeletionTests.swift)，Mac 126/126 通过。会话、分组和界面待接入。
 - 2026-12-20 22:10 完成[书库置顶和排序独立审查](docs/superpowers/plans/2026-12-20-library-pinning-sorting.md#审查与回归记录)。修正旧书目录丢失后重导误记新时间，以及纠正当前书在列表中的位置时丢失置顶、改名和身份的问题。新增 3 条[回归测试](ios/VibeReadingTests/Library/LibraryPinningTests.swift)均先复现再通过。仅在当前本地分支提交，未合并、未推送。
 - 2026-12-20 22:01 在[书库](ios/VibeReading/App/LibraryView.swift)接入置顶、取消置顶和[排序菜单](ios/VibeReading/App/LibraryResults.swift)。网格、列表和分组内选书共用排序，书名旁的图钉与「正在读」标识独立。切换排序和方向会记住选择，重开时保留续读目标。已同步[使用说明](README.md#本机-pdf-书库)和[产品规格](docs/product/mvp-v0.3.md#本机-pdf-书库2026-12-20-确认)。
 - 2026-12-20 21:53 完成[书名、最近阅读与导入时间排序](ios/VibeReading/Books/LibrarySort.swift)。按机主选择，匹配结果中置顶书和普通书各自采用同一排序。书名按数字自然比较，时间未知排在各自区段末尾。排序偏好与布局偏好、个人书库与样书互相隔离。新增 6 项测试，Mac 全套 114/114 通过。菜单、标记和界面验证待接入。
@@ -108,6 +109,8 @@
 | [#7 整章与新手](https://github.com/anbulang/vibe-reading/issues/7) | 1/3 | 真机自动化 153/153，发布包检查通过。已实测跨章和批注恢复 | 7.5，实笔 10 轮最大漂移需 ≤ 2 PDF 点。新手观察 0/3，目标至少 2 人独立完成 |
 
 ## 下一步
+
+**书库多选和批量管理。** 按[实施计划](docs/superpowers/plans/2026-12-20-library-batch.md)接入阅读会话、分组和多选确认页。iPad 继续留给手写走查，仅在 Mac 跑临时样书的独立逻辑测试，通用 iPad 应用和测试包只编译。
 
 **书库置顶与排序。** iPad 保留给手写走查。待机主允许后按[置顶与排序走查](docs/superpowers/plans/2026-12-20-library-pinning-sorting.md#真机走查未执行)在隔离书库验证多本置顶、正反排序、搜索分组、重启、当前书和草稿，检查大字号、窄窗口和旁白。
 
