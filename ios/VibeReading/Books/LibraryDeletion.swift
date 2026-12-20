@@ -60,19 +60,6 @@ extension BookLibrary {
         return BookDeletion(books: state.books, cleanupPending: false)
     }
 
-    /// 缺失的副本允许清理残留记录。若副本已被替换，先确认没有混入其他书的文件。
-    private func verifySource(of item: ShelfBook, in directory: URL) throws {
-        let file = directory.appendingPathComponent("source.pdf")
-        guard try AtomicFiles.checkType(file, .typeRegular) else { return }
-        guard let version = LibrarySourceVersion(file) else { throw LibraryError.damaged }
-        if version == item.sourceVersion { return }
-        guard let handle = version.open(file) else { throw LibraryError.damaged }
-        defer { try? handle.close() }
-        guard try Self.digest(handle) == item.id, LibrarySourceVersion(file) == version else {
-            throw LibraryEditError.mismatchedSource(item.title)
-        }
-    }
-
     /// 清理前先标记整批已提交。即使稍后书单损坏，也不会把清理了一半的文件恢复到书库。
     private func markCommitted(_ stage: URL, token: UUID) throws -> URL {
         if stage.pathExtension == "committed" { return stage }

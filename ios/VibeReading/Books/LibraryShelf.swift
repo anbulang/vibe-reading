@@ -159,6 +159,21 @@ extension BookLibrary {
         return file
     }
 
+    /// 缺失的副本允许清理残留记录。若副本已被替换，先确认没有混入其他书的文件。
+    @discardableResult
+    func verifySource(of item: ShelfBook, in directory: URL) throws -> Bool {
+        let file = directory.appendingPathComponent("source.pdf")
+        guard try AtomicFiles.checkType(file, .typeRegular) else { return false }
+        guard let version = LibrarySourceVersion(file) else { throw LibraryError.damaged }
+        if version == item.sourceVersion { return true }
+        guard let handle = version.open(file) else { throw LibraryError.damaged }
+        defer { try? handle.close() }
+        guard try Self.digest(handle) == item.id, LibrarySourceVersion(file) == version else {
+            throw LibraryEditError.mismatchedSource(item.title)
+        }
+        return true
+    }
+
     private func decodeIndex(_ data: Data) throws -> LibraryIndex {
         let index = try JSONDecoder().decode(LibraryIndex.self, from: data)
         if let id = index.id {

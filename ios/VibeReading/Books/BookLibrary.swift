@@ -139,7 +139,10 @@ actor BookLibrary {
             let book = try stageImport(from: url, at: temp)
             let saved = try await BookRecord(for: book.id, load: loadRecord)
             let record = try saved.checked(for: book, allowReadOnly: allowReadOnly)
-            return (try install(book, from: temp), record)
+            let current = try withCopyInstallation(from: temp, for: book.id, allowRepair: true) { install in
+                try makeCurrent(book, install: install)
+            }
+            return (current, record)
         }
     }
 
@@ -152,11 +155,15 @@ actor BookLibrary {
         try directory.setResourceValues(flags)
     }
 
-    private func stageImport(from url: URL, at temp: URL) throws -> Book {
+    func stagePDF(from url: URL, at temp: URL) throws -> String {
         try prepareLibraryRoot()
         try copyCoordinated(url, to: temp)
         guard try AtomicFiles.checkType(temp, .typeRegular) else { throw LibraryError.unreadable }
-        let id = try Self.digest(temp)
+        return try Self.digest(temp)
+    }
+
+    private func stageImport(from url: URL, at temp: URL) throws -> Book {
+        let id = try stagePDF(from: url, at: temp)
         let title = url.deletingPathExtension().lastPathComponent
         let folder = try checkedFolder(for: id)
         let destination = folder.appendingPathComponent("source.pdf")
@@ -164,14 +171,16 @@ actor BookLibrary {
         return try inspect(temp, path: destination, id: id, title: title)
     }
 
-    private func install(_ book: Book, from temp: URL) throws -> Book {
+    /// 提交方先读旧书目，再调用 install 安装副本。只有直接打开原件才允许修复已有副本。
+    func withCopyInstallation<Result>(from temp: URL, for id: String, allowRepair: Bool,
+                                      commit: (_ install: () throws -> Date?) throws -> Result) throws -> Result {
         try Task.checkCancellation()
-        let folder = try checkedFolder(for: book.id)
-        let destination = book.url
+        let folder = try checkedFolder(for: id)
+        let destination = folder.appendingPathComponent("source.pdf")
         var createdFolder = false
         var installed = false
         do {
-            return try makeCurrent(book) {
+            return try commit {
                 if try !AtomicFiles.checkType(folder, .typeDirectory) {
                     try fm.createDirectory(at: folder, withIntermediateDirectories: false)
                     createdFolder = true
@@ -181,7 +190,8 @@ actor BookLibrary {
                     installed = true
                     return .now
                 }
-                if try Self.digest(destination) != book.id {
+                guard allowRepair else { throw LibraryError.damaged }
+                if try Self.digest(destination) != id {
                     _ = try fm.replaceItemAt(destination, withItemAt: temp)
                 }
                 return nil
@@ -206,10 +216,15 @@ actor BookLibrary {
         return try inspect(file, path: file, id: id, title: title)
     }
 
-    private func inspect(_ file: URL, path: URL, id: String, title: String) throws -> Book {
+    func validatedPDF(_ file: URL) throws -> PDFDocument {
         guard let doc = PDFDocument(url: file) else { throw LibraryError.unreadable }
         guard !doc.isEncrypted, !doc.isLocked, doc.allowsCopying else { throw LibraryError.protected }
         guard doc.pageCount > 0, doc.page(at: 0) != nil else { throw LibraryError.unreadable }
+        return doc
+    }
+
+    private func inspect(_ file: URL, path: URL, id: String, title: String) throws -> Book {
+        let doc = try validatedPDF(file)
         let book = Book(id: id, url: path, title: ShelfBook.displayTitle(title, document: doc, id: id),
                         chapters: ChapterIndex.chapters(in: doc), pageCount: doc.pageCount)
         return restoringChapters(in: book)
