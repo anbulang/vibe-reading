@@ -2,6 +2,23 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryGroupTests: LibraryTestCase {
+    func testUncheckingDraftGroupBeforeSavingDoesNotLeaveAnEmptyGroup() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("选读", pages: 3))
+        let original = try await library.catalog()
+        let first = LibraryGroup(name: "学习")
+        let removed = LibraryGroup(name: "误选")
+        let edited = try await library.updateGroups(
+            .membership(book.id, [first.id], adding: [first, removed]), from: original
+        )
+        XCTAssertEqual(edited.groups.map(\.id), [first.id])
+        let cleared = try await library.updateGroups(.membership(book.id, []), from: edited)
+        XCTAssertEqual(cleared.groups, [first])
+        let restarted = try await BookLibrary(root: root).catalog()
+        XCTAssertEqual(restarted, cleared)
+        XCTAssertEqual(restarted.visible(in: .ungrouped).map(\.id), [book.id])
+    }
+
     func testMalformedGroupDoesNotHideValidBooksTitlesOrOtherGroups() async throws {
         let library = BookLibrary(root: root)
         let book = try await library.importPDF(from: sample("旧文件名", pages: 4))

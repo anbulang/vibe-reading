@@ -120,7 +120,8 @@ struct LibraryCatalog: Sendable, Equatable {
             updated[try index(id)].bookIDs = ids
         case .membership(let bookID, let selected, let additions):
             guard books.contains(where: { $0.id == bookID }) else { throw LibraryGroupError.stale }
-            for var group in additions {
+            // 在书旁新建的组仍是草稿，保存前取消了勾选就不创建。
+            for var group in additions where selected.contains(group.id) {
                 guard group.bookIDs.isEmpty, !updated.contains(where: { $0.id == group.id }) else {
                     throw LibraryGroupError.stale
                 }

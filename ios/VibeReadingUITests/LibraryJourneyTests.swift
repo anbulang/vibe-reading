@@ -4,6 +4,192 @@ import XCTest
 final class LibraryJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    func testEmptyLibraryAllowsGroupSetupAndStillOffersImport() {
+        let app = launch(extra: ["-vr-empty-library"])
+        tap(app.buttons["library.open"])
+        tap(app.buttons["library.manageGroups"])
+        newGroup("reading", in: app)
+        let group = groupRow("reading", in: app)
+        let id = String(group.identifier.dropFirst("groups.row.".count))
+        tap(app.buttons["groups.done"])
+        selectScope(id, in: app)
+        XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["library.import"].isHittable)
+        tap(app.buttons["library.close"])
+        tap(app.buttons["library.open"])
+        XCTAssertTrue(app.buttons["library.scope"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["library.scope"].label.contains("全部"))
+        tap(app.buttons["library.manageGroups"])
+        XCTAssertTrue(groupRow("reading", in: app).identifier.hasSuffix(id))
+    }
+
+    private func enterGroupName(_ name: String, in app: XCUIApplication) {
+        let field = app.textFields["groups.name"]
+        tap(field)
+        field.typeText(name)
+        tap(app.buttons["groups.name.confirm"])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6))
+    }
+
+    private func newGroup(_ name: String, in app: XCUIApplication) {
+        tap(app.buttons["groups.new"])
+        enterGroupName(name, in: app)
+    }
+
+    private func groupRow(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        let match = NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "groups.row.", name)
+        let group = app.buttons.matching(match).firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 6))
+        return group
+    }
+
+    private func selectScope(_ id: String, in app: XCUIApplication) {
+        tap(app.buttons["library.scope"])
+        tap(app.buttons["library.scope." + id])
+    }
+
+    private func rename(_ target: XCUIElement, to title: String, in app: XCUIApplication) {
+        choose("重命名", on: target, in: app)
+        let alert = app.alerts["重命名"]
+        let field = alert.textFields.firstMatch
+        tap(field)
+        let count = (field.value as? String)?.count ?? 0
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count) + title)
+        tap(alert.buttons["保存"])
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
+    }
+
+    func testSearchFollowsDisplayTitleAndKeepsQueryWhileSwitchingGroups() {
+        let app = launch()
+        showLibrary(app)
+        let older = row(app, "第二本样书", containing: "第 3 页")
+        let olderID = older.identifier
+        rename(older, to: "swift guide", in: app)
+        choose("设置分组", on: row(app, "swift guide", containing: "第 3 页"), in: app)
+        newGroup("read", in: app)
+        tap(app.buttons["groups.save"])
+        let selected = row(app, "swift guide", containing: "read")
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("GUIDE swi")
+        XCTAssertTrue(selected.exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.book.")).count, 1)
+        selectScope("ungrouped", in: app)
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons[olderID].exists)
+        tap(app.buttons["library.searchAll"])
+        XCTAssertEqual(row(app, "swift guide", containing: "read").identifier, olderID)
+        tap(search)
+        search.typeText("zzz")
+        tap(app.buttons["library.clearSearch"])
+        XCTAssertTrue(row(app, "滑动窗口", containing: "正在读").exists)
+        XCTAssertTrue(app.buttons[olderID].exists)
+    }
+
+    func testMembershipDraftCancelsThenSavesMultipleGroupsAcrossRestart() {
+        let app = launch()
+        showLibrary(app)
+        let book = row(app, "滑动窗口", containing: "正在读")
+        choose("设置分组", on: book, in: app)
+        newGroup("ai", in: app)
+        tap(app.buttons["groups.cancel"])
+        tap(app.buttons["library.manageGroups"])
+        XCTAssertTrue(app.staticTexts["还没有分组"].waitForExistence(timeout: 6))
+        tap(app.buttons["groups.done"])
+        choose("设置分组", on: book, in: app)
+        newGroup("ai", in: app)
+        newGroup("read", in: app)
+        tap(app.buttons["groups.save"])
+        XCTAssertTrue(row(app, "滑动窗口", containing: "ai").label.contains("read"))
+        app.terminate()
+
+        let restarted = launch(resume: true)
+        showLibrary(restarted)
+        let restored = row(restarted, "滑动窗口", containing: "read")
+        XCTAssertTrue(restored.label.contains("ai"))
+        selectScope("ungrouped", in: restarted)
+        XCTAssertTrue(restored.waitForNonExistence(timeout: 6))
+        tap(row(restarted, "第二本样书", containing: "第 3 页"))
+        waitForReader(restarted)
+        XCTAssertTrue(restarted.staticTexts["3 / 4"].waitForExistence(timeout: 6))
+    }
+
+    func testEditMembersRetainsHiddenSelectionAndDeletingFilteredGroupKeepsConversation() {
+        let app = launch()
+        tap(app.buttons["card.open"])
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+        showLibrary(app)
+        let first = row(app, "滑动窗口", containing: "正在读").identifier
+        let other = row(app, "第二本样书", containing: "第 3 页")
+        let second = other.identifier
+        rename(other, to: "atlas", in: app)
+        tap(app.buttons["library.manageGroups"])
+        newGroup("ai", in: app)
+        let group = groupRow("ai", in: app)
+        let id = String(group.identifier.dropFirst("groups.row.".count))
+        tap(app.buttons["groups.actions." + id])
+        tap(app.buttons["重命名分组"])
+        enterGroupName(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "ml", in: app)
+        XCTAssertTrue(groupRow("ml", in: app).identifier.hasSuffix(id))
+        tap(app.buttons["groups.done"])
+        selectScope(id, in: app)
+        tap(app.buttons["library.addBooks"])
+        let member = first.replacingOccurrences(of: "library.book.", with: "groups.member.")
+        tap(app.buttons[member])
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("atla")
+        XCTAssertTrue(app.buttons[member].waitForNonExistence(timeout: 6))
+        tap(app.buttons[second.replacingOccurrences(of: "library.book.", with: "groups.member.")])
+        tap(app.buttons["groups.save"])
+        XCTAssertTrue(app.buttons[first].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons[second].exists)
+        tap(app.buttons["library.manageGroups"])
+        for action in ["取消", "删除分组"] {
+            tap(app.buttons["groups.actions." + id])
+            tap(app.buttons["删除分组"])
+            let alert = app.alerts["删除分组「ml」？"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 6))
+            let prompt = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "2 本书")).firstMatch
+            XCTAssertTrue(prompt.label.contains("笔记都会保留"))
+            tap(alert.buttons[action])
+        }
+        tap(app.buttons["groups.done"])
+        XCTAssertTrue(app.buttons["library.scope"].label.contains("全部"))
+        XCTAssertTrue(app.buttons[second].exists)
+        tap(app.buttons[first])
+        waitForReader(app)
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+    }
+
+    func testGroupNameValidationAndDuplicateBookCodesRemainVisibleAfterFiltering() {
+        let app = launch()
+        showLibrary(app)
+        rename(row(app, "滑动窗口", containing: "正在读"), to: "atlas", in: app)
+        rename(row(app, "第二本样书", containing: "第 3 页"), to: "atlas", in: app)
+        let current = row(app, "atlas", containing: "正在读")
+        let code = String(current.identifier.dropFirst("library.book.".count).prefix(6)).uppercased()
+        let memberID = current.identifier.replacingOccurrences(of: "library.book.", with: "groups.member.")
+        XCTAssertTrue(current.label.contains(code))
+        tap(app.buttons["library.manageGroups"])
+        newGroup("ai", in: app)
+        let group = groupRow("ai", in: app)
+        let id = String(group.identifier.dropFirst("groups.row.".count))
+        tap(app.buttons["groups.new"])
+        let field = app.textFields["groups.name"]
+        tap(field)
+        field.typeText("AI")
+        XCTAssertFalse(app.buttons["groups.name.confirm"].isEnabled)
+        tap(app.buttons["groups.name.cancel"])
+        tap(group)
+        tap(app.buttons[memberID])
+        tap(app.buttons["groups.save"])
+        tap(app.buttons["groups.done"])
+        selectScope(id, in: app)
+        XCTAssertTrue(row(app, "atlas", containing: code).label.contains("正在读"))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.book.")).count, 1)
+    }
+
     private func choose(_ action: String, on row: XCUIElement, in app: XCUIApplication) {
         let menuID = row.identifier.replacingOccurrences(of: "library.book.", with: "library.actions.")
         tap(app.buttons[menuID])
@@ -49,7 +235,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 6))
         let warning = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "无法撤销")).firstMatch
         XCTAssertTrue(warning.exists)
-        for item in ["本机 PDF 副本", "阅读进度", "手动分章", "卡片", "对话", "草稿", "手写", "原始 PDF 不受影响"] {
+        for item in ["本机 PDF 副本", "分组归属", "阅读进度", "手动分章", "卡片", "对话", "草稿", "手写", "原始 PDF 不受影响"] {
             XCTAssertTrue(warning.label.contains(item), item)
         }
         tap(alert.buttons["取消"])

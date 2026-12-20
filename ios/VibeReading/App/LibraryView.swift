@@ -8,7 +8,7 @@ struct LibraryView: View {
     private enum Shelf {
         case loading
         case failed
-        case loaded([ShelfBook])
+        case loaded(LibraryCatalog)
     }
 
     private struct Failure {
@@ -32,6 +32,9 @@ struct LibraryView: View {
     @State private var renaming: Target?
     @State private var draftTitle = ""
     @State private var deleting: Target?
+    @State private var query = ""
+    @State private var scope = LibraryScope.all
+    @State private var editingGroups: LibraryGroupRoute?
 
     var body: some View {
         NavigationStack {
@@ -44,7 +47,7 @@ struct LibraryView: View {
                             .accessibilityIdentifier("library.close")
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        if case .loaded(let books) = shelf, !books.isEmpty {
+                        if case .loaded(let catalog) = shelf, !catalog.books.isEmpty {
                             importButton
                         }
                     }
@@ -53,6 +56,11 @@ struct LibraryView: View {
         .task(id: reload) { await load() }
         .disabled(activity != nil)
         .interactiveDismissDisabled(activity != nil)
+        .sheet(item: $editingGroups) { route in
+            if case .loaded(let catalog) = shelf {
+                LibraryGroupEditor(route: route, catalog: catalog, library: session.library, onChange: display)
+            }
+        }
         .overlay {
             if let activity {
                 ProgressView(activity)
@@ -87,7 +95,7 @@ struct LibraryView: View {
             Button("删除", role: .destructive) { delete(target.book) }
         } message: { target in
             let current = session.book?.id == target.book.id ? "这是正在读的书。\n" : ""
-            Text("\(current)将删除本机 PDF 副本、阅读进度、手动分章、卡片、对话、草稿和手写。原始 PDF 不受影响。\n此操作无法撤销。")
+            Text("\(current)将删除本机 PDF 副本、分组归属、阅读进度、手动分章、卡片、对话、草稿和手写。原始 PDF 不受影响。\n此操作无法撤销。")
         }
         .alert(failure?.title ?? "无法打开",
                isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
@@ -114,7 +122,25 @@ struct LibraryView: View {
                 Button("重试") { reload += 1 }.buttonStyle(.borderedProminent)
                 importButton
             }
-        case .loaded(let books) where books.isEmpty:
+        case .loaded(let catalog):
+            let search = LibrarySearch(query)
+            let books = catalog.visible(in: scope, matching: search)
+            VStack(spacing: 0) {
+                LibraryScopeBar(catalog: catalog, scope: $scope) { editingGroups = .manage }
+                Divider()
+                if books.isEmpty {
+                    emptyResults(catalog, searching: !search.isEmpty)
+                } else {
+                    results(books, in: catalog, searching: !search.isEmpty)
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
+            .searchPresentationToolbarBehavior(.avoidHidingContent)
+        }
+    }
+
+    @ViewBuilder private func emptyResults(_ catalog: LibraryCatalog, searching: Bool) -> some View {
+        if catalog.books.isEmpty {
             ContentUnavailableView {
                 Label("书库还没有书", systemImage: "books.vertical")
             } description: {
@@ -122,28 +148,60 @@ struct LibraryView: View {
             } actions: {
                 importButton.buttonStyle(.borderedProminent).controlSize(.large)
             }
-        case .loaded(let books):
-            let codes = ShelfBook.distinguishingCodes(for: books)
-            List {
-                Section {
-                    ForEach(books) { book in
-                        HStack(spacing: 10) {
-                            LibraryBookButton(book: book, code: codes[book.id], session: session) {
-                                open(.shelf(book.id))
-                            }
-                            actions(for: Target(book: book, code: codes[book.id]))
+        } else if searching {
+            ContentUnavailableView {
+                Label("没有匹配的书", systemImage: "magnifyingglass")
+            } description: {
+                Text("换个书名关键词试试。")
+            } actions: {
+                if scope != .all {
+                    Button("在全部书籍中搜索") { scope = .all }
+                        .accessibilityIdentifier("library.searchAll")
+                }
+                Button("清除搜索") { query = "" }
+                    .accessibilityIdentifier("library.clearSearch")
+            }
+        } else if case .group(let id) = scope {
+            ContentUnavailableView {
+                Label("这个分组还没有书", systemImage: "folder")
+            } actions: {
+                Button("添加书籍") { editingGroups = .books(id) }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("library.addBooks")
+            }
+        } else {
+            ContentUnavailableView {
+                Label("所有书都已分组", systemImage: "checkmark.circle")
+            } actions: {
+                Button("查看全部") { scope = .all }
+            }
+        }
+    }
+
+    private func results(_ books: [ShelfBook], in catalog: LibraryCatalog, searching: Bool) -> some View {
+        List {
+            Section {
+                ForEach(books) { book in
+                    let code = catalog.codes[book.id]
+                    HStack(spacing: 10) {
+                        LibraryBookButton(book: book, code: code,
+                                          groups: catalog.groups(for: book.id).map(\.name),
+                                          session: session) {
+                            open(.shelf(book.id))
                         }
-                    }
-                } header: {
-                    HStack {
-                        Text("最近阅读")
-                        Spacer()
-                        Text("\(books.count) 本")
+                        actions(for: Target(book: book, code: code))
                     }
                 }
+            } header: {
+                HStack {
+                    Text(searching ? "搜索结果" : "最近阅读")
+                    Spacer()
+                    Text("\(books.count) 本")
+                }
             }
-            .listStyle(.insetGrouped)
         }
+        .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var importButton: some View {
@@ -154,6 +212,7 @@ struct LibraryView: View {
 
     private func actions(for target: Target) -> some View {
         Menu {
+            Button("设置分组", systemImage: "folder") { editingGroups = .membership(target.book.id) }
             Button("重命名", systemImage: "pencil") {
                 draftTitle = target.book.title
                 renaming = target
@@ -173,14 +232,25 @@ struct LibraryView: View {
     private func load() async {
         shelf = .loading
         do {
-            let books = try await session.library.shelf()
+            let catalog = try await session.library.catalog()
             try Task.checkCancellation()
-            shelf = .loaded(books)
+            display(catalog)
         } catch is CancellationError {
             return
         } catch {
             shelf = .failed
         }
+    }
+
+    private func display(_ catalog: LibraryCatalog) {
+        scope = catalog.resolved(scope)
+        if catalog.books.isEmpty { query = "" }
+        shelf = .loaded(catalog)
+    }
+
+    private func replaceBooks(_ books: [ShelfBook]) {
+        guard case .loaded(let catalog) = shelf else { return }
+        display(LibraryCatalog(books: books, groups: catalog.groups))
     }
 
     private func open(_ choice: BookChoice, allowReadOnly: Bool = false) {
@@ -205,14 +275,14 @@ struct LibraryView: View {
 
     private func rename(_ book: ShelfBook, to title: String) {
         edit(progress: "正在保存…", failureTitle: "未能重命名") {
-            shelf = .loaded(try await session.renameBook(book, to: title))
+            replaceBooks(try await session.renameBook(book, to: title))
         }
     }
 
     private func delete(_ book: ShelfBook) {
         edit(progress: "正在删除…", failureTitle: "未能删除") {
             let result = try await session.deleteBook(book)
-            shelf = .loaded(result.books)
+            replaceBooks(result.books)
             if result.cleanupPending {
                 failure = Failure(title: "清理尚未完成", message: LibraryEditError.cleanupPending.localizedDescription)
             }
@@ -241,9 +311,69 @@ struct LibraryView: View {
     }
 }
 
+private struct LibraryScopeBar: View {
+    let catalog: LibraryCatalog
+    @Binding var scope: LibraryScope
+    let manage: () -> Void
+
+    private var title: String {
+        switch scope {
+        case .all: "全部"
+        case .ungrouped: "未分组"
+        case .group(let id): catalog.groups.first(where: { $0.id == id })?.name ?? "全部"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Menu {
+                option("全部", count: catalog.books.count, scope: .all, id: "all")
+                option("未分组", count: catalog.ungroupedCount, scope: .ungrouped, id: "ungrouped")
+                if !catalog.groups.isEmpty {
+                    Divider()
+                    ForEach(catalog.groups) { group in
+                        option(group.name, count: group.bookIDs.count, scope: .group(group.id), id: group.id.uuidString)
+                    }
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: scope == .all ? "books.vertical" : "folder")
+                    Text(title).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                }
+                .font(.headline)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .menuOrder(.fixed)
+            .accessibilityLabel("查看分组，\(title)")
+            .accessibilityIdentifier("library.scope")
+            Spacer(minLength: 0)
+            Button("管理分组", action: manage)
+                .frame(minHeight: 44)
+                .layoutPriority(1)
+                .accessibilityIdentifier("library.manageGroups")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
+    }
+
+    private func option(_ name: String, count: Int, scope value: LibraryScope, id: String) -> some View {
+        Button { scope = value } label: {
+            if scope == value {
+                Label("\(name) · \(count) 本", systemImage: "checkmark")
+            } else {
+                Text("\(name) · \(count) 本")
+            }
+        }
+        .accessibilityIdentifier("library.scope.\(id)")
+    }
+}
+
 private struct LibraryBookButton: View {
     let book: ShelfBook
     let code: String?
+    let groups: [String]
     let session: ReaderSession
     let action: () -> Void
     @State private var saved: ShelfProgress?
@@ -254,10 +384,11 @@ private struct LibraryBookButton: View {
         let label = progress.map(book.pageLabel) ?? "正在读取进度…"
         return Button(action: action) {
             LibraryBookRow(title: book.title, pageLabel: label, current: current,
-                           unavailable: progress == .unavailable, code: code)
+                           unavailable: progress == .unavailable, code: code, groups: groups)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel([book.title, code, current ? "正在读" : nil, label].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityLabel(([book.title, code, current ? "正在读" : nil, label].compactMap { $0 } + groups)
+            .joined(separator: "，"))
         .accessibilityHint(current ? "返回当前书籍" : "从上次的位置继续阅读")
         .accessibilityIdentifier("library.book.\(book.id)")
         .task(id: book.id) {
@@ -274,6 +405,7 @@ private struct LibraryBookRow: View {
     let current: Bool
     let unavailable: Bool
     var code: String?
+    var groups: [String] = []
 
     var body: some View {
         HStack(spacing: 14) {
@@ -289,6 +421,13 @@ private struct LibraryBookRow: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { metadata }
                     VStack(alignment: .leading, spacing: 5) { metadata }
+                }
+                if !groups.isEmpty {
+                    Text(groups.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
@@ -316,7 +455,8 @@ private struct LibraryBookRow: View {
 #if DEBUG
 #Preview("最近阅读") {
     List {
-        LibraryBookRow(title: "滑动窗口", pageLabel: "第 25 页 / 共 80 页", current: true, unavailable: false)
+        LibraryBookRow(title: "滑动窗口", pageLabel: "第 25 页 / 共 80 页", current: true, unavailable: false,
+                       groups: ["算法", "在读"])
         LibraryBookRow(title: "第二本样书", pageLabel: "第 3 页 / 共 4 页", current: false, unavailable: false)
         LibraryBookRow(title: "同名的长标题不会遮住书籍标识", pageLabel: "第 3 页 / 共 4 页",
                        current: false, unavailable: false, code: "A7E364")

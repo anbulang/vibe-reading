@@ -23,6 +23,14 @@ final class LibrarySearchTests: LibraryTestCase {
         XCTAssertTrue(LibrarySearch("12").filter(books).isEmpty)
     }
 
+    func testAccentsAndMixedWidthsMatchWithoutChangingTheDisplayedTitle() {
+        let title = "Café 里的第３篇"
+        let book = ShelfBook(id: "cafe", title: title, pageCount: 9)
+        let result = LibrarySearch("３篇　ＣＡＦＥ").filter([book])
+        XCTAssertEqual(result.map(\.title), [title])
+        XCTAssertEqual(LibrarySearch("cafe 3篇").filter([book]), result)
+    }
+
     func testBlankSearchRestoresOriginalOrderWithoutChangingBooks() {
         let query = LibrarySearch("  \t\n　")
         XCTAssertTrue(query.isEmpty)

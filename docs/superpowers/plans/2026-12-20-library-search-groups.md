@@ -49,14 +49,14 @@
 
 ### Task 3 · 接入书库、分组管理和回归
 
-**文件**　修改 `ios/VibeReading/App/LibraryView.swift`、`ios/VibeReadingUITests/LibraryJourneyTests.swift`，新增 `ios/VibeReading/App/LibraryGroupEditor.swift`，同步 README、现行产品规格和交接。
+**文件**　修改 `ios/VibeReading/App/LibraryView.swift`、`ios/VibeReadingUITests/LibraryJourneyTests.swift`，新增 `ios/VibeReading/App/LibraryGroupEditor.swift`。在 `LibraryGroups.swift` 保存时剔除未勾选的新组，用 `LibraryGroupTests.swift` 与 `LibrarySearchTests.swift` 核对草稿和混合书名。同步 README、现行产品规格和交接。
 
 **接口**　沿用 `LibraryView(session:)`。搜索和筛选只改变可见行。书籍与分组编辑只在成功后替换书库快照。
 
-- [ ] 先补搜索、组合筛选、勾选、重名、取消、确认删组及重启的界面测试。用下列通用设备命令只编译，界面交互留待实机。
-- [ ] 接入搜索框、分组切换、管理入口和各类空状态。原有点书、导入、书名和删除菜单可用，同名标识来自全库。
-- [ ] 在书目菜单设置分组，在分组管理中编辑成员。确认删组明确保留书籍和笔记。检查取消、写入失败、保存中的重复操作和可访问标签。
-- [ ] 同步文档，运行全部验证，核对发布包及临时副本兼容编译，更新交接并提交。
+- [x] 先补搜索、组合筛选、勾选、重名、取消、确认删组及重启的界面测试。用下列通用设备命令只编译，界面交互留待实机。
+- [x] 接入搜索框、分组切换、管理入口和各类空状态。原有点书、导入、书名和删除菜单可用，同名标识来自全库。
+- [x] 在书目菜单设置分组，在分组管理中编辑成员。确认删组明确保留书籍和笔记。检查取消、写入失败、保存中的重复操作和可访问标签。
+- [x] 同步文档，运行全部验证，核对发布包及临时副本兼容编译，更新交接并提交。
 - [ ] 整体独立审查并修复重要问题，再次回归。
 - [ ] 真机走查待机主结束手写走查并允许使用设备后再做。
 
