@@ -112,6 +112,13 @@ struct ReaderScreen: View {
                 if (error as? CocoaError)?.code != .userCancelled { session.message = "文件暂时无法读取，请再试一次。" }
             }
         }
+        .alert("阅读记录无法恢复", isPresented: Binding(
+            get: { session.pendingReadOnlyImport != nil },
+            set: { if !$0 { session.pendingReadOnlyImport = nil } }
+        ), presenting: session.pendingReadOnlyImport) { url in
+            Button("取消", role: .cancel) { }
+            Button("只读打开") { Task { await session.load(url, allowReadOnly: true) } }
+        } message: { _ in Text(LibraryError.damagedRecord.localizedDescription) }
         .sheet(item: $sheet) { destination in
             switch destination {
             case .library: LibraryView(session: session)

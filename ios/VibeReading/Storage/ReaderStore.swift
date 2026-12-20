@@ -55,11 +55,11 @@ actor ReaderStore {
     }
 
     func loadRecord(_ bookID: String) throws -> ReaderRecord? {
-        try AtomicFiles.read(recordURL(bookID)).map { try decodeRecord($0, for: bookID) }
+        try AtomicFiles.read(recordURL(bookID), in: root).map { try decodeRecord($0, for: bookID) }
     }
 
     func loadInk(_ key: PageKey) throws -> InkPage? {
-        try AtomicFiles.read(inkURL(key)).map(decodePage)
+        try AtomicFiles.read(inkURL(key), in: root).map(decodePage)
     }
 
     /// 页画布离屏后会释放。重挂时继续编辑上次失败的快照，不从旧磁盘版本重新编号。
@@ -79,7 +79,7 @@ actor ReaderStore {
         let file = try recordURL(bookID)
         try validate(candidate, for: bookID)
         guard pending[file] == nil else { throw LibraryError.damaged }
-        if let bytes = try AtomicFiles.read(file), try decodeRecord(bytes, for: bookID).revision >= candidate.revision {
+        if let bytes = try AtomicFiles.read(file, in: root), try decodeRecord(bytes, for: bookID).revision >= candidate.revision {
             throw LibraryError.damaged
         }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -110,7 +110,7 @@ actor ReaderStore {
     @discardableResult
     private func replacePending(at file: URL) throws -> Bool {
         guard let item = pending[file] else { return false }
-        if let bytes = try AtomicFiles.read(file) {
+        if let bytes = try AtomicFiles.read(file, in: root) {
             let current = try file.pathExtension == "json"
                 ? decodeRecord(bytes, for: file.deletingLastPathComponent().lastPathComponent).revision
                 : decodePage(bytes).revision

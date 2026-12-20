@@ -31,7 +31,7 @@ extension BookLibrary {
         result.chapters = book.automaticChapters
         result.chapterRevision = nil
         do {
-            guard let bytes = try AtomicFiles.read(chapterURL(for: book)) else { return result }
+            guard let bytes = try AtomicFiles.read(chapterURL(for: book), in: root) else { return result }
             let file = try JSONDecoder().decode(ChapterFile.self, from: bytes)
             guard file.version == 1, file.bookID == book.id, file.pageCount == book.pageCount,
                   file.automatic == file.entries.isEmpty else { throw ChapterStoreError.unreadable }

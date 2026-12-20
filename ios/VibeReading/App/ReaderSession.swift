@@ -112,6 +112,7 @@ final class ReaderSession {
     var toast: String?
     var busy = false
     var readOnly = false
+    var pendingReadOnlyImport: URL?
     var message: String?
     var saveFailed = false
     var saving = false
@@ -153,26 +154,36 @@ final class ReaderSession {
         busy = true
         defer { busy = false }
         do {
-            if let restored = try await library.current() { await activate(restored) }
+            if let restored = try await library.current() {
+                let saved = try await BookRecord(for: restored.id, load: loadRecord)
+                let incoming = try saved.checked(for: restored, allowReadOnly: true)
+                if incoming == nil {
+                    message = "阅读记录暂时无法恢复，已保留原文件。本书以只读方式打开。"
+                }
+                publishBook(restored, incoming: incoming)
+            }
         } catch is CancellationError { }
         catch { message = "上次的书未能打开。可以从书库选择其他书，或重新导入原 PDF。" }
     }
 
-    func load(_ file: URL?) async {
+    func load(_ file: URL?, allowReadOnly: Bool = false) async {
         guard let file, canNavigate else { return }
-        do { try await open(.file(file)) }
+        do { try await open(.file(file), allowReadOnly: allowReadOnly) }
         catch is CancellationError { }
+        catch LibraryError.damagedRecord { pendingReadOnlyImport = file }
         catch { message = LibraryError.openingMessage(error) }
     }
 
-    enum BookChoice {
-        case file(URL)
-        case shelf(String, allowReadOnly: Bool = false)
+    private var loadRecord: BookRecord<ReaderRecord>.Loader {
+        { [store] id in
+            let record = try await store.loadRecord(id) ?? ReaderRecord()
+            return (record, record.position?.pageIndex)
+        }
     }
 
-    func open(_ choice: BookChoice) async throws {
+    func open(_ choice: BookChoice, allowReadOnly: Bool = false) async throws {
         guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
-        if case .shelf(let id, _) = choice, book?.id == id { return }
+        if case .shelf(let id) = choice, book?.id == id { return }
         try Task.checkCancellation()
         if tools.current == .lasso { cancelAttachment() }
         controller?.selection.cancel()
@@ -181,35 +192,12 @@ final class ReaderSession {
         defer { busy = false }
         await flush()
         guard !saveFailed else { throw LibraryError.unsaved }
-        switch choice {
-        case .file(let url):
-            await activate(try await library.importPDF(from: url))
-        case .shelf(let id, let allowReadOnly):
-            // 先校验库内路径和批注。读者取消只读打开时，磁盘指针和当前会话都还在原书。
-            _ = try await library.localSource(for: id)
-            let incoming = await savedRecord(for: id)
-            guard incoming != nil || allowReadOnly else { throw LibraryError.damagedRecord }
-            let next = try await library.open(id: id)
-            publishBook(next, incoming: incoming)
+        let next = try await library.open(choice, allowReadOnly: allowReadOnly, loadRecord: loadRecord)
+        if book?.id == next.book.id, readOnly == (next.record == nil) {
+            publishChapters(of: next.book)
+        } else {
+            publishBook(next.book, incoming: next.record)
         }
-    }
-
-    // 首次打开没有记录，按空白书处理。已有记录无法解码时只允许读原文。
-    private func savedRecord(for id: String) async -> ReaderRecord? {
-        do { return try await store.loadRecord(id) ?? ReaderRecord() }
-        catch { return nil }
-    }
-
-    private func activate(_ next: Book) async {
-        if book?.id == next.id {
-            publishChapters(of: next)
-            return
-        }
-        let incoming = await savedRecord(for: next.id)
-        if incoming == nil {
-            message = "阅读记录暂时无法恢复，已保留原文件。本书以只读方式打开。"
-        }
-        publishBook(next, incoming: incoming)
     }
 
     private func publishBook(_ next: Book, incoming: ReaderRecord?) {
@@ -227,7 +215,7 @@ final class ReaderSession {
         tools.color = incoming.color
         tools.lastInk = incoming.inkTool
         if incoming.mode == .write { tools.choose(incoming.inkTool) }
-        page = min(next.pageCount - 1, incoming.position?.pageIndex ?? 0)
+        page = incoming.position?.pageIndex ?? 0
         showsSidebar = incoming.showsSidebar
         publishChapters(of: next)
     }

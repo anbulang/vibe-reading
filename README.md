@@ -26,7 +26,7 @@
 
 点「导入 PDF」添加书籍。同一份 PDF 改名后重新导入，会更新书名并沿用进度。同名但内容不同的文件各自保留，列表用短标识区分。旧版没存下的书名会用 PDF 标题或「本地 PDF」加短标识代替。
 
-换书失败会留在原书。看到「副本不可用」可重新导入原 PDF。若阅读记录无法恢复，可取消或选「只读打开」，保留原有记录。书库存放在这台 iPad 上，删除 App 可能丢失书籍和笔记。详见[书库设计](docs/superpowers/specs/2026-12-20-pdf-library-design.md)和[验证计划](docs/superpowers/plans/2026-12-20-pdf-library.md)。
+换书失败会留在原书。看到「副本不可用」可重新导入原 PDF。点书或重新导入时，若阅读记录无法恢复或页码超出范围，可取消或选「只读打开」，保留原有记录。书库存放在这台 iPad 上，删除 App 可能丢失书籍和笔记。详见[书库设计](docs/superpowers/specs/2026-12-20-pdf-library-design.md)和[验证计划](docs/superpowers/plans/2026-12-20-pdf-library.md)。
 
 ## PDF 章节管理
 

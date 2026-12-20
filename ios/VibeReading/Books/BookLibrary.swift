@@ -1,6 +1,32 @@
 import CryptoKit
 import PDFKit
 
+enum BookChoice: Sendable {
+    case file(URL)
+    case shelf(String)
+}
+
+// 异步读取完成后再核实 PDF 副本和实际页数，核对至更新当前书之间不再跨队列等待。
+struct BookRecord<Value: Sendable>: Sendable {
+    typealias Loader = @Sendable (String) async throws -> (record: Value, pageIndex: Int?)
+    private let saved: (record: Value, pageIndex: Int?)?
+
+    init(for id: String, load: Loader) async throws {
+        do { saved = try await load(id) }
+        catch is CancellationError { throw CancellationError() }
+        catch { saved = nil }
+        try Task.checkCancellation()
+    }
+
+    func checked(for book: Book, allowReadOnly: Bool) throws -> Value? {
+        guard let saved, (0..<book.pageCount).contains(saved.pageIndex ?? 0) else {
+            guard allowReadOnly else { throw LibraryError.damagedRecord }
+            return nil
+        }
+        return saved.record
+    }
+}
+
 struct Book: Sendable, Identifiable {
     let id: String
     let url: URL
@@ -78,30 +104,63 @@ actor BookLibrary {
     }
 
     func importPDF(from url: URL) async throws -> Book {
+        try await open(.file(url)) { _ in ((), nil) }.book
+    }
+
+    func open(id: String) async throws -> Book {
+        try await open(.shelf(id)) { _ in ((), nil) }.book
+    }
+
+    /// 先核对 PDF 的实际页数和目标记录。确认可切换之后，才安装副本并原子更新最近阅读。
+    func open<Record: Sendable>(_ choice: BookChoice, allowReadOnly: Bool = false,
+                                loadRecord: BookRecord<Record>.Loader) async throws -> (book: Book, record: Record?) {
         try Task.checkCancellation()
+        switch choice {
+        case .shelf(let id):
+            _ = try localSource(for: id)
+            let saved = try await BookRecord(for: id, load: loadRecord)
+            let book = try existingBook(id: id, title: knownTitle(for: id) ?? "")
+            let record = try saved.checked(for: book, allowReadOnly: allowReadOnly)
+            try makeCurrent(book)
+            return (book, record)
+        case .file(let url):
+            let temp = root.appendingPathComponent(UUID().uuidString + ".pdf")
+            defer { try? fm.removeItem(at: temp) }
+            let book = try stageImport(from: url, at: temp)
+            let saved = try await BookRecord(for: book.id, load: loadRecord)
+            let record = try saved.checked(for: book, allowReadOnly: allowReadOnly)
+            try install(book, from: temp)
+            return (book, record)
+        }
+    }
+
+    private func stageImport(from url: URL, at temp: URL) throws -> Book {
         var directory = root
+        try AtomicFiles.checkType(directory, .typeDirectory)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try directory.setResourceValues(flags)
 
-        let temp = root.appendingPathComponent(UUID().uuidString + ".pdf")
-        defer { try? fm.removeItem(at: temp) }
         try copyCoordinated(url, to: temp)
+        guard try AtomicFiles.checkType(temp, .typeRegular) else { throw LibraryError.unreadable }
         let id = try digest(temp)
         let title = url.deletingPathExtension().lastPathComponent
-        let folder = root.appendingPathComponent(id)
+        let folder = try checkedFolder(for: id)
         let destination = folder.appendingPathComponent("source.pdf")
-        if let type = fileType(folder), type != .typeDirectory { throw LibraryError.damaged }
-        if let type = fileType(destination), type != .typeRegular { throw LibraryError.damaged }
-        let book = try inspect(temp, path: destination, id: id, title: title)
+        try AtomicFiles.checkType(destination, .typeRegular)
+        return try inspect(temp, path: destination, id: id, title: title)
+    }
+
+    private func install(_ book: Book, from temp: URL) throws {
         try Task.checkCancellation()
+        let folder = try checkedFolder(for: book.id)
+        let destination = book.url
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard fileType(folder) == .typeDirectory else { throw LibraryError.damaged }
-        let installing = !fm.fileExists(atPath: destination.path)
+        let installing = try !AtomicFiles.checkType(destination, .typeRegular)
         if installing {
             try fm.moveItem(at: temp, to: destination)
-        } else if try digest(destination) != id {
+        } else if try digest(destination) != book.id {
             _ = try fm.replaceItemAt(destination, withItemAt: temp)
         }
         do {
@@ -111,19 +170,11 @@ actor BookLibrary {
             if installing { try? fm.removeItem(at: destination) }
             throw error
         }
-        return book
     }
 
     func current() async throws -> Book? {
         guard let ref = try currentReference() else { return nil }
         return try existingBook(id: ref.id, title: ref.title)
-    }
-
-    func open(id: String) throws -> Book {
-        try Task.checkCancellation()
-        let book = try existingBook(id: id, title: knownTitle(for: id) ?? "")
-        try makeCurrent(book)
-        return book
     }
 
     private func existingBook(id: String, title: String) throws -> Book {

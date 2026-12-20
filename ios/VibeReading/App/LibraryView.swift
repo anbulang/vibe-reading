@@ -13,7 +13,7 @@ struct LibraryView: View {
 
     private struct Failure {
         let message: String
-        var readOnlyID: String?
+        var readOnlyChoice: BookChoice?
     }
 
     @State private var shelf = Shelf.loading
@@ -58,12 +58,12 @@ struct LibraryView: View {
                 }
             }
         }
-        .alert(failure?.readOnlyID == nil ? "无法打开" : "阅读记录无法恢复",
+        .alert(failure?.readOnlyChoice == nil ? "无法打开" : "阅读记录无法恢复",
                isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
                presenting: failure) { issue in
-            if let id = issue.readOnlyID {
+            if let choice = issue.readOnlyChoice {
                 Button("取消", role: .cancel) { }
-                Button("只读打开") { open(.shelf(id, allowReadOnly: true)) }
+                Button("只读打开") { open(choice, allowReadOnly: true) }
             } else {
                 Button("知道了", role: .cancel) { }
             }
@@ -92,11 +92,11 @@ struct LibraryView: View {
                 importButton.buttonStyle(.borderedProminent).controlSize(.large)
             }
         case .loaded(let books):
-            let titles = ShelfBook.displayTitles(for: books)
+            let codes = ShelfBook.distinguishingCodes(for: books)
             List {
                 Section {
                     ForEach(books) { book in
-                        LibraryBookButton(book: book, title: titles[book.id] ?? book.title, session: session) {
+                        LibraryBookButton(book: book, code: codes[book.id], session: session) {
                             open(.shelf(book.id))
                         }
                     }
@@ -131,20 +131,18 @@ struct LibraryView: View {
         }
     }
 
-    private func open(_ choice: ReaderSession.BookChoice) {
+    private func open(_ choice: BookChoice, allowReadOnly: Bool = false) {
         guard !opening else { return }
         opening = true
         Task {
             do {
-                try await session.open(choice)
+                try await session.open(choice, allowReadOnly: allowReadOnly)
                 dismiss()
             } catch {
                 opening = false
                 guard !(error is CancellationError) else { return }
                 var issue = Failure(message: LibraryError.openingMessage(error))
-                if case LibraryError.damagedRecord = error, case .shelf(let id, _) = choice {
-                    issue.readOnlyID = id
-                }
+                if case LibraryError.damagedRecord = error { issue.readOnlyChoice = choice }
                 failure = issue
             }
         }
@@ -153,7 +151,7 @@ struct LibraryView: View {
 
 private struct LibraryBookButton: View {
     let book: ShelfBook
-    let title: String
+    let code: String?
     let session: ReaderSession
     let action: () -> Void
     @State private var saved: ShelfProgress?
@@ -163,10 +161,11 @@ private struct LibraryBookButton: View {
         let progress = current ? .page(session.page + 1) : saved
         let label = progress.map(book.pageLabel) ?? "正在读取进度…"
         return Button(action: action) {
-            LibraryBookRow(title: title, pageLabel: label, current: current, unavailable: progress == .unavailable)
+            LibraryBookRow(title: book.title, pageLabel: label, current: current,
+                           unavailable: progress == .unavailable, code: code)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel([title, current ? "正在读" : nil, label].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityLabel([book.title, code, current ? "正在读" : nil, label].compactMap { $0 }.joined(separator: "，"))
         .accessibilityHint(current ? "返回当前书籍" : "从上次的位置继续阅读")
         .accessibilityIdentifier("library.book.\(book.id)")
         .task(id: book.id) {
@@ -182,6 +181,7 @@ private struct LibraryBookRow: View {
     let pageLabel: String
     let current: Bool
     let unavailable: Bool
+    var code: String?
 
     var body: some View {
         HStack(spacing: 14) {
@@ -215,6 +215,11 @@ private struct LibraryBookRow: View {
                 .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 5))
         }
         Text(pageLabel).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        if let code {
+            Text(code).font(.caption.monospaced()).foregroundStyle(.secondary)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(.quaternary, in: .rect(cornerRadius: 5))
+        }
     }
 }
 
@@ -223,6 +228,8 @@ private struct LibraryBookRow: View {
     List {
         LibraryBookRow(title: "滑动窗口", pageLabel: "第 25 页 / 共 80 页", current: true, unavailable: false)
         LibraryBookRow(title: "第二本样书", pageLabel: "第 3 页 / 共 4 页", current: false, unavailable: false)
+        LibraryBookRow(title: "同名的长标题不会遮住书籍标识", pageLabel: "第 3 页 / 共 4 页",
+                       current: false, unavailable: false, code: "A7E364")
         LibraryBookRow(title: "本机书籍", pageLabel: "副本不可用", current: false, unavailable: true)
     }
 }

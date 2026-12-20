@@ -4,6 +4,67 @@ import XCTest
 
 @MainActor
 final class LibrarySessionTests: XCTestCase {
+    func testOutOfRangeRecordBlocksShelfAndReimportUntilChoiceAndRemainsReadOnlyOnRestart() async throws {
+        let session = ReaderSession(root: root)
+        let source = try file("甲", pages: 8)
+        try await session.open(.file(source))
+        let a = try XCTUnwrap(session.book)
+        try await session.open(.file(file("乙", pages: 3)))
+        let b = try XCTUnwrap(session.book)
+        let recordURL = a.url.deletingLastPathComponent().appending(path: "reader.json")
+        var damaged = ReaderRecord()
+        damaged.revision = 5
+        damaged.position = .init(pageIndex: 8, pagePoint: .zero, fitRatio: 1)
+        let bytes = try JSONEncoder().encode(damaged)
+        try bytes.write(to: recordURL, options: .atomic)
+        let marker = root.appending(path: "current.json")
+        let before = try Data(contentsOf: marker)
+        for choice in [BookChoice.shelf(a.id), .file(source)] {
+            do { try await session.open(choice); XCTFail("越界页码需要先确认") }
+            catch LibraryError.damagedRecord { }
+            XCTAssertEqual(session.book?.id, b.id)
+            XCTAssertEqual(try Data(contentsOf: marker), before)
+        }
+        try await session.open(.file(source), allowReadOnly: true)
+        XCTAssertTrue(session.readOnly)
+        XCTAssertEqual(session.book?.id, a.id)
+        XCTAssertEqual(session.page, 0)
+        await session.flush()
+        let restart = ReaderSession(root: root)
+        await restart.restore()
+        XCTAssertEqual(restart.book?.id, a.id)
+        XCTAssertTrue(restart.readOnly)
+        await restart.flush()
+        XCTAssertEqual(try Data(contentsOf: recordURL), bytes)
+    }
+
+    func testLinkedInkDirectoryCannotReadOrOverwriteOtherBookEvenOnRetry() async throws {
+        let session = ReaderSession(root: root)
+        try await session.open(.file(file("甲", pages: 2)))
+        let a = try XCTUnwrap(session.book)
+        try await session.open(.file(file("乙", pages: 4)))
+        let b = try XCTUnwrap(session.book)
+        let own = a.url.deletingLastPathComponent().appending(path: "ink")
+        let other = b.url.deletingLastPathComponent().appending(path: "ink")
+        let key = PageKey(bookID: a.id, index: 0)
+        let protected = DrawingSample.make(1)
+        _ = try await session.store.saveInk(protected, for: .init(bookID: b.id, index: 0))
+        let otherFile = other.appending(path: "0.plist")
+        let before = try Data(contentsOf: otherFile)
+        let fm = FileManager.default
+        try fm.createSymbolicLink(at: own, withDestinationURL: other)
+        do { _ = try await session.store.loadInk(key); XCTFail("不能读取乙书笔迹") } catch { }
+        let changed = DrawingSample.make(2)
+        do { _ = try await session.store.saveInk(changed, for: key); XCTFail("不能覆盖乙书笔迹") } catch { }
+        do { try await session.store.retryPending(); XCTFail("重试也不能覆盖乙书笔迹") } catch { }
+        XCTAssertEqual(try Data(contentsOf: otherFile), before)
+        try fm.removeItem(at: own)
+        try await session.store.retryPending()
+        let recovered = try await session.store.loadInk(key)
+        XCTAssertEqual(recovered?.drawingData, changed.drawingData)
+        XCTAssertEqual(try Data(contentsOf: otherFile), before)
+    }
+
     func testBrokenRecordDoesNotSwitchBooksWithoutReadOnlyChoice() async throws {
         let session = ReaderSession(root: root)
         try await session.open(.file(file("甲", pages: 2)))
@@ -22,7 +83,7 @@ final class LibrarySessionTests: XCTestCase {
         XCTAssertEqual(session.book?.id, b.id)
         XCTAssertFalse(session.readOnly)
         XCTAssertEqual(try Data(contentsOf: marker), before)
-        try await session.open(.shelf(a.id, allowReadOnly: true))
+        try await session.open(.shelf(a.id), allowReadOnly: true)
         XCTAssertEqual(session.book?.id, a.id)
         XCTAssertTrue(session.readOnly)
         XCTAssertTrue(session.record.cards.items.isEmpty)

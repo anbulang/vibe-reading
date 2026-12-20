@@ -42,20 +42,31 @@ class LibraryTestCase: XCTestCase {
 }
 
 final class LibraryShelfTests: LibraryTestCase {
+    func testDuplicateCodesStayDistinctWhenLongTitlesAndFirstSixCharactersMatch() {
+        let title = String(repeating: "同名长标题", count: 25)
+        let a = ShelfBook(id: "aaaaaa10" + String(repeating: "0", count: 56), title: title, pageCount: 4)
+        let b = ShelfBook(id: "aaaaaa20" + String(repeating: "0", count: 56), title: title, pageCount: 4)
+        let codes = ShelfBook.distinguishingCodes(for: [a, b])
+        XCTAssertNotEqual(codes[a.id], codes[b.id])
+        XCTAssertEqual(codes, ShelfBook.distinguishingCodes(for: [b, a]))
+        XCTAssertFalse(codes.values.contains { $0.contains(title) })
+        XCTAssertTrue(ShelfBook.distinguishingCodes(for: [a]).isEmpty)
+    }
+
     func testOnlyDuplicateTitlesGetStableLabelsEvenWhenPageCountsMatch() async throws {
         let library = BookLibrary(root: root)
         let a = try await library.importPDF(from: sample("读本", pages: 3, title: "第一版"))
         let b = try await library.importPDF(from: sample("读本", pages: 3, title: "第二版"))
         let c = try await library.importPDF(from: sample("笔记", pages: 4))
         let books = try await library.shelf()
-        let labels = ShelfBook.displayTitles(for: books)
-        XCTAssertEqual(labels[c.id], "笔记")
-        XCTAssertTrue(try XCTUnwrap(labels[a.id]).hasPrefix("读本 · "))
+        let labels = ShelfBook.distinguishingCodes(for: books)
+        XCTAssertNil(labels[c.id])
+        XCTAssertTrue(try XCTUnwrap(labels[a.id]).hasPrefix(a.id.prefix(6).uppercased()))
         XCTAssertNotEqual(labels[a.id], labels[b.id])
         let reopened = try await library.open(id: a.id)
         XCTAssertEqual(reopened.title, "读本")
         let reordered = try await library.shelf()
-        XCTAssertEqual(ShelfBook.displayTitles(for: reordered), labels)
+        XCTAssertEqual(ShelfBook.distinguishingCodes(for: reordered), labels)
     }
 
     func testLegacyBookOrderUsesLastRecordThenSourceDateAfterKnownBooks() async throws {

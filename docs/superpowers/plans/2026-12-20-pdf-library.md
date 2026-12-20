@@ -40,7 +40,7 @@
 
 **文件**　修改 `ios/VibeReading/Books/BookLibrary.swift`、`ios/VibeReading/Books/LibraryShelf.swift`、`ios/VibeReading/App/ReaderSession.swift`，新增 `ios/VibeReadingTests/Library/LibraryOpenTests.swift`、`ios/VibeReadingTests/LibrarySessionTests.swift`。
 
-**接口**　`BookLibrary.open(id:) throws -> Book` 校验已导入的本地副本后更新当前书。阅读会话由 `ReaderSession.open(_:)` 统一处理导入和打开书库条目，复用保存、恢复和只读保护。
+**接口**　`BookLibrary.open(id:) async throws -> Book` 校验已导入的本地副本后更新当前书。阅读会话通过 `ReaderSession.open(_:allowReadOnly:)` 调用 `BookLibrary.open(_:allowReadOnly:loadRecord:)`，让点书和重新导入共用保存、恢复和只读保护。
 
 - [x] 写 `testOpenFailureKeepsCurrentAndRecents`，断言 `XCTAssertEqual(try Data(contentsOf: marker), before)`，覆盖改写副本、缺文件、无效标识、取消和模拟写满。另测来回切书后的分章与进度。
 - [x] 写会话测试，检查换书、未保存阻止、点当前书、跨书手写与卡片隔离。先跑 `swift test --package-path ios --filter LibraryOpenTests` 并编译测试包，确认缺少新接口。
@@ -57,7 +57,7 @@
 - [x] 接入书库、最近阅读和导入。当前书可直接返回。操作中防止重复打开，失败信息在当前界面可见。
 - [x] 更新规格、使用说明及真机走查步骤。执行下列全部命令，复查文档链接及发布包内容。
 - [x] 更新交接并提交本步文件。
-- [ ] 完成独立代码审查和必要的回归。
+- [x] 完成独立代码审查和必要的回归。核对链接目录、越界页码、重导只读选择、同名长标题及读取记录期间副本被替换的情况。存储检查涉及 `ios/VibeReading/Storage/AtomicFiles.swift`、`ios/VibeReading/Storage/ReaderStore.swift`、`ios/VibeReading/Books/ChapterStore.swift`。
 - [ ] 真机走查待设备空闲且机主允许后再做。单独验证会话、界面、手写和失败重试。
 
 ## 验证命令
@@ -84,3 +84,4 @@ Mac 逻辑测试须为零失败。两次构建应显示 `TEST BUILD SUCCEEDED` �
 2. 用 `-vr-fixture fresh -vr-library` 查看「滑动窗口」和「第二本样书」。当前书跟随阅读器页码，另一册从第 3 页继续。切换并用 `-vr-fixture resume` 重启，核对最近阅读顺序和位置。
 3. 逐书调整缩放、目录、卡片与草稿，在相同页码写不同笔迹。来回切换检查各自记录。点「正在读」应留在原对话。另用两书样例追加 `-vr-prior-highlights`，核对两本书的首章范围相同时，长列表仍能回到原卡。
 4. 分别在两书样例后加 `-vr-missing-copy`、`-vr-damaged-record`。核对缺副本时保留当前书，记录损坏时可取消或只读打开。当前书保存失败时先重试，再切换。检查横竖屏、大字号和连续点击，记录实际耗时与失败提示。
+5. 直接导入和书库重导同一份损坏记录的样书，分别取消、只读打开并重启，检查异常记录没有被覆盖。实笔抬起后立即换书，核对末笔回到原书原页且保存完成前不会显示已保存。

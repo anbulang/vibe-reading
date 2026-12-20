@@ -6,14 +6,18 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     let pageCount: Int?
 
     /// 同名文件可能连页码也相同。短标识只用于列表，切书和重新排序不会改写原书名。
-    static func displayTitles(for books: [ShelfBook]) -> [String: String] {
-        var titles: [String: String] = [:]
-        for (title, group) in Dictionary(grouping: books, by: \.title) {
+    static func distinguishingCodes(for books: [ShelfBook]) -> [String: String] {
+        var codes: [String: String] = [:]
+        for group in Dictionary(grouping: books, by: \.title).values where group.count > 1 {
+            var length = 6
+            while length < 64 && Set(group.map { $0.id.prefix(length) }).count < group.count {
+                length += 1
+            }
             for book in group {
-                titles[book.id] = group.count == 1 ? title : "\(title) · \(book.id.prefix(6).uppercased())"
+                codes[book.id] = book.id.prefix(length).uppercased()
             }
         }
-        return titles
+        return codes
     }
 
     func pageLabel(for progress: ShelfProgress) -> String {
@@ -66,11 +70,20 @@ extension BookLibrary {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.type]) as? FileAttributeType
     }
 
-    func localSource(for id: String) throws -> URL {
+    func checkedFolder(for id: String) throws -> URL {
         guard Self.validBookID(id) else { throw LibraryError.damaged }
-        let folder = root.appendingPathComponent(id)
+        try AtomicFiles.checkType(root, .typeDirectory)
+        let folder = root.appendingPathComponent(id, isDirectory: true)
+        try AtomicFiles.checkType(folder, .typeDirectory)
+        try AtomicFiles.checkType(folder.appendingPathComponent("reader.json"), .typeRegular)
+        try AtomicFiles.checkType(folder.appendingPathComponent("ink"), .typeDirectory)
+        return folder
+    }
+
+    func localSource(for id: String) throws -> URL {
+        let folder = try checkedFolder(for: id)
         let file = folder.appendingPathComponent("source.pdf")
-        guard fileType(folder) == .typeDirectory, fileType(file) == .typeRegular else { throw LibraryError.damaged }
+        guard try AtomicFiles.checkType(file, .typeRegular) else { throw LibraryError.damaged }
         return file
     }
 
@@ -81,13 +94,13 @@ extension BookLibrary {
     }
 
     func currentReference() throws -> (id: String, title: String)? {
-        guard let data = try AtomicFiles.read(currentURL) else { return nil }
+        guard let data = try AtomicFiles.read(currentURL, in: root) else { return nil }
         let index = try decodeIndex(data)
         return (index.id, index.title)
     }
 
     func knownTitle(for id: String) throws -> String? {
-        guard let data = try AtomicFiles.read(currentURL), let index = try? decodeIndex(data) else { return nil }
+        guard let data = try AtomicFiles.read(currentURL, in: root), let index = try? decodeIndex(data) else { return nil }
         if index.id == id { return index.title }
         return index.recent?.first { $0.id == id }?.title
     }
@@ -117,7 +130,7 @@ extension BookLibrary {
 
     func makeCurrent(_ book: Book) throws {
         var recent = [ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount)]
-        if let data = try AtomicFiles.read(currentURL) {
+        if let data = try AtomicFiles.read(currentURL, in: root) {
             if let index = try? decodeIndex(data) {
                 recent += indexedBooks(index).filter { $0.id != book.id }
             } else {
@@ -134,8 +147,8 @@ extension BookLibrary {
 
     func shelf() throws -> [ShelfBook] {
         try Task.checkCancellation()
-        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
-        let index = try AtomicFiles.read(currentURL).flatMap { try? decodeIndex($0) }
+        guard try AtomicFiles.checkType(root, .typeDirectory) else { return [] }
+        let index = (try? AtomicFiles.read(currentURL, in: root)).flatMap { try? decodeIndex($0) }
         let known = index.map(indexedBooks) ?? []
         let ids = Set(known.map(\.id))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
