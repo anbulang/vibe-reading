@@ -133,14 +133,17 @@ actor BookLibrary {
         }
     }
 
-    private func stageImport(from url: URL, at temp: URL) throws -> Book {
+    func prepareLibraryRoot() throws {
         var directory = root
         try AtomicFiles.checkType(directory, .typeDirectory)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try directory.setResourceValues(flags)
+    }
 
+    private func stageImport(from url: URL, at temp: URL) throws -> Book {
+        try prepareLibraryRoot()
         try copyCoordinated(url, to: temp)
         guard try AtomicFiles.checkType(temp, .typeRegular) else { throw LibraryError.unreadable }
         let id = try digest(temp)

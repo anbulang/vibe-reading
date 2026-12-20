@@ -38,14 +38,14 @@
 
 ### Task 2 · 分组归属与存储
 
-**文件**　新增 `ios/VibeReading/Books/LibraryGroups.swift` 和 `ios/VibeReadingTests/Library/LibraryGroupTests.swift`，修改 `ios/VibeReading/Books/LibraryShelf.swift`，检查 `ios/VibeReading/Books/LibraryDeletion.swift` 两条提交路径。
+**文件**　新增 `ios/VibeReading/Books/LibraryGroups.swift` 和 `ios/VibeReadingTests/Library/LibraryGroupTests.swift`，修改 `ios/VibeReading/Books/LibraryShelf.swift`，复用 `ios/VibeReading/Books/BookLibrary.swift` 的目录创建逻辑，检查 `ios/VibeReading/Books/LibraryDeletion.swift` 两条提交路径。
 
 **接口**　`LibraryCatalog` 统一提供书籍、分组和按 `LibraryScope` 与 `LibrarySearch` 取交集的结果。由 `BookLibrary.catalog()` 获取，`updateGroups(_:from:)` 接收 `LibraryGroupEdit` 及原快照，成功返回最新书单。保留原有 `shelf()` 接口。
 
-- [ ] 写 `testGroupLifecycleKeepsTitlesOrderAndRecords` 与筛选测试。验证空组、同名、归类与取消、改组名、移出、删除、旧书单、缺副本、重导和重启。另测写满、过期、异常路径、删除回滚和清理恢复。
-- [ ] 跑 `swift test --package-path ios --disable-swift-testing --filter LibraryGroupTests` 确认缺少分组管理。
-- [ ] 按稳定标识维护组名和成员。旧书单默认无组，分组与最近阅读、正在读及删除恢复标识同存。改名和续读保留归属，整书删除同时移除成员。组编辑不打开或移动 PDF。
-- [ ] 复跑 Mac 全套，要求零失败，更新交接并按路径提交。
+- [x] 写 `testGroupLifecycleKeepsTitlesOrderAndRecords` 与筛选测试。验证空组、同名、归类与取消、改组名、移出、删除、旧书单、缺副本、重导和重启。另测写满、过期、异常路径、删除回滚和清理恢复。
+- [x] 跑 `swift test --package-path ios --disable-swift-testing --filter LibraryGroupTests` 确认缺少分组管理。
+- [x] 按稳定标识维护组名和成员。旧书单默认无组，分组与最近阅读、正在读及删除恢复标识同存。改名和续读保留归属，整书删除同时移除成员。组编辑不打开或移动 PDF。
+- [x] 复跑 Mac 全套，要求零失败，更新交接并按路径提交。
 
 ### Task 3 · 接入书库、分组管理和回归
 

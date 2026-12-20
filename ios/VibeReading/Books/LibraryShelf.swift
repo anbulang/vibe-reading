@@ -73,6 +73,26 @@ private struct LibraryIndex: Codable {
     let title: String?
     let recent: [ShelfBook]?
     let lastRemoval: UUID?
+    var groups: StoredGroups?
+}
+
+// 按组解码，某一项损坏不能导致书名、当前书、其他分组或删除恢复标识不可读。
+private struct StoredGroups: Codable {
+    let values: [LibraryGroup]
+
+    init(_ values: [LibraryGroup]) { self.values = values }
+
+    init(from decoder: Decoder) throws {
+        struct Item: Decodable {
+            let value: LibraryGroup?
+            init(from decoder: Decoder) { value = try? LibraryGroup(from: decoder) }
+        }
+        values = (try? [Item](from: decoder))?.compactMap(\.value) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try values.encode(to: encoder)
+    }
 }
 
 // 只解码列表要显示的位置。卡片、聊天和笔迹的完整校验仍在打开书时由 ReaderStore 负责。
@@ -167,15 +187,23 @@ extension BookLibrary {
         return nil
     }
 
-    func lastRemovalToken() throws -> UUID? {
+    private func storedIndex() throws -> LibraryIndex? {
         guard let data = try AtomicFiles.read(currentURL, in: root) else { return nil }
-        return (try? decodeIndex(data))?.lastRemoval
+        return try? decodeIndex(data)
     }
 
-    func saveShelf(_ books: [ShelfBook], currentID: String?, removal: UUID? = nil) throws {
+    func lastRemovalToken() throws -> UUID? {
+        try storedIndex()?.lastRemoval
+    }
+
+    func saveShelf(_ books: [ShelfBook], currentID: String?, removal: UUID? = nil,
+                   groups: [LibraryGroup]? = nil) throws {
         let active = currentID.flatMap { id in books.first { $0.id == id } }
-        let token = try removal ?? lastRemovalToken()
-        let index = LibraryIndex(id: active?.id, title: active?.title, recent: books, lastRemoval: token)
+        let previous = try storedIndex()
+        let retained = LibraryGroup.retained(groups ?? previous?.groups?.values ?? [], for: books)
+        let index = LibraryIndex(id: active?.id, title: active?.title, recent: books,
+                                 lastRemoval: removal ?? previous?.lastRemoval,
+                                 groups: retained.isEmpty ? nil : StoredGroups(retained))
         let data = try JSONEncoder().encode(index)
         try Task.checkCancellation()
         try writeCurrent(data, currentURL)
@@ -210,10 +238,23 @@ extension BookLibrary {
     }
 
     func shelf() throws -> [ShelfBook] {
+        try catalog().books
+    }
+
+    func updateGroups(_ edit: LibraryGroupEdit, from snapshot: LibraryCatalog) throws -> LibraryCatalog {
+        let current = try catalog()
+        guard current == snapshot else { throw LibraryGroupError.stale }
+        let updated = try current.applying(edit)
+        if try !AtomicFiles.checkType(root, .typeDirectory) { try prepareLibraryRoot() }
+        try saveShelf(updated.books, currentID: indexForUpdate()?.id, groups: updated.groups)
+        return updated
+    }
+
+    func catalog() throws -> LibraryCatalog {
         try Task.checkCancellation()
-        guard try AtomicFiles.checkType(root, .typeDirectory) else { return [] }
+        guard try AtomicFiles.checkType(root, .typeDirectory) else { return LibraryCatalog(books: []) }
         try recoverDeletion()
-        let index = (try? AtomicFiles.read(currentURL, in: root)).flatMap { try? decodeIndex($0) }
+        let index = try? storedIndex()
         let known = index.map(indexedBooks) ?? []
         let ids = Set(known.map(\.id))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
@@ -229,7 +270,7 @@ extension BookLibrary {
             older.append((legacyBook(id: id), date ?? .distantPast))
         }
         older.sort { $0.1 == $1.1 ? $0.0.id < $1.0.id : $0.1 > $1.1 }
-        return known + older.map(\.0)
+        return LibraryCatalog(books: known + older.map(\.0), groups: index?.groups?.values ?? [])
     }
 
     func progress(for item: ShelfBook) -> ShelfProgress {
