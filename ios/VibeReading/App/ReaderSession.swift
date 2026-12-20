@@ -252,6 +252,9 @@ final class ReaderSession {
         do {
             try await store.retryPending()
             saveFailed = await store.hasPending
+        } catch is ReaderStore.VersionConflict {
+            saveFailed = true
+            message = "磁盘上已有其他版本，本次修改未写入。请先另行保留修改，再重新启动阅读器以读取磁盘版本。"
         } catch { saveFailed = true }
     }
 

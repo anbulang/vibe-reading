@@ -61,6 +61,55 @@ final class ReaderRestorationTests: XCTestCase {
         XCTAssertEqual(restored?.revision, 5)
     }
 
+    func testRetryCannotReportSavedWhenDiskAlreadyHasNewerRecord() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        await session.flush()
+        let bookID = try XCTUnwrap(session.book?.id)
+        let disk = ReaderStore(root: root.appending(path: "Books"))
+        var newer = session.record
+        newer.revision += 4
+        newer.color = .red
+        _ = try await disk.saveRecord(newer, for: bookID)
+        session.tools.color = .blue
+        await session.flush()
+        XCTAssertTrue(session.saveFailed)
+        await session.retry()
+        XCTAssertTrue(session.saveFailed)
+        XCTAssertFalse(session.canReportSaved)
+        XCTAssertNotNil(session.message)
+        // 同一份过期记录即使又保存多次，修订号追上磁盘也不能覆盖冲突文件。
+        for _ in 0..<5 {
+            session.changed(immediate: true)
+            await session.flush()
+        }
+        await session.retry()
+        XCTAssertFalse(session.canReportSaved)
+        let original = try await disk.loadRecord(bookID)
+        XCTAssertEqual(original?.color, .red)
+        XCTAssertEqual(original?.revision, newer.revision)
+    }
+
+    func testRetryOfFailedInkDoesNotAcknowledgeCompetingDiskRevision() async throws {
+        let disk = ReaderStore(root: root)
+        let session = ReaderSession(root: root) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        let token = session.ink.attach(key)
+        session.ink.enqueue(PKDrawing(strokes: [DrawingSample.stroke()]), geometry: DrawingSample.geometry,
+                            revision: 1, key: key, token: token)
+        await session.flush()
+        XCTAssertTrue(session.saveFailed)
+        _ = try await disk.saveInk(DrawingSample.make(2, empty: true), for: key)
+        await session.retry()
+        XCTAssertTrue(session.saveFailed)
+        XCTAssertNotNil(session.message)
+        await session.retry()
+        XCTAssertTrue(session.saveFailed)
+        let saved = try await disk.loadInk(key)
+        XCTAssertEqual(saved?.revision, 2)
+        XCTAssertTrue(try PKDrawing(data: XCTUnwrap(saved).drawingData).strokes.isEmpty)
+    }
+
     func testStalePageTokenCannotRestoreCachedInk() async throws {
         let session = InkSession()
         let old = session.attach(key)
