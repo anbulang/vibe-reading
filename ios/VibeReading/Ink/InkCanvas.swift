@@ -74,11 +74,32 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     private var changedAfterBegin = false
     private(set) var usingTool = false
     private var confirmedLift = false
-    // PencilKit 交付的是整页快照。上一次抬笔可能已经采集了新图，但还没收到对应通知。
+    // PencilKit 按整页交付快照。连续落笔时，前几笔可以逐笔到达，也可以被一次通知合并。
     private struct PendingInk {
-        var priorRevision: UInt64?
-        var current = false
-        var any: Bool { priorRevision != nil || current }
+        enum Expectation { case none, stroke, notification }
+        var current = Expectation.none
+        private var earlierPending = false
+        private var earlierMissing = 0
+        var any: Bool { earlierPending || current != .none }
+        var needsStrokes: Bool { earlierMissing > 0 || current == .stroke }
+
+        mutating func begin(eraser: Bool) {
+            earlierPending = any
+            if current == .stroke { earlierMissing += 1 }
+            current = eraser ? .notification : .stroke
+        }
+
+        mutating func capture(added: Int) {
+            guard added > 0 else { return }
+            if added > earlierMissing && current == .stroke { current = .notification }
+            earlierMissing = max(0, earlierMissing - added)
+        }
+
+        mutating func confirmDrawing() -> Bool {
+            guard earlierMissing == 0 else { return false }
+            earlierPending = false
+            return current == .notification
+        }
     }
     var awaitingInk: Bool { pendingInk.any }
     private var pendingInk = PendingInk() {
@@ -219,7 +240,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         usingTool = true
         if !awaitingInk { lastNotifiedRevision = revision }
-        pendingInk = PendingInk(priorRevision: awaitingInk ? revision : nil, current: true)
+        pendingInk.begin(eraser: canvasView.tool is PKEraserTool)
         changedAfterBegin = false
         confirmedLift = false
         outOfBounds = false
@@ -230,7 +251,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         confirmedLift = !expectingUpdates
         if !usingTool && confirmedLift && changedAfterBegin {
             capture()
-            pendingInk.current = false
+            pendingInk.current = .none
             provider?.finishIfDetached(self)
         }
     }
@@ -238,7 +259,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func cancelPencil() {
         guard usingTool || awaitingInk else { return }
         capture()
-        pendingInk.current = false
+        pendingInk.current = .none
         if usingTool { endUse() }
         else { provider?.finishIfDetached(self) }
     }
@@ -246,7 +267,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         capture()
         // 空擦和取消只能结束本次操作，不能确认更早的笔迹。
-        if canvasView.tool is PKEraserTool || (changedAfterBegin && confirmedLift) { pendingInk.current = false }
+        if canvasView.tool is PKEraserTool || (changedAfterBegin && confirmedLift) { pendingInk.current = .none }
         endUse()
     }
 
@@ -265,11 +286,9 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         // 同一份估计笔压的重复通知不能释放离屏画布。抬笔先采集的新图仍需接受首次通知。
         guard revision != lastNotifiedRevision else { return }
         lastNotifiedRevision = revision
-        let onlyPrior = pendingInk.priorRevision == revision
-        pendingInk.priorRevision = nil
-        if !onlyPrior {
+        if pendingInk.confirmDrawing() {
             changedAfterBegin = true
-            if !usingTool { pendingInk.current = false }
+            if !usingTool { pendingInk.current = .none }
         }
         provider?.finishIfDetached(self)
     }
@@ -279,6 +298,9 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         let drawing = canvas.drawing
         if lastDrawing == nil && drawing.strokes.isEmpty { return }
         guard drawing != lastDrawing else { return }
+        if pendingInk.needsStrokes {
+            pendingInk.capture(added: drawing.strokes.count - (lastDrawing?.strokes.count ?? 0))
+        }
         revision += 1
         lastDrawing = drawing
         session.ink.enqueue(drawing, geometry: geometry, revision: revision, key: key, token: token)

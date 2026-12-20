@@ -400,6 +400,51 @@ final class ReaderRestorationTests: XCTestCase {
         XCTAssertEqual(drawing.strokes.map { $0.path[0].location.y }, [40, 120])
     }
 
+    func testTwoMissingStrokesDeliveredSeparatelyStayAttachedUntilBothArrive() async throws {
+        try await checkTwoLateStrokes(separate: true)
+    }
+
+    func testTwoMissingStrokesCanShareOneFinalDrawingNotification() async throws {
+        try await checkTwoLateStrokes(separate: false)
+    }
+
+    private func checkTwoLateStrokes(separate: Bool) async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let page = try XCTUnwrap(reader.pdf.document?.page(at: 0))
+        let layer = try await readyLayer(in: reader, page: page)
+        let canvas = layer.canvas
+        canvas.delegate = nil
+        let old = DrawingSample.stroke(y: 20)
+        canvas.drawing = PKDrawing(strokes: [old])
+        layer.canvasViewDrawingDidChange(canvas)
+        await reader.session.flush()
+        for _ in 0..<2 {
+            layer.canvasViewDidBeginUsingTool(canvas)
+            layer.pencilLifted(expectingUpdates: true)
+            layer.canvasViewDidEndUsingTool(canvas)
+        }
+        reader.overlays.pdfView(reader.pdf, willEndDisplayingOverlayView: layer, for: page)
+        let first = DrawingSample.stroke(y: 60)
+        if separate {
+            canvas.drawing = PKDrawing(strokes: [old, first])
+            layer.canvasViewDrawingDidChange(canvas)
+            layer.canvasViewDrawingDidChange(canvas)
+            await reader.session.ink.flush()
+            XCTAssertTrue(layer.awaitingInk)
+            XCTAssertFalse(reader.session.canReportSaved)
+        }
+        canvas.drawing = PKDrawing(strokes: [old, first, DrawingSample.stroke(y: 160)])
+        layer.canvasViewDrawingDidChange(canvas)
+        await reader.session.ink.flush()
+        XCTAssertFalse(layer.awaitingInk)
+        XCTAssertTrue(reader.session.canReportSaved)
+        let disk = ReaderStore(root: root.appending(path: "Books"))
+        let saved = try await disk.loadInk(layer.key)
+        let drawing = try PKDrawing(data: XCTUnwrap(saved).drawingData)
+        XCTAssertEqual(drawing.strokes.map { $0.path[0].location.y }, [20, 60, 160])
+    }
+
     func testLatePencilAfterSwitchOnlySavesToPreviousBook() async throws {
         let reader = try await testReader(in: root)
         defer { reader.stop() }
@@ -554,6 +599,41 @@ final class ReaderRestorationTests: XCTestCase {
             XCTAssertEqual(saved.pageIndex, 2)
             XCTAssertEqual(saved.fitRatio, 1.5, accuracy: 0.01)
         }
+    }
+
+    func testReopenAtChapterSeamUsesVisibleChapterAndKeepsPriorTopAnchor() async throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "chapter-seam.pdf")
+        let doc = try XCTUnwrap(PDFDocument(data: SamplePDF.make(pages: 5)))
+        let next = try XCTUnwrap(doc.page(at: 2))
+        next.rotation = 90
+        try XCTUnwrap(doc.dataRepresentation()).write(to: file)
+        let books = root.appending(path: "Books")
+        let original = ReaderSession(root: books)
+        await original.load(file)
+        original.savePosition(.init(pageIndex: 1, pagePoint: CGPoint(x: 306, y: 75), fitRatio: 2))
+        await original.flush()
+
+        let session = ReaderSession(root: books)
+        await session.restore()
+        let reader = ReaderController(session: session)
+        defer { reader.stop() }
+        session.controller = reader
+        reader.loadViewIfNeeded()
+        reader.view.frame = CGRect(x: 0, y: 0, width: 960, height: 900)
+        reader.open(try XCTUnwrap(session.book))
+        reader.view.layoutIfNeeded()
+        let pdf = reader.pdf
+        let visible = try XCTUnwrap(pdf.document?.page(at: 2))
+        XCTAssertTrue(pdf.currentPage === visible)
+        XCTAssertEqual(session.page, 2)
+        XCTAssertEqual(session.chapter?.pages, 2..<4)
+        XCTAssertEqual(pdf.minScaleFactor, 960.0 / 792, accuracy: 0.01)
+        await session.flush()
+        let saved = try XCTUnwrap(session.record.position)
+        XCTAssertEqual(saved.pageIndex, 1)
+        XCTAssertEqual(saved.pagePoint.y, 75, accuracy: 2)
+        XCTAssertEqual(saved.fitRatio, 2, accuracy: 0.01)
     }
 
     func testRestoreAtDifferentWidth() async throws {

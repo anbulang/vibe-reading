@@ -113,6 +113,8 @@ final class ReaderController: UIViewController {
         }
         overlays.relayout()
         changingDocument = false
+        // 布局时暂时忽略了翻页通知。视口上缘可能露出上一章，页码仍按主要可见页显示。
+        pageChanged()
         selection.restoreMenu(menu)
     }
 
@@ -130,6 +132,7 @@ final class ReaderController: UIViewController {
         }
         guard !changingDocument, !session.busy, !pdf.bounds.isEmpty, pdf.bounds.size == laidOutSize,
               let doc = pdf.document, bookID == session.book?.id else { return }
+        pageChanged()
         // 从两章交界滚回原页，当前页可能始终没变，PDFKit 不会再发翻页通知。
         if let id = session.focusedCardID, let card = session.record.cards[id],
            session.chapter?.pages.contains(card.source.page.index) == false,
@@ -163,20 +166,21 @@ final class ReaderController: UIViewController {
     }
 
     private func setScaleLimits(fit: CGFloat) {
-        if pdf.minScaleFactor != fit { pdf.minScaleFactor = fit }
-        if pdf.maxScaleFactor != fit * 5 { pdf.maxScaleFactor = fit * 5 }
+        if abs(pdf.minScaleFactor - fit) > 0.0001 { pdf.minScaleFactor = fit }
+        if abs(pdf.maxScaleFactor - fit * 5) > 0.0001 { pdf.maxScaleFactor = fit * 5 }
     }
 
     @objc private func pageChanged() {
         guard !changingDocument, let document = pdf.document, let current = pdf.currentPage,
               session.book?.id == bookID else { return }
         let number = document.index(for: current)
-        if number != NSNotFound, session.page != number {
+        guard number != NSNotFound else { return }
+        if session.page != number {
             selection.cancel()
             session.page = number
-            if pdf.bounds.size == laidOutSize, pdf.bounds.width > 0 {
-                setScaleLimits(fit: fitScale(for: current))
-            }
+        }
+        if pdf.bounds.size == laidOutSize, pdf.bounds.width > 0 {
+            setScaleLimits(fit: fitScale(for: current))
         }
     }
 
