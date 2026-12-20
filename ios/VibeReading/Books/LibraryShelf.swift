@@ -11,6 +11,8 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     var importedAt: Date?
     // 修复前已无原目录，之后不能再用新目录的日期估算首次导入时间。
     var importDateUnknown: Bool?
+    // 旧版只有打开 PDF 时才会入库。批量添加的新书在首次成功打开前没有阅读时间。
+    var isUnopened = false
 
     func newTitle(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,6 +64,7 @@ extension ShelfBook {
         // 封面读取和删除共用已核实的版本。缺失或损坏时重新核验，不能让整份书单失效。
         sourceVersion = try? values.decode(LibrarySourceVersion.self, forKey: .sourceVersion)
         isPinned = (try? values.decode(Bool.self, forKey: .isPinned)) ?? false
+        isUnopened = (try? values.decode(Bool.self, forKey: .isUnopened)) ?? false
         if let date = try? values.decode(Date.self, forKey: .importedAt),
            date > .distantPast, date < .distantFuture {
             importedAt = date
@@ -217,12 +220,28 @@ extension BookLibrary {
     }
 
     private func indexedBooks(_ index: LibraryIndex) -> [ShelfBook] {
-        var seen = Set<String>()
-        var books = (index.recent ?? []).filter {
-            Self.validBookID($0.id) && !$0.title.isEmpty && seen.insert($0.id).inserted
+        var offsets = [String: Int]()
+        var books = [ShelfBook]()
+        for book in index.recent ?? [] where Self.validBookID(book.id) {
+            if let offset = offsets[book.id] {
+                if books[offset].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !book.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    books[offset] = book
+                }
+                continue
+            }
+            offsets[book.id] = books.count
+            books.append(book)
         }
-        for offset in books.indices where books[offset].importedAt == nil && books[offset].importDateUnknown != true {
-            books[offset].importedAt = legacyImportDate(for: books[offset].id)
+        for offset in books.indices {
+            let id = books[offset].id
+            // 书名损坏时只补名字。即使副本也丢失，书目身份、分组和置顶仍有效。
+            if books[offset].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                books[offset].title = legacyBook(id: id, title: index.id == id ? index.title : nil).title
+            }
+            if books[offset].importedAt == nil && books[offset].importDateUnknown != true {
+                books[offset].importedAt = legacyImportDate(for: id)
+            }
         }
         if let id = index.id, books.first?.id != id {
             if let offset = books.firstIndex(where: { $0.id == id }) {

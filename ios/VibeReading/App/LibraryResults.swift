@@ -165,7 +165,7 @@ private struct LibraryBookButton: View {
         .accessibilityAddTraits(selected == true ? .isSelected : [])
         .accessibilityHint(selected.map { $0 ? "取消选择这本书" : "选择这本书" } ??
                            (current ? "返回当前书籍" :
-                            progress == .unavailable ? "请重新导入原 PDF" : "从上次的位置继续阅读"))
+                            progress == .unavailable ? LibraryError.repairHint : "从上次的位置继续阅读"))
         .accessibilityIdentifier("library.book.\(book.id)")
         .task(id: book.id) {
             guard !current else { return }

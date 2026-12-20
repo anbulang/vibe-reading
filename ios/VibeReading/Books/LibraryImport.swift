@@ -66,7 +66,7 @@ struct LibraryImportReport: Sendable {
         case .skipped(let book, .inBatch):
             return "与本次导入的\(name(book))重复"
         case .skipped(let book, .unavailable):
-            return "书库已有\(name(book))，副本不可用。请用欢迎页的「打开 PDF」或阅读页的「打开其他 PDF」重新选择原件。"
+            return "书库已有\(name(book))，副本不可用。" + LibraryError.repairHint
         case .failed(.protected):
             return "PDF 已加密或限制复制。"
         case .failed(.unreadable):
@@ -155,7 +155,7 @@ extension BookLibrary {
         return try withCopyInstallation(from: temp, for: id, allowRepair: false) { install in
             let importedAt = try install()
             let item = ShelfBook(id: id, title: title, pageCount: document.pageCount, entryID: UUID(),
-                                 sourceVersion: LibrarySourceVersion(source), importedAt: importedAt)
+                                 sourceVersion: LibrarySourceVersion(source), importedAt: importedAt, isUnopened: true)
             try saveShelf(books + [item], currentID: currentID, groups: groups)
             return .imported(item)
         }

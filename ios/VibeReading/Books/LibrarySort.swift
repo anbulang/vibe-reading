@@ -1,6 +1,6 @@
 import Foundation
 
-/// 排序只作用于展示结果。书单本身始终按成功打开的顺序保存，最新在前。
+/// 排序只作用于展示结果。书单按成功打开的顺序保存，尚未打开的书按入库顺序追加。
 struct LibrarySort: RawRepresentable, Hashable, Sendable {
     enum Field: String, CaseIterable, Sendable { case recent, title, imported }
 
@@ -30,7 +30,10 @@ struct LibrarySort: RawRepresentable, Hashable, Sendable {
         let result: [ShelfBook]
         switch field {
         case .recent:
-            result = reversed ? Array(books.reversed()) : books
+            var history = books.filter { !$0.isUnopened }
+            if reversed { history.reverse() }
+            history.append(contentsOf: books.lazy.filter(\.isUnopened))
+            result = history
         case .title:
             let locale = Locale.current
             result = books.sorted { a, b in

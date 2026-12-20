@@ -45,6 +45,21 @@ final class LibraryManagementSessionTests: LibraryTestCase {
         XCTAssertEqual(resumed.book?.title, "新资料")
     }
 
+    func testMissingCurrentCopyDirectsReaderToOpenOriginalWhileBatchImportSkipsIt() async throws {
+        let file = try sample("续读", pages: 3)
+        let book = try await BookLibrary(root: root).importPDF(from: file)
+        try FileManager.default.moveItem(at: book.url, to: folder.appending(path: "另存.pdf"))
+        let session = ReaderSession(root: root)
+        await session.restore()
+        XCTAssertNil(session.book)
+        XCTAssertTrue(try XCTUnwrap(session.message).contains("打开 PDF"))
+        let result = await session.library.importPDFs([file])
+        XCTAssertEqual(result.skipped.count, 1)
+        XCTAssertNil(session.book)
+        await session.load(file)
+        XCTAssertEqual(session.book?.id, book.id)
+    }
+
     func testBatchDeleteOthersPreservesLiveDocumentDraftAndResumeTarget() async throws {
         let session = ReaderSession(root: root)
         try await session.open(.file(sample("甲", pages: 2)))

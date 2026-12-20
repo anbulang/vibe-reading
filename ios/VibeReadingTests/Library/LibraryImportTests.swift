@@ -87,6 +87,81 @@ final class LibraryImportTests: LibraryTestCase {
         XCTAssertEqual(restored?.id, opened.id)
     }
 
+    func testBlankTitleAndMissingCopyPreserveIdentityAndMembershipWhenImporting() async throws {
+        let library = BookLibrary(root: root)
+        let source = try sample("旧书", pages: 3)
+        let old = try await library.importPDF(from: source)
+        let notes = try writeRecord(for: old, pageIndex: 2)
+        let current = try await library.importPDF(from: sample("当前", pages: 4))
+        let books = try await library.shelf()
+        _ = try await library.setPinned(true, for: books[1])
+        let group = LibraryGroup(name: "保留")
+        let catalog = try await library.catalog()
+        let before = try await library.updateGroups(.membership(old.id, [group.id], adding: [group]), from: catalog)
+
+        try fm.moveItem(at: old.url, to: folder.appending(path: "移出的副本"))
+        var index = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as? [String: Any])
+        var recent = try XCTUnwrap(index["recent"] as? [[String: Any]])
+        recent[1]["title"] = ""
+        recent[0]["title"] = "  \n "
+        index["recent"] = recent
+        try JSONSerialization.data(withJSONObject: index).write(to: marker, options: .atomic)
+
+        let report = await library.importPDFs([try sample("新书", pages: 5), source])
+        let restart = BookLibrary(root: root)
+        let after = try await restart.catalog()
+        XCTAssertEqual(report.imported.map(\.fileName), ["新书.pdf"])
+        XCTAssertEqual(after.books.map(\.id).prefix(2), before.books.map(\.id)[...])
+        XCTAssertEqual(after.books.first?.title, current.title)
+        let kept = try XCTUnwrap(after.books.first { $0.id == old.id })
+        XCTAssertFalse(kept.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        XCTAssertEqual(report.skipped.map(\.outcome), [.skipped(kept, .unavailable)])
+        XCTAssertEqual(kept.entryID, before.books[1].entryID)
+        XCTAssertEqual(kept.importedAt, before.books[1].importedAt)
+        XCTAssertTrue(kept.isPinned)
+        XCTAssertEqual(after.groups, before.groups)
+        XCTAssertFalse(fm.fileExists(atPath: old.url.path))
+        let restored = try await restart.current()
+        XCTAssertEqual(restored?.id, current.id)
+        _ = try await restart.importPDF(from: source)
+        let repaired = try await restart.catalog()
+        XCTAssertEqual(repaired.books.first?.entryID, before.books[1].entryID)
+        XCTAssertEqual(repaired.groups, before.groups)
+        XCTAssertEqual(try Data(contentsOf: recordURL(old)), notes)
+    }
+
+    func testUnopenedImportsFollowReadingHistoryInBothDirectionsUntilSuccessfullyOpened() async throws {
+        let library = BookLibrary(root: root)
+        _ = try await library.importPDF(from: sample("甲", pages: 2))
+        _ = try await library.importPDF(from: sample("乙", pages: 3))
+        let files = try [sample("丙", pages: 4), sample("丁", pages: 5), sample("戊", pages: 6)]
+        _ = await library.importPDFs(files)
+        let restart = BookLibrary(root: root)
+        let all = try await restart.catalog()
+        let oldestFirst = LibrarySort(.recent, reversed: true)
+        XCTAssertEqual(all.visible(in: .all).map(\.title), ["乙", "甲", "丙", "丁", "戊"])
+        XCTAssertEqual(all.visible(in: .all, sort: oldestFirst).map(\.title), ["甲", "乙", "丙", "丁", "戊"])
+        _ = try await restart.setPinned(true, for: all.books[1])
+        _ = try await restart.setPinned(true, for: all.books[3])
+        let failing = BookLibrary(root: root, writeCurrent: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        do {
+            _ = try await failing.open(id: all.books[2].id)
+            XCTFail("写入书单失败时不应改变阅读历史")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteOutOfSpace)
+        }
+        let pinned = try await restart.catalog()
+        XCTAssertEqual(pinned.visible(in: .all, sort: oldestFirst).map(\.title), ["甲", "丁", "乙", "丙", "戊"])
+        _ = try await restart.open(id: all.books[4].id)
+        let opened = try await BookLibrary(root: root).catalog()
+        XCTAssertEqual(opened.visible(in: .all).map(\.title), ["甲", "丁", "戊", "乙", "丙"])
+        XCTAssertEqual(opened.visible(in: .all, sort: oldestFirst).map(\.title), ["甲", "丁", "乙", "戊", "丙"])
+        _ = try await restart.importPDF(from: files[1])
+        let direct = try await restart.catalog()
+        XCTAssertEqual(direct.visible(in: .all).map(\.title), ["丁", "甲", "戊", "乙", "丙"])
+        XCTAssertEqual(direct.visible(in: .all, sort: oldestFirst).map(\.title), ["甲", "丁", "乙", "戊", "丙"])
+    }
+
     func testDuplicatesOnlyNeverWriteTheIndexOrInstallOverAnUnavailableCopy() async throws {
         let library = BookLibrary(root: root)
         let a = try sample("缺失", pages: 2)
@@ -322,7 +397,19 @@ final class LibraryImportTests: LibraryTestCase {
         XCTAssertTrue(detail.contains("已有书"))
         XCTAssertTrue(detail.contains("副本不可用"))
         XCTAssertTrue(detail.contains("打开 PDF"))
+        XCTAssertTrue(detail.contains("打开其他 PDF"))
         XCTAssertEqual(report.imported.map(\.fileName), ["新书.pdf"])
         XCTAssertFalse(fm.fileExists(atPath: old.url.path))
+        do {
+            _ = try await library.open(id: old.id)
+            XCTFail("副本缺失时不能直接从书库打开")
+        } catch {
+            let message = LibraryError.openingMessage(error)
+            XCTAssertTrue(message.contains("打开 PDF"))
+            XCTAssertTrue(message.contains("打开其他 PDF"))
+        }
+        let repaired = try await library.importPDF(from: source)
+        XCTAssertEqual(repaired.id, old.id)
+        XCTAssertEqual(try Data(contentsOf: old.url), try Data(contentsOf: source))
     }
 }
