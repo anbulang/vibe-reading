@@ -95,12 +95,19 @@ actor BookLibrary {
     typealias Write = @Sendable (Data, URL) throws -> Void
     let writeChapters: Write
     let writeCurrent: Write
+    let covers = NSCache<NSString, CachedLibraryCover>()
+    typealias RenderCover = @Sendable (URL, String?) async -> CGImage?
+    let renderCover: RenderCover
 
     init(root: URL = defaultRoot, writeCurrent: @escaping Write = AtomicFiles.write,
-         writeChapters: @escaping Write = AtomicFiles.write) {
+         writeChapters: @escaping Write = AtomicFiles.write, renderCover: RenderCover? = nil) {
         self.root = root
         self.writeCurrent = writeCurrent
         self.writeChapters = writeChapters
+        let renderer = LibraryCoverRenderer()
+        self.renderCover = renderCover ?? { file, id in await renderer.render(file, verifying: id) }
+        covers.totalCostLimit = 24 * 1024 * 1024
+        covers.countLimit = 64
     }
 
     func importPDF(from url: URL) async throws -> Book {
@@ -146,7 +153,7 @@ actor BookLibrary {
         try prepareLibraryRoot()
         try copyCoordinated(url, to: temp)
         guard try AtomicFiles.checkType(temp, .typeRegular) else { throw LibraryError.unreadable }
-        let id = try digest(temp)
+        let id = try Self.digest(temp)
         let title = url.deletingPathExtension().lastPathComponent
         let folder = try checkedFolder(for: id)
         let destination = folder.appendingPathComponent("source.pdf")
@@ -162,7 +169,7 @@ actor BookLibrary {
         let installing = try !AtomicFiles.checkType(destination, .typeRegular)
         if installing {
             try fm.moveItem(at: temp, to: destination)
-        } else if try digest(destination) != book.id {
+        } else if try Self.digest(destination) != book.id {
             _ = try fm.replaceItemAt(destination, withItemAt: temp)
         }
         do {
@@ -182,7 +189,7 @@ actor BookLibrary {
 
     private func existingBook(id: String, title: String) throws -> Book {
         let file = try localSource(for: id)
-        guard try digest(file) == id else { throw LibraryError.damaged }
+        guard try Self.digest(file) == id else { throw LibraryError.damaged }
         return try inspect(file, path: file, id: id, title: title)
     }
 
@@ -195,7 +202,7 @@ actor BookLibrary {
         return restoringChapters(in: book)
     }
 
-    private func digest(_ url: URL) throws -> String {
+    static func digest(_ url: URL) throws -> String {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         var hash = SHA256()

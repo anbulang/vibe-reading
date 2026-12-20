@@ -38,14 +38,14 @@
 
 ### Task 2 · 接入本机书库和缓存
 
-**文件**　修改 `ios/VibeReading/Books/BookLibrary.swift`、`ios/VibeReading/Books/LibraryCover.swift`、`ios/VibeReading/Books/LibraryDeletion.swift`、`ios/VibeReadingTests/Library/LibraryCoverTests.swift`。
+**文件**　修改 `ios/VibeReading/Books/BookLibrary.swift`、`ios/VibeReading/Books/LibraryCover.swift`、`ios/VibeReading/Books/LibraryShelf.swift`、`ios/VibeReading/Books/LibraryDeletion.swift`、`ios/VibeReadingTests/Library/LibraryCoverTests.swift`。
 
 **接口**　`BookLibrary.cover(for book: ShelfBook) async -> CGImage?` 使用第 1 步渲染器。书单不保存图片，删书与重导不复用已失效的封面。
 
-- [ ] 写 `testCoverIsReadOnlyAndSurvivesRename`，断言改名和调整分组复用图像，书单、原件、本机 PDF 和阅读存档未被加载操作改写。另测重名、缺副本、异常链接、删除、重导、取消、渲染时副本变化。
-- [ ] 跑 `swift test --package-path ios --disable-swift-testing --filter LibraryCoverTests`，确认缺少书库封面接口。
-- [ ] 沿用 `localSource(for:)` 校验路径，按内容身份与文件版本复用，限制缓存成本 24 MiB。渲染返回后复核，丢弃过期结果，提交删除后清理目标缓存。
-- [ ] 复跑 Mac 全套，要求零失败，更新交接并按路径提交。
+- [x] 写 `testCoverIsReadOnlyAndSurvivesRename`，断言改名和调整分组复用图像，书单、原件、本机 PDF 和阅读存档未被加载操作改写。另测重名、缺副本、异常链接、删除、重导、取消、渲染时副本变化。
+- [x] 跑 `swift test --package-path ios --disable-swift-testing --filter LibraryCoverTests`，确认缺少书库封面接口。
+- [x] 沿用 `localSource(for:)` 校验路径，按内容身份与文件版本复用，限制缓存成本 24 MiB。渲染返回后复核，丢弃过期结果，提交删除后清理目标缓存。
+- [x] 复跑 Mac 全套，要求零失败，更新交接并按路径提交。
 
 ### Task 3 · 切换视图、接入封面与回归
 

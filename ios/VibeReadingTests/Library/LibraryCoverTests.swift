@@ -3,6 +3,184 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryCoverTests: LibraryTestCase {
+    func testMalformedCoverVersionCannotHideNamesGroupsOrCurrentBook() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("早期文件名", pages: 4))
+        let before = try await library.shelf()
+        let renamed = try await library.rename(before[0], to: "我的书")
+        let group = LibraryGroup(name: "阅读")
+        let updated = try await library.updateGroups(.membership(book.id, [group.id], adding: [group]),
+                                                      from: LibraryCatalog(books: renamed))
+        var index = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as? [String: Any])
+        var recent = try XCTUnwrap(index["recent"] as? [[String: Any]])
+        recent[0]["sourceVersion"] = ["modified": "unknown"]
+        index["recent"] = recent
+        let corrupt = try JSONSerialization.data(withJSONObject: index)
+        try corrupt.write(to: marker)
+        let restarted = BookLibrary(root: root)
+        let shelf = try await restarted.catalog()
+        XCTAssertEqual(shelf.books.map(\.title), ["我的书"])
+        XCTAssertEqual(shelf.groups, updated.groups)
+        let current = try await restarted.current()
+        XCTAssertEqual(current?.id, book.id)
+        let rendered = await restarted.cover(for: shelf.books[0])
+        XCTAssertNotNil(rendered)
+        XCTAssertEqual(try Data(contentsOf: marker), corrupt)
+    }
+
+    func testCoverIsReadOnlyAndSurvivesRename() async throws {
+        let library = BookLibrary(root: root)
+        let original = try sample("资料", pages: 4)
+        let book = try await library.importPDF(from: original)
+        let bytes = try Data(contentsOf: original)
+        let notes = try writeRecord(for: book, pageIndex: 2)
+        var draft = ChapterDraft(book: book)
+        try draft.apply(.split(title: "第二部分", firstPage: 3), at: 0)
+        _ = try await library.saveChapters(draft, for: book)
+        let directory = book.url.deletingLastPathComponent()
+        let chapterFile = directory.appending(path: "chapters.json")
+        let chapters = try Data(contentsOf: chapterFile)
+        let files = try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted()
+        let before = try Data(contentsOf: marker)
+        let initial = try await library.catalog()
+        let image = await library.cover(for: initial.books[0])
+        let first = try XCTUnwrap(image)
+        XCTAssertEqual(try Data(contentsOf: marker), before)
+        let renamed = try await library.rename(initial.books[0], to: "新版")
+        let group = LibraryGroup(name: "学习")
+        let grouped = try await library.updateGroups(.membership(book.id, [group.id], adding: [group]),
+                                                      from: LibraryCatalog(books: renamed))
+        let renamedIndex = try Data(contentsOf: marker)
+        let cached = await library.cover(for: grouped.books[0])
+        XCTAssertTrue(first === cached)
+        XCTAssertEqual(try Data(contentsOf: marker), renamedIndex)
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        XCTAssertEqual(try Data(contentsOf: book.url), bytes)
+        XCTAssertEqual(try Data(contentsOf: recordURL(book)), notes)
+        XCTAssertEqual(try Data(contentsOf: chapterFile), chapters)
+        XCTAssertEqual(try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted(), files)
+    }
+
+    func testSameTitleBooksDisplayTheirOwnFirstPagesAfterReorder() async throws {
+        let library = BookLibrary(root: root)
+        let first = try await library.importPDF(from: pdf("同名") { context, box in
+            context.setFillColor(red)
+            context.fill(box)
+        })
+        let second = try await library.importPDF(from: pdf("同名") { context, box in
+            context.setFillColor(blue)
+            context.fill(box)
+        })
+        let initial = try await library.catalog()
+        let blueCover = await library.cover(for: initial.books[0])
+        let redCover = await library.cover(for: initial.books[1])
+        XCTAssertEqual(try rgb(XCTUnwrap(redCover)), [255, 0, 0])
+        XCTAssertEqual(try rgb(XCTUnwrap(blueCover)), [0, 0, 255])
+        _ = try await library.open(id: first.id)
+        let next = try await library.catalog()
+        XCTAssertEqual(next.books.map(\.id), [first.id, second.id])
+        let shown = await library.cover(for: next.books[0])
+        XCTAssertTrue(shown === redCover)
+        XCTAssertEqual(initial.codes, next.codes)
+    }
+
+    func testCachedCoverNeverFollowsALinkOrSurvivesMissingCopy() async throws {
+        let library = BookLibrary(root: root)
+        let original = try sample("样书", pages: 2)
+        let book = try await library.importPDF(from: original)
+        let shelf = try await library.shelf()
+        let initial = await library.cover(for: shelf[0])
+        XCTAssertNotNil(initial)
+        try FileManager.default.removeItem(at: book.url)
+        let missing = await library.cover(for: shelf[0])
+        XCTAssertNil(missing)
+        try FileManager.default.createSymbolicLink(at: book.url, withDestinationURL: original)
+        let linked = await library.cover(for: shelf[0])
+        XCTAssertNil(linked)
+        let invalid = await library.cover(for: ShelfBook(id: "../样书", title: "异常", pageCount: 2))
+        XCTAssertNil(invalid)
+        try FileManager.default.removeItem(at: book.url)
+        _ = try await library.importPDF(from: original)
+        let restored = await library.cover(for: shelf[0])
+        XCTAssertNotNil(restored)
+        XCTAssertFalse(initial === restored)
+        let link = folder.appending(path: "书库链接")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+        let redirected = await BookLibrary(root: link).cover(for: shelf[0])
+        XCTAssertNil(redirected)
+    }
+
+    func testReplacedPDFCannotSupplyAnotherBooksCoverEvenAfterRestart() async throws {
+        let library = BookLibrary(root: root)
+        let original = try sample("原书", pages: 4)
+        let book = try await library.importPDF(from: original)
+        let shelf = try await library.shelf()
+        let first = await library.cover(for: shelf[0])
+        XCTAssertNotNil(first)
+        let foreign = try sample("异书", pages: 9)
+        try Data(contentsOf: foreign).write(to: book.url, options: .atomic)
+        for reader in [library, BookLibrary(root: root)] {
+            let wrong = await reader.cover(for: shelf[0])
+            XCTAssertNil(wrong)
+        }
+        _ = try await library.importPDF(from: original)
+        let repaired = try await library.shelf()
+        let restored = await library.cover(for: repaired[0])
+        XCTAssertNotNil(restored)
+        XCTAssertFalse(first === restored)
+    }
+
+    func testCancelledCacheHitAndDeleteThenReimportCannotReuseAnOldCover() async throws {
+        let library = BookLibrary(root: root)
+        let original = try sample("重导", pages: 3)
+        _ = try await library.importPDF(from: original)
+        let before = try await library.shelf()
+        let image = await library.cover(for: before[0])
+        XCTAssertNotNil(image)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await library.cover(for: before[0])
+        }
+        let empty = await cancelled.value
+        XCTAssertNil(empty)
+        _ = try await library.delete(before[0], purge: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let deleted = await library.cover(for: before[0])
+        XCTAssertNil(deleted)
+        _ = try await library.importPDF(from: original)
+        let after = try await library.shelf()
+        let newCover = await library.cover(for: after[0])
+        XCTAssertNotNil(newCover)
+        XCTAssertFalse(image === newCover)
+    }
+
+    func testCoverFinishedAfterItsSourceDisappearsIsDiscarded() async throws {
+        let library = BookLibrary(root: root, renderCover: { file, id in
+            let result = await LibraryCoverRenderer().render(file, verifying: id)
+            try? FileManager.default.removeItem(at: file)
+            return result
+        })
+        let book = try await library.importPDF(from: sample("变化", pages: 3))
+        let books = try await library.shelf()
+        let old = await library.cover(for: books[0])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: book.url.path))
+        XCTAssertNil(old)
+    }
+
+    func testLegacyCoverChecksOriginalIdentityWithoutRewritingTheIndex() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("旧书", pages: 3))
+        let legacy = try JSONSerialization.data(withJSONObject: ["id": book.id, "title": book.title])
+        try legacy.write(to: marker)
+        let shelf = try await library.shelf()
+        let image = await library.cover(for: shelf[0])
+        XCTAssertNotNil(image)
+        XCTAssertEqual(try Data(contentsOf: marker), legacy)
+        try Data(contentsOf: sample("其他书", pages: 6)).write(to: book.url, options: .atomic)
+        let wrong = await BookLibrary(root: root).cover(for: shelf[0])
+        XCTAssertNil(wrong)
+        XCTAssertEqual(try Data(contentsOf: marker), legacy)
+    }
+
     private let red = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
     private let blue = CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
 

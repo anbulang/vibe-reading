@@ -20,6 +20,7 @@ extension BookLibrary {
         // 副本缺失的旧条目也能清理。只使用库内按标识构造的路径，不接受书名或来源 URL。
         guard try AtomicFiles.checkType(directory, .typeDirectory) else {
             try saveShelf(state.books, currentID: state.currentID)
+            covers.removeObject(forKey: confirmed.id as NSString)
             return BookDeletion(books: state.books, cleanupPending: false)
         }
         try AtomicFiles.checkType(directory.appendingPathComponent("source.pdf"), .typeRegular)
@@ -35,6 +36,7 @@ extension BookLibrary {
             catch { throw LibraryEditError.recoveryFailed }
             throw error
         }
+        covers.removeObject(forKey: confirmed.id as NSString)
         do { try purge(try markCommitted(staged, token: token)) }
         catch { return BookDeletion(books: state.books, cleanupPending: true) }
         return BookDeletion(books: state.books, cleanupPending: false)

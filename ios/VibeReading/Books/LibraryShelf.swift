@@ -6,6 +6,7 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     let pageCount: Int?
     var customTitle: Bool?
     var entryID: UUID?
+    var sourceVersion: LibrarySourceVersion?
 
     func newTitle(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,6 +44,19 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
             if let title = value?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
         }
         return "本地 PDF · \(id.prefix(6).uppercased())"
+    }
+}
+
+extension ShelfBook {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        pageCount = try values.decodeIfPresent(Int.self, forKey: .pageCount)
+        customTitle = try values.decodeIfPresent(Bool.self, forKey: .customTitle)
+        entryID = try values.decodeIfPresent(UUID.self, forKey: .entryID)
+        // 版本只用于加速封面读取。缺失或损坏时重新核验，不能让整份书单失效。
+        sourceVersion = try? values.decode(LibrarySourceVersion.self, forKey: .sourceVersion)
     }
 }
 
@@ -235,7 +249,8 @@ extension BookLibrary {
         recent.removeAll { $0.id == book.id }
         // 同一份 PDF 删除后再导入时，旧的操作确认不能作用于新记录。
         recent.insert(ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount,
-                                customTitle: previous?.customTitle, entryID: previous?.entryID ?? UUID()), at: 0)
+                                customTitle: previous?.customTitle, entryID: previous?.entryID ?? UUID(),
+                                sourceVersion: LibrarySourceVersion(book.url)), at: 0)
         try saveShelf(recent, currentID: book.id, groups: groups)
         return book
     }

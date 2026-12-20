@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-20 20:54（Asia/Shanghai）
+最后更新：2026-12-20 21:00（Asia/Shanghai）
 更新者：Codex
 当前分支：`codex/reader-next`（每次接手时重新核对）
 
@@ -18,6 +18,7 @@
 
 ## 已完成
 
+- 2026-12-20 21:00 接入[书库封面读取与缓存](ios/VibeReading/Books/LibraryCover.swift)。正常改名、换组复用图像，删书清理对应缓存。旧版和副本变化时先核验内容身份，渲染完成再核对来源。修正单条封面版本信息损坏影响书名、分组与续读的问题。封面 16 项，Mac 全套 92/92 通过，无签名通用 iPad 测试包编译通过。视图切换待接入。
 - 2026-12-20 20:54 开始[书库封面与视图切换](docs/superpowers/plans/2026-12-20-library-covers.md)。完成[PDF 首页缩略图](ios/VibeReading/Books/LibraryCover.swift)，独立串行绘制，按裁剪框和旋转角等比缩放。用自制 PDF 复现并修正小页面露出裁剪框外内容的问题。新增 8 项 Mac 测试，全套 84/84 通过。书库缓存和两种视图待接入。
 - 2026-12-20 19:53 完成[书名搜索与分组独立审查和回归](docs/superpowers/plans/2026-12-20-library-search-groups.md#审查与回归记录)。修正粘贴组名首尾的隐形字符绕过重名检查、损坏书单残留归属在重导时重新生效的问题。仅在当前工作树本地提交。
 - 2026-12-20 19:45 在[书库](ios/VibeReading/App/LibraryView.swift)接入按显示书名搜索、分组切换和[分组管理](ios/VibeReading/App/LibraryGroupEditor.swift)。可从书旁设置多个分组，也能搜索并批量勾选组内书籍。删组需确认，书籍和笔记保留。临时新组取消勾选后不会写入。同步[使用说明](README.md#本机-pdf-书库)和[产品规格](docs/product/mvp-v0.3.md#本机-pdf-书库2026-12-20-确认)。独立审查待完成。
