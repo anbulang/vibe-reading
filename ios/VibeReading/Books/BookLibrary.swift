@@ -30,7 +30,7 @@ struct BookRecord<Value: Sendable>: Sendable {
 struct Book: Sendable, Identifiable {
     let id: String
     let url: URL
-    let title: String
+    var title: String
     let automaticChapters: [Chapter]
     let pageCount: Int
     var chapters: [Chapter]
@@ -121,16 +121,14 @@ actor BookLibrary {
             let saved = try await BookRecord(for: id, load: loadRecord)
             let book = try existingBook(id: id, title: knownTitle(for: id) ?? "")
             let record = try saved.checked(for: book, allowReadOnly: allowReadOnly)
-            try makeCurrent(book)
-            return (book, record)
+            return (try makeCurrent(book), record)
         case .file(let url):
             let temp = root.appendingPathComponent(UUID().uuidString + ".pdf")
             defer { try? fm.removeItem(at: temp) }
             let book = try stageImport(from: url, at: temp)
             let saved = try await BookRecord(for: book.id, load: loadRecord)
             let record = try saved.checked(for: book, allowReadOnly: allowReadOnly)
-            try install(book, from: temp)
-            return (book, record)
+            return (try install(book, from: temp), record)
         }
     }
 
@@ -152,7 +150,7 @@ actor BookLibrary {
         return try inspect(temp, path: destination, id: id, title: title)
     }
 
-    private func install(_ book: Book, from temp: URL) throws {
+    private func install(_ book: Book, from temp: URL) throws -> Book {
         try Task.checkCancellation()
         let folder = try checkedFolder(for: book.id)
         let destination = book.url
@@ -164,7 +162,7 @@ actor BookLibrary {
             _ = try fm.replaceItemAt(destination, withItemAt: temp)
         }
         do {
-            try makeCurrent(book)
+            return try makeCurrent(book)
         } catch {
             // 旧书扫描会发现留在目录里的副本。只撤回这次新放入的文件，保留原有书籍和批注。
             if installing { try? fm.removeItem(at: destination) }

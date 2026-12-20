@@ -2,8 +2,17 @@ import PDFKit
 
 struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     let id: String
-    let title: String
+    var title: String
     let pageCount: Int?
+    var customTitle: Bool?
+    var entryID: UUID?
+
+    func newTitle(_ input: String) -> String? {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value != title, !value.contains(where: \.isNewline),
+              !value.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+        return value
+    }
 
     /// 同名文件可能连页码也相同。短标识只用于列表，切书和重新排序不会改写原书名。
     static func distinguishingCodes(for books: [ShelfBook]) -> [String: String] {
@@ -43,10 +52,21 @@ enum ShelfProgress: Equatable, Sendable {
     case unavailable
 }
 
-// 旧版只认识 id 和 title。最近打开顺序与当前书共用一次原子替换，不另存易过期的页码。
+enum LibraryEditError: LocalizedError {
+    case invalidTitle, stale
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidTitle: "请输入与原名不同的单行书名。"
+        case .stale: "这本书已发生变化，请重新打开书库再试。"
+        }
+    }
+}
+
+// 旧版只认识 id 和 title。删除当前书后可保留最近顺序而不指定正在读的书。
 private struct LibraryIndex: Codable {
-    let id: String
-    let title: String
+    let id: String?
+    let title: String?
     let recent: [ShelfBook]?
 }
 
@@ -88,15 +108,20 @@ extension BookLibrary {
     }
 
     private func decodeIndex(_ data: Data) throws -> LibraryIndex {
-        guard let index = try? JSONDecoder().decode(LibraryIndex.self, from: data),
-              Self.validBookID(index.id) else { throw LibraryError.damaged }
+        let index = try JSONDecoder().decode(LibraryIndex.self, from: data)
+        if let id = index.id {
+            guard Self.validBookID(id), index.title != nil else { throw LibraryError.damaged }
+        } else {
+            guard index.title == nil, index.recent != nil else { throw LibraryError.damaged }
+        }
         return index
     }
 
     func currentReference() throws -> (id: String, title: String)? {
         guard let data = try AtomicFiles.read(currentURL, in: root) else { return nil }
         let index = try decodeIndex(data)
-        return (index.id, index.title)
+        guard let id = index.id, let title = index.title else { return nil }
+        return (id, title)
     }
 
     func knownTitle(for id: String) throws -> String? {
@@ -121,28 +146,56 @@ extension BookLibrary {
         var books = (index.recent ?? []).filter {
             Self.validBookID($0.id) && !$0.title.isEmpty && seen.insert($0.id).inserted
         }
-        if books.first?.id != index.id {
-            books.removeAll { $0.id == index.id }
-            books.insert(legacyBook(id: index.id, title: index.title), at: 0)
+        if let id = index.id, books.first?.id != id {
+            books.removeAll { $0.id == id }
+            books.insert(legacyBook(id: id, title: index.title), at: 0)
         }
         return books
     }
 
-    func makeCurrent(_ book: Book) throws {
-        var recent = [ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount)]
-        if let data = try AtomicFiles.read(currentURL, in: root) {
-            if let index = try? decodeIndex(data) {
-                recent += indexedBooks(index).filter { $0.id != book.id }
-            } else {
-                // 只有在读者成功选择另一本书时才修复损坏的指针，保留原始数据。
-                let backup = root.appendingPathComponent("current-\(UUID().uuidString).json")
-                try AtomicFiles.write(data, to: backup)
-            }
-        }
-        let index = LibraryIndex(id: book.id, title: book.title, recent: recent)
+    private func indexForUpdate() throws -> LibraryIndex? {
+        guard let data = try AtomicFiles.read(currentURL, in: root) else { return nil }
+        if let index = try? decodeIndex(data) { return index }
+        // 修复损坏的指针之前保留原始数据。
+        let backup = root.appendingPathComponent("current-\(UUID().uuidString).json")
+        try AtomicFiles.write(data, to: backup)
+        return nil
+    }
+
+    func saveShelf(_ books: [ShelfBook], currentID: String?) throws {
+        let active = currentID.flatMap { id in books.first { $0.id == id } }
+        let index = LibraryIndex(id: active?.id, title: active?.title, recent: books)
         let data = try JSONEncoder().encode(index)
         try Task.checkCancellation()
         try writeCurrent(data, currentURL)
+    }
+
+    func editableShelf(for item: ShelfBook) throws -> (books: [ShelfBook], offset: Int, currentID: String?) {
+        let books = try shelf()
+        guard Self.validBookID(item.id), let offset = books.firstIndex(of: item) else { throw LibraryEditError.stale }
+        return (books, offset, try indexForUpdate()?.id)
+    }
+
+    func rename(_ item: ShelfBook, to title: String) throws -> [ShelfBook] {
+        guard let name = item.newTitle(title) else { throw LibraryEditError.invalidTitle }
+        var state = try editableShelf(for: item)
+        state.books[state.offset].title = name
+        state.books[state.offset].customTitle = true
+        try saveShelf(state.books, currentID: state.currentID)
+        return state.books
+    }
+
+    func makeCurrent(_ candidate: Book) throws -> Book {
+        var book = candidate
+        var recent = try indexForUpdate().map(indexedBooks) ?? []
+        let previous = recent.first { $0.id == book.id }
+        if let previous, previous.customTitle == true { book.title = previous.title }
+        recent.removeAll { $0.id == book.id }
+        // 同一份 PDF 删除后再导入时，旧的操作确认不能作用于新记录。
+        recent.insert(ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount,
+                                customTitle: previous?.customTitle, entryID: previous?.entryID ?? UUID()), at: 0)
+        try saveShelf(recent, currentID: book.id)
+        return book
     }
 
     func shelf() throws -> [ShelfBook] {
