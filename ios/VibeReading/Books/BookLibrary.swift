@@ -53,18 +53,18 @@ enum LibraryError: LocalizedError {
 
 actor BookLibrary {
     static let defaultRoot = URL.applicationSupportDirectory.appending(path: "Books", directoryHint: .isDirectory)
-    private struct Current: Codable {
-        let id: String
-        let title: String
-    }
     private let fm = FileManager.default
     let root: URL
-    let writeChapters: @Sendable (Data, URL) throws -> Void
-    init(root: URL = defaultRoot, writeChapters: @escaping @Sendable (Data, URL) throws -> Void = AtomicFiles.write) {
+    typealias Write = @Sendable (Data, URL) throws -> Void
+    let writeChapters: Write
+    let writeCurrent: Write
+
+    init(root: URL = defaultRoot, writeCurrent: @escaping Write = AtomicFiles.write,
+         writeChapters: @escaping Write = AtomicFiles.write) {
         self.root = root
+        self.writeCurrent = writeCurrent
         self.writeChapters = writeChapters
     }
-    private var currentURL: URL { root.appendingPathComponent("current.json") }
 
     func importPDF(from url: URL) async throws -> Book {
         try Task.checkCancellation()
@@ -78,10 +78,10 @@ actor BookLibrary {
         defer { try? fm.removeItem(at: temp) }
         try copyCoordinated(url, to: temp)
         let id = try digest(temp)
-        let current = Current(id: id, title: url.deletingPathExtension().lastPathComponent)
+        let title = url.deletingPathExtension().lastPathComponent
         let folder = root.appendingPathComponent(id)
         let destination = folder.appendingPathComponent("source.pdf")
-        let book = try inspect(temp, path: destination, reference: current)
+        let book = try inspect(temp, path: destination, id: id, title: title)
         try Task.checkCancellation()
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         if fm.fileExists(atPath: destination.path) {
@@ -92,35 +92,22 @@ actor BookLibrary {
             try fm.moveItem(at: temp, to: destination)
         }
         try Task.checkCancellation()
-        try JSONEncoder().encode(current).write(to: currentURL, options: .atomic)
+        try makeCurrent(book)
         return book
-    }
-
-    private func currentReference() throws -> Current? {
-        guard let data = try AtomicFiles.read(currentURL) else { return nil }
-        let ref = try JSONDecoder().decode(Current.self, from: data)
-        guard ref.id.count == 64, ref.id.allSatisfy(\.isHexDigit) else { throw LibraryError.damaged }
-        return ref
-    }
-
-    func isCurrent(_ book: Book) throws -> Bool {
-        guard try currentReference()?.id == book.id else { return false }
-        let file = root.appendingPathComponent(book.id).appendingPathComponent("source.pdf")
-        return book.url == file && fm.fileExists(atPath: file.path)
     }
 
     func current() async throws -> Book? {
         guard let ref = try currentReference() else { return nil }
-        let file = root.appendingPathComponent(ref.id).appendingPathComponent("source.pdf")
+        let file = try localSource(for: ref.id)
         guard try digest(file) == ref.id else { throw LibraryError.damaged }
-        return try inspect(file, path: file, reference: ref)
+        return try inspect(file, path: file, id: ref.id, title: ref.title)
     }
 
-    private func inspect(_ file: URL, path: URL, reference: Current) throws -> Book {
+    private func inspect(_ file: URL, path: URL, id: String, title: String) throws -> Book {
         guard let doc = PDFDocument(url: file) else { throw LibraryError.unreadable }
         guard !doc.isEncrypted, !doc.isLocked, doc.allowsCopying else { throw LibraryError.protected }
         guard doc.pageCount > 0, doc.page(at: 0) != nil else { throw LibraryError.unreadable }
-        let book = Book(id: reference.id, url: path, title: reference.title,
+        let book = Book(id: id, url: path, title: ShelfBook.displayTitle(title, document: doc, id: id),
                         chapters: ChapterIndex.chapters(in: doc), pageCount: doc.pageCount)
         return restoringChapters(in: book)
     }
