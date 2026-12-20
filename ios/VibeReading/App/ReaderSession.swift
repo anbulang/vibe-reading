@@ -212,8 +212,14 @@ final class ReaderSession {
     }
 
     func deleteBook(_ confirmed: ShelfBook) async throws -> BookDeletion {
+        try await deleteBooks([confirmed])
+    }
+
+    func deleteBooks(_ confirmed: [ShelfBook]) async throws -> BookDeletion {
         guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
-        let current = book?.id == confirmed.id
+        let ids = Set(confirmed.map(\.id))
+        guard !ids.isEmpty, ids.count == confirmed.count else { throw LibraryEditError.stale }
+        let current = book.map { ids.contains($0.id) } ?? false
         if current { controller?.captureState() }
         busy = true
         defer {
@@ -232,13 +238,13 @@ final class ReaderSession {
         } else {
             await ink.flush()
         }
-        try ink.beginRemoval(of: confirmed.id, closingReader: current)
+        try ink.beginRemoval(of: ids, closingReader: current)
         var deleted = false
         defer { ink.endRemoval(deleted: deleted) }
-        guard try await !store.hasPending(for: confirmed.id) else { throw LibraryError.unsaved }
+        guard try await !store.hasPending(for: ids) else { throw LibraryError.unsaved }
         let result = try await library.delete(confirmed)
         deleted = true
-        controller?.overlays.discardOverlays(for: confirmed.id)
+        for id in ids { controller?.overlays.discardOverlays(for: id) }
         if current {
             controller?.selection.cancel()
             controller = nil

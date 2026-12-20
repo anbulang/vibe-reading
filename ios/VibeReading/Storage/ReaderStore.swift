@@ -19,6 +19,11 @@ actor ReaderStore {
         return pending.keys.contains { $0.pathComponents.starts(with: directory.pathComponents) }
     }
 
+    func hasPending(for bookIDs: Set<String>) throws -> Bool {
+        guard !pending.isEmpty else { return false }
+        return try bookIDs.contains { try hasPending(for: $0) }
+    }
+
     init(root: URL, write: @escaping Write = AtomicFiles.write) {
         self.root = root
         self.write = write

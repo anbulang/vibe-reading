@@ -4,6 +4,90 @@ import XCTest
 
 @MainActor
 final class LibraryManagementSessionTests: LibraryTestCase {
+    func testBatchDeleteOthersPreservesLiveDocumentDraftAndResumeTarget() async throws {
+        let session = ReaderSession(root: root)
+        try await session.open(.file(sample("甲", pages: 2)))
+        try await session.open(.file(sample("乙", pages: 3)))
+        let reader = try await testReader(in: folder, pages: 5, session: session)
+        defer { reader.stop() }
+        let current = try XCTUnwrap(session.book)
+        let document = try XCTUnwrap(reader.pdf.document)
+        let id = try XCTUnwrap(session.apply(.mark(.blue), to: CardSample.anchor(page: 0, book: current.id)))
+        session.openExplanation(cardID: id)
+        session.setDraft("未发送的追问", cardID: id)
+        let before = try await session.library.shelf()
+        let result = try await session.deleteBooks(Array(before.dropFirst()))
+        XCTAssertEqual(result.books.map(\.id), [current.id])
+        XCTAssertEqual(session.book?.id, current.id)
+        XCTAssertTrue(reader.pdf.document === document)
+        XCTAssertEqual(session.activeCardID, id)
+        XCTAssertEqual(session.record.cards[id]?.conversation.draft, "未发送的追问")
+        await session.flush()
+        let resumed = ReaderSession(root: root)
+        await resumed.restore()
+        XCTAssertEqual(resumed.book?.id, current.id)
+        XCTAssertEqual(resumed.record.cards[id]?.conversation.draft, "未发送的追问")
+    }
+
+    func testBatchIncludingReaderWaitsForLastStrokeAndDiscardsOnlyConfirmedCanvases() async throws {
+        let session = ReaderSession(root: root)
+        try await session.open(.file(sample("保留", pages: 5)))
+        let keep = try XCTUnwrap(session.book)
+        let files = try [sample("甲", pages: 2), sample("乙", pages: 3)]
+        try await session.open(.file(files[0]))
+        let a = PageKey(bookID: try XCTUnwrap(session.book?.id), index: 0)
+        let ta = session.ink.attach(a)
+        session.ink.notePencil(a, token: ta, awaiting: true)
+        try await session.open(.file(files[1]))
+        let b = PageKey(bookID: try XCTUnwrap(session.book?.id), index: 0)
+        let tb = session.ink.attach(b)
+        let books = try await session.library.shelf()
+        let batch = Array(books.prefix(2))
+        do { _ = try await session.deleteBooks(batch); XCTFail("末笔未完成不允许删除任何一本") }
+        catch LibraryEditError.pendingInk { }
+        let intact = try await session.library.shelf()
+        XCTAssertEqual(intact, books)
+        XCTAssertEqual(session.book?.id, b.bookID)
+        XCTAssertTrue(session.ink.accept(DrawingSample.make(1), for: a, token: ta))
+        session.ink.notePencil(a, token: ta, awaiting: false)
+        XCTAssertTrue(session.ink.accept(DrawingSample.make(1), for: b, token: tb))
+        let result = try await session.deleteBooks(batch)
+        XCTAssertEqual(result.books.map(\.id), [keep.id])
+        XCTAssertNil(session.book)
+        XCTAssertNil(session.ink.snapshot(a))
+        XCTAssertNil(session.ink.snapshot(b))
+        await session.restore()
+        XCTAssertNil(session.book)
+        try await session.open(.file(files[0]))
+        XCTAssertFalse(session.ink.accept(DrawingSample.make(2), for: a, token: ta))
+        XCTAssertFalse(session.ink.accept(DrawingSample.make(2), for: b, token: tb))
+        let saved = try await session.store.loadInk(a)
+        XCTAssertNil(saved)
+    }
+
+    func testStaleBatchDoesNotRevokeCurrentInkOrLoseDraft() async throws {
+        let session = ReaderSession(root: root)
+        try await session.open(.file(sample("甲", pages: 3)))
+        try await session.open(.file(sample("乙", pages: 4)))
+        let current = try XCTUnwrap(session.book)
+        let page = PageKey(bookID: current.id, index: 0)
+        let token = session.ink.attach(page)
+        let id = try XCTUnwrap(session.apply(.mark(.blue), to: CardSample.anchor(page: 0, book: current.id)))
+        session.openExplanation(cardID: id)
+        session.setDraft("保留", cardID: id)
+        let books = try await session.library.shelf()
+        let updated = try await session.renameBook(books[1], to: "已改名")
+        do { _ = try await session.deleteBooks(books); XCTFail("整批需要重新确认") }
+        catch LibraryEditError.stale { }
+        let latest = try await session.library.shelf()
+        XCTAssertEqual(latest, updated)
+        XCTAssertFalse(session.busy)
+        XCTAssertEqual(session.book?.id, current.id)
+        XCTAssertEqual(session.record.cards[id]?.conversation.draft, "保留")
+        XCTAssertTrue(session.ink.accept(DrawingSample.make(1), for: page, token: token))
+        await session.flush()
+    }
+
     func testPinAndSortingKeepCurrentDocumentAndDraftAfterStaleAction() async throws {
         let session = ReaderSession(root: root)
         try await session.open(.file(sample("另一册", pages: 3)))

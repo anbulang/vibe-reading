@@ -42,10 +42,10 @@
 
 **接口**　`InkSession.beginRemoval(of: Set<String>, closingReader: Bool)` 与 `ReaderStore.hasPending(for: Set<String>)` 检查整批。由 `ReaderSession.deleteBooks(_ confirmed: [ShelfBook]) async throws -> BookDeletion` 调用第 1 步。
 
-- [ ] 添加 `testBatchRemovalProtectsEverySelectedTokenAndReleasesOnFailure`，验证失败后恢复接收笔迹、成功后拒收所有目标的旧令牌。另测末笔、待保存记录、草稿、当前书及重导。
-- [ ] 运行 `swift test --package-path ios --disable-swift-testing --filter LibraryStorageTests`，确认缺少批量接口。会话测试仅编译。
-- [ ] 共用单书保护和清场逻辑，整批成功后才清除对应画布。未选当前书时保持阅读现场和未发送草稿。
-- [ ] Mac 全套零失败，按下方命令编译通用 Debug 测试包，更新交接并按路径提交。
+- [x] 添加 `testBatchRemovalProtectsEverySelectedTokenAndReleasesOnFailure`，验证失败后恢复接收笔迹、成功后拒收所有目标的旧令牌。另测末笔、待保存记录、草稿、当前书及重导。
+- [x] 运行 `swift test --package-path ios --disable-swift-testing --filter LibraryStorageTests`，确认缺少批量接口。会话测试仅编译。
+- [x] 共用单书保护和清场逻辑，整批成功后才清除对应画布。未选当前书时保持阅读现场和未发送草稿。
+- [x] Mac 全套零失败，按下方命令编译通用 Debug 测试包，更新交接并按路径提交。
 
 ### Task 3 · 多选与分组保存
 

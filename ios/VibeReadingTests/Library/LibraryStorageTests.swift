@@ -3,6 +3,70 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryStorageTests: LibraryTestCase {
+    func testBatchRemovalProtectsEverySelectedTokenAndReleasesOnFailure() throws {
+        let ink = InkSession()
+        let a = PageKey(bookID: "甲", index: 1)
+        let b = PageKey(bookID: "乙", index: 0)
+        let c = PageKey(bookID: "保留", index: 1)
+        let first = ink.attach(a)
+        let second = ink.attach(b)
+        let other = ink.attach(c)
+        let page = InkPage(revision: 1, geometry: .init(canvasToPage: .identity,
+                           crop: CGRect(x: 0, y: 0, width: 360, height: 480), rotation: 0),
+                           drawingData: PKDrawing().dataRepresentation())
+        try ink.beginRemoval(of: ["甲", "乙"], closingReader: false)
+        XCTAssertFalse(ink.accept(page, for: a, token: first))
+        XCTAssertFalse(ink.accept(page, for: b, token: second))
+        XCTAssertTrue(ink.accept(page, for: c, token: other))
+        ink.endRemoval(deleted: false)
+        XCTAssertTrue(ink.accept(page, for: a, token: first))
+        XCTAssertTrue(ink.accept(page, for: b, token: second))
+        try ink.beginRemoval(of: ["乙", "甲"], closingReader: false)
+        let late = PageKey(bookID: "乙", index: 1)
+        let lateToken = ink.attach(late)
+        ink.endRemoval(deleted: true)
+        XCTAssertNil(ink.snapshot(a))
+        XCTAssertNil(ink.snapshot(b))
+        XCTAssertNotNil(ink.snapshot(c))
+        let next = InkPage(revision: 2, geometry: page.geometry, drawingData: page.drawingData)
+        XCTAssertFalse(ink.accept(next, for: a, token: first))
+        XCTAssertFalse(ink.accept(next, for: b, token: second))
+        XCTAssertFalse(ink.accept(next, for: late, token: lateToken))
+        XCTAssertTrue(ink.accept(next, for: c, token: other))
+    }
+
+    func testAnyLastStrokeBlocksItsBatchButNotUnrelatedRemoval() throws {
+        let ink = InkSession()
+        let page = PageKey(bookID: "乙", index: 0)
+        let token = ink.attach(page)
+        ink.notePencil(page, token: token, awaiting: true)
+        for ids: Set<String> in [["甲", "乙"], ["乙", "丙"]] {
+            do { try ink.beginRemoval(of: ids, closingReader: false); XCTFail("仍有笔迹时不能删整批") }
+            catch LibraryEditError.pendingInk { }
+        }
+        try ink.beginRemoval(of: ["甲", "丙"], closingReader: false)
+        ink.endRemoval(deleted: true)
+        do { try ink.beginRemoval(of: ["甲", "丙"], closingReader: true); XCTFail("关闭阅读器须等待其他书末笔") }
+        catch LibraryEditError.pendingInk { }
+        ink.notePencil(page, token: token, awaiting: false)
+        try ink.beginRemoval(of: ["甲", "乙"], closingReader: true)
+        ink.endRemoval(deleted: true)
+    }
+
+    func testPendingRecordBlocksOnlyBatchesContainingItsBook() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("未写入", pages: 4))
+        let store = ReaderStore(root: root, write: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        var record = ReaderRecord()
+        record.revision = 1
+        do { _ = try await store.saveRecord(record, for: book.id); XCTFail("存档应进入重试队列") }
+        catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        let affected = try await store.hasPending(for: ["其他", book.id])
+        let unrelated = try await store.hasPending(for: ["其他", String(book.id.prefix(6))])
+        XCTAssertTrue(affected)
+        XCTAssertFalse(unrelated)
+    }
+
     func testSaveAndRetryCannotRecreateBookWhileRollbackIsPending() async throws {
         let library = BookLibrary(root: root)
         let book = try await library.importPDF(from: sample("等待恢复", pages: 3))
