@@ -56,6 +56,7 @@ enum LibraryGroupEdit: Sendable {
     case delete(UUID)
     case books(UUID, Set<String>)
     case membership(String, Set<UUID>, adding: [LibraryGroup] = [])
+    case batch(LibraryGroupBatch)
 }
 
 enum LibraryGroupError: LocalizedError {
@@ -114,6 +115,16 @@ struct LibraryCatalog: Sendable, Equatable {
             guard let offset = groups.firstIndex(where: { $0.id == id }) else { throw LibraryGroupError.stale }
             return offset
         }
+        // 新组先留在草稿中，取消后不落盘。单本和批量归类共用同一校验。
+        func createDrafts(_ additions: [LibraryGroup], selected: Set<UUID>) throws {
+            for var group in additions where selected.contains(group.id) {
+                guard group.bookIDs.isEmpty, !updated.contains(where: { $0.id == group.id }) else {
+                    throw LibraryGroupError.stale
+                }
+                group.name = try LibraryGroup.checkedName(group.name, in: updated)
+                updated.append(group)
+            }
+        }
         switch edit {
         case .create(let input):
             updated.append(LibraryGroup(name: try LibraryGroup.checkedName(input, in: groups)))
@@ -127,20 +138,27 @@ struct LibraryCatalog: Sendable, Equatable {
             updated[try index(id)].bookIDs = ids
         case .membership(let bookID, let selected, let additions):
             guard books.contains(where: { $0.id == bookID }) else { throw LibraryGroupError.stale }
-            // 在书旁新建的组仍是草稿，保存前取消了勾选就不创建。
-            for var group in additions where selected.contains(group.id) {
-                guard group.bookIDs.isEmpty, !updated.contains(where: { $0.id == group.id }) else {
-                    throw LibraryGroupError.stale
-                }
-                group.name = try LibraryGroup.checkedName(group.name, in: updated)
-                updated.append(group)
-            }
+            try createDrafts(additions, selected: selected)
             guard selected.isSubset(of: Set(updated.map(\.id))) else { throw LibraryGroupError.stale }
             for offset in updated.indices {
                 if selected.contains(updated[offset].id) {
                     updated[offset].bookIDs.insert(bookID)
                 } else {
                     updated[offset].bookIDs.remove(bookID)
+                }
+            }
+        case .batch(let batch):
+            guard !batch.bookIDs.isEmpty, batch.bookIDs.isSubset(of: Set(books.map(\.id))) else {
+                throw LibraryGroupError.stale
+            }
+            let joined = Set(batch.changes.compactMap { $0.value == .join ? $0.key : nil })
+            try createDrafts(batch.additions, selected: joined)
+            guard Set(batch.changes.keys).isSubset(of: Set(updated.map(\.id))) else { throw LibraryGroupError.stale }
+            for offset in updated.indices {
+                switch batch.changes[updated[offset].id] ?? .keep {
+                case .join: updated[offset].bookIDs.formUnion(batch.bookIDs)
+                case .leave: updated[offset].bookIDs.subtract(batch.bookIDs)
+                case .keep: continue
                 }
             }
         }

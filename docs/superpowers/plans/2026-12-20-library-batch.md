@@ -53,10 +53,10 @@
 
 **接口**　`LibrarySelection` 按身份切换单本和当前结果，解析隐藏数量和供核对的书目。`LibraryGroupEdit.batch` 将所选书和分组改动交给 `LibraryCatalog.applying(_:)`，沿用 `BookLibrary.updateGroups(_:from:)`。
 
-- [ ] 写 `testSelectAllOnlyChangesMatchesAndRetainsHiddenBooks`，断言跨搜索和切组的勾选数量、同名短标识、核对顺序及空结果。另测部分归属、未选书、草稿新组、过期与磁盘写失败。
-- [ ] 运行 `swift test --package-path ios --disable-swift-testing --filter LibraryBatchTests`，确认缺少多选和批量分组能力。
-- [ ] 实现选择集合与分组改动。加入采用并集，移出采用差集，未改动的组不写入新成员。
-- [ ] Mac 全套零失败，更新交接并按路径提交。
+- [x] 写 `testSelectAllOnlyChangesMatchesAndRetainsHiddenBooks`，断言跨搜索和切组的勾选数量、同名短标识、核对顺序及空结果。另测部分归属、未选书、草稿新组、过期与磁盘写失败。
+- [x] 运行 `swift test --package-path ios --disable-swift-testing --filter LibraryBatchTests`，确认缺少多选和批量分组能力。
+- [x] 实现选择集合与分组改动。加入采用并集，移出采用差集，未改动的组不写入新成员。
+- [x] Mac 全套零失败，更新交接并按路径提交。
 
 ### Task 4 · 界面接入与交付
 

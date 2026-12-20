@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-20 22:41（Asia/Shanghai）
+最后更新：2026-12-20 22:45（Asia/Shanghai）
 更新者：Codex
 当前分支：`codex/reader-next`（每次接手时重新核对）
 
@@ -18,6 +18,7 @@
 
 ## 已完成
 
+- 2026-12-20 22:45 完成按书籍身份记录的[跨筛选多选及确认清单](ios/VibeReading/Books/LibraryBatch.swift)和[批量分组](ios/VibeReading/Books/LibraryGroups.swift)。全选仅影响当前结果，保留隐藏勾选和未编辑组内各书的差异。新组、加入与移出一起保存。新增 7 条[回归](ios/VibeReadingTests/Library/LibraryBatchTests.swift)，Mac 136/136 通过。界面待接入。
 - 2026-12-20 22:41 完成[阅读会话](ios/VibeReading/App/ReaderSession.swift)和[笔迹队列](ios/VibeReading/Ink/InkSession.swift)的批量删除保护。整批等待待删书的末笔，包含正在读的书时也等待前一本的笔迹。失败后保留原令牌，提交后清理对应画布。Mac 129/129 通过，新增 3 条会话用例仅编译。
 - 2026-12-20 22:38 开始[书库多选和批量管理](docs/superpowers/plans/2026-12-20-library-batch.md)，按机主选择保留未操作的分组归属。完成[整批删除与恢复](ios/VibeReading/Books/LibraryDeletion.swift)，核对所有书目和路径后一次提交，旧单书删除也共用此流程。新增 9 条[独立测试](ios/VibeReadingTests/Library/LibraryBatchDeletionTests.swift)，Mac 126/126 通过。会话、分组和界面待接入。
 - 2026-12-20 22:10 完成[书库置顶和排序独立审查](docs/superpowers/plans/2026-12-20-library-pinning-sorting.md#审查与回归记录)。修正旧书目录丢失后重导误记新时间，以及纠正当前书在列表中的位置时丢失置顶、改名和身份的问题。新增 3 条[回归测试](ios/VibeReadingTests/Library/LibraryPinningTests.swift)均先复现再通过。仅在当前本地分支提交，未合并、未推送。
@@ -111,7 +112,7 @@
 
 ## 下一步
 
-**书库多选和批量管理。** 按[实施计划](docs/superpowers/plans/2026-12-20-library-batch.md)接入分组和多选确认页。iPad 继续留给手写走查，仅在 Mac 跑临时样书的独立逻辑测试，通用 iPad 应用和测试包只编译。
+**书库多选和批量管理。** 按[实施计划](docs/superpowers/plans/2026-12-20-library-batch.md)接入多选、分组和确认删除界面。iPad 继续留给手写走查，仅在 Mac 跑临时样书的独立逻辑测试，通用 iPad 应用和测试包只编译。
 
 **书库置顶与排序。** iPad 保留给手写走查。待机主允许后按[置顶与排序走查](docs/superpowers/plans/2026-12-20-library-pinning-sorting.md#真机走查未执行)在隔离书库验证多本置顶、正反排序、搜索分组、重启、当前书和草稿，检查大字号、窄窗口和旁白。
 
