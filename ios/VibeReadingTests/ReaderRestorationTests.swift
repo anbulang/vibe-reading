@@ -78,6 +78,44 @@ final class ReaderRestorationTests: XCTestCase {
         XCTAssertEqual(session.toast, "已存入本章卡片")
     }
 
+    func testDeletingFirstCardImmediatelyClearsConflictingSaveFeedback() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let anchor = CardSample.anchor(page: 0, book: try XCTUnwrap(session.book?.id))
+        let id = try XCTUnwrap(session.apply(.mark(.yellow), to: anchor))
+        await session.flush()
+        XCTAssertEqual(session.toast, "已存入本章卡片")
+        session.deleteCard(id)
+        XCTAssertNotNil(session.removals.last)
+        XCTAssertNil(session.toast)
+        session.undoRemoval()
+        await session.flush()
+        XCTAssertNotNil(session.record.cards[id])
+        XCTAssertNil(session.toast)
+    }
+
+    func testDelayedFirstMarkHintDoesNotReappearWhenRemarkingExistingCard() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        session.notice("请核对原文")
+        let book = try XCTUnwrap(session.book?.id)
+        let id = try XCTUnwrap(session.apply(.mark(.yellow), to: CardSample.anchor(page: 0, book: book)))
+        session.editCard(id, title: "保留内容", note: "")
+        await session.flush()
+        session.removeHighlight(id)
+        await session.flush()
+        XCTAssertEqual(session.toast, "请核对原文")
+        session.toast = nil
+        session.remark(id)
+        await session.flush()
+        XCTAssertNil(session.toast)
+        session.apply(.mark(.yellow), to: CardSample.anchor(at: 72, page: 0, book: book))
+        await session.flush()
+        XCTAssertEqual(session.toast, "已存入本章卡片")
+    }
+
     func testFirstSaveHintsRemainDismissedAcrossSessionsInOneLibrary() async throws {
         let suite = "reader.test." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

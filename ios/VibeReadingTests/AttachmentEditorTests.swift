@@ -346,6 +346,58 @@ final class AttachmentEditorTests: XCTestCase {
         XCTAssertTrue(try PKDrawing(data: XCTUnwrap(ink?.drawingData)).strokes.isEmpty)
     }
 
+    func testPreviewLocksThroughRetryAndOnlyReplacesTheConfirmedAttachment() async throws {
+        let fail = root.appending(path: "fail")
+        let retrying = root.appending(path: "retrying")
+        let release = DispatchSemaphore(value: 0)
+        let session = ReaderSession(root: root.appending(path: "Books")) { data, url in
+            if url.pathExtension == "plist" {
+                if FileManager.default.fileExists(atPath: fail.path) { throw CocoaError(.fileWriteOutOfSpace) }
+                try Data().write(to: retrying)
+                guard release.wait(timeout: .now() + 5) == .success else { throw CocoaError(.fileWriteUnknown) }
+            }
+            try AtomicFiles.write(data, to: url)
+        }
+        let reader = try await testReader(in: root, session: session)
+        defer { release.signal(); reader.stop() }
+        let a = try mark("The targets", on: 0, in: reader)
+        let b = try mark("window moves", on: 0, in: reader)
+        let oldA = try LassoSample.attachment(45, book: XCTUnwrap(reader.bookID))
+        let oldB = try LassoSample.attachment(70, book: XCTUnwrap(reader.bookID))
+        session.record.cards.update(a) { $0.attachments = [oldA] }
+        session.record.cards.update(b) { $0.attachments = [oldB] }
+        session.changed(immediate: true)
+        try Data().write(to: fail)
+        let token = session.ink.attach(oldA.page)
+        XCTAssertTrue(session.ink.accept(DrawingSample.make(1), for: oldA.page, token: token))
+        await session.flush()
+        XCTAssertTrue(session.saveFailed)
+        try FileManager.default.removeItem(at: fail)
+        let copy = try preview(on: 0, in: session)
+        let attempt = Task { try await session.commitAttachment(.replace(a, oldA.id, copy)) }
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: retrying.path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: retrying.path))
+        XCTAssertTrue(session.attachmentSaving, "处理之前的保存失败时也要锁定确认的目标")
+        guard session.attachmentSaving else { release.signal(); _ = try? await attempt.value; return }
+        session.cancelAttachment()
+        XCTAssertEqual(session.attachmentPreview, copy)
+        do {
+            try await session.commitAttachment(.replace(b, oldB.id, copy))
+            XCTFail("提交期间不允许再次更换目标")
+        } catch {}
+        release.signal()
+        try await attempt.value
+        XCTAssertFalse(session.saveFailed)
+        XCTAssertFalse(session.attachmentSaving)
+        XCTAssertNil(session.attachmentPreview)
+        XCTAssertEqual(session.record.cards[a]?.attachments.first?.drawingData, copy.drawingData)
+        XCTAssertEqual(session.record.cards[a]?.attachments.first?.id, oldA.id)
+        XCTAssertEqual(session.record.cards[b]?.attachments, [oldB])
+        await session.flush()
+    }
+
     func testFailedReplaceKeepsPreviousValue() async throws {
         let flag = root.appending(path: "fail")
         let session = ReaderSession(root: root.appending(path: "Books"), writer: { data, url in

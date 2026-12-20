@@ -9,6 +9,7 @@ private struct FirstSaveTips {
     private let defaults: UserDefaults?
     private var shown: Set<Tip> = []
     var newCards: Set<UUID> = []
+    private(set) var announcedCard: UUID?
     var inkPages: Set<PageKey> = []
 
     init(defaults: UserDefaults?) {
@@ -30,8 +31,9 @@ private struct FirstSaveTips {
 
     mutating func next(in cards: ChapterCards) -> String? {
         let tip: Tip
-        if newCards.contains(where: { cards[$0]?.displayHighlight != nil }) {
+        if let id = newCards.first(where: { cards[$0]?.displayHighlight != nil }) {
             tip = .card
+            announcedCard = id
             newCards.removeAll()
         } else if !inkPages.isEmpty {
             tip = .ink
@@ -142,9 +144,14 @@ final class ReaderSession {
 
     func clearMissingListPosition(_ id: UUID) {
         guard record.cards[id] == nil else { return }
-        saveTips.newCards.remove(id)
+        discardMarkTip(for: id)
         if record.listPosition?.top == id { record.listPosition = nil }
         if focusedCardID == id { focus(on: nil) }
+    }
+
+    func discardMarkTip(for id: UUID) {
+        saveTips.newCards.remove(id)
+        if saveTips.announcedCard == id, toast == FirstSaveTips.Tip.card.text { toast = nil }
     }
 
     var tools = ToolState()
@@ -354,7 +361,8 @@ final class ReaderSession {
             if succeeded { cancelAttachment() }
             if dirty { enqueueRecord() }
         }
-        await flush()
+        // 首次等待前已锁定预览。重试旧写入期间也不能返回改选或再次提交。
+        if saveFailed { await retry() } else { await flush() }
         guard !saveFailed, self.book?.id == book.id, change.attachment == attachmentPreview else { throw LibraryError.damaged }
         // 刷新原页记录期间可能发生翻页或目标失效，不能沿用预览时的判断。
         if let suggestion {

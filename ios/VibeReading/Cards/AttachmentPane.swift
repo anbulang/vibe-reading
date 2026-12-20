@@ -159,7 +159,6 @@ struct AttachmentPane: View {
     private func save(_ label: String, _ change: AttachmentChange, suggestion: AttachmentTarget? = nil) -> some View {
         Button {
             Task {
-                if session.saveFailed { await session.retry() }
                 do {
                     try await session.commitAttachment(change, suggestion: suggestion)
                     session.notice("手写已保存到卡片")

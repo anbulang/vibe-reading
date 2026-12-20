@@ -159,9 +159,7 @@ struct ConversationPane: View {
 
     private func bubble(_ message: CardConversation.Message) -> some View {
         let reader = message.role == .reader
-        let missing = !reader && message.text == LocalExplanation.missingExcerpt
-        let kept = card.displayHighlight != nil && !session.saveFailed
-        let text = missing ? (kept ? "本段暂无示例，标记已保留" : "本段暂无示例") : message.text
+        let text = card.displayText(for: message, saveFailed: session.saveFailed)
         return HStack(alignment: .top, spacing: 9) {
             if reader { Spacer(minLength: 28) }
             else {

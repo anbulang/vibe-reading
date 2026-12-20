@@ -17,6 +17,23 @@ final class LocalExplanationTests: XCTestCase {
         XCTAssertEqual(followUp, "这个问题暂无模拟解答")
     }
 
+    func testMissingExampleDoesNotClaimADeletedOrUnsavedHighlightIsKept() {
+        let reply = CardConversation.Message(role: .assistant, text: LocalExplanation.missingExcerpt)
+        var card = ReadingCard(id: UUID(), source: .text(CardSample.anchor()))
+        card.conversation.messages = [reply]
+        XCTAssertEqual(card.displayText(for: reply, saveFailed: false), "本段暂无示例，未添加高亮")
+        card.mark(.green)
+        XCTAssertEqual(card.displayText(for: reply, saveFailed: false), "本段暂无示例，标记已保留")
+        XCTAssertEqual(card.displayText(for: reply, saveFailed: true), "本段暂无示例，修改尚未保存")
+        card.highlight = nil
+        card.highlightPreference = .removed
+        XCTAssertEqual(card.displayText(for: reply, saveFailed: false), "本段暂无示例，高亮已去掉")
+        XCTAssertFalse(card.hasExplanation)
+        XCTAssertEqual(card.chat?.messages.first?.text, LocalExplanation.missingExcerpt)
+        let question = CardConversation.Message(role: .reader, text: LocalExplanation.missingExcerpt)
+        XCTAssertEqual(card.displayText(for: question, saveFailed: false), question.text)
+    }
+
     func testUnrelatedFigureNumbersAndRunningNeverGetTokenExamples() async throws {
         for quote in ["Figure 2.130", "Figure 2.13a", "Her running stride was confident.",
                       "Figure 2.13 shows a penguin.", "The targets are shifted by one tokenizer."] {

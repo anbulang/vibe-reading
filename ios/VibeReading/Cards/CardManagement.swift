@@ -157,6 +157,7 @@ extension ReaderSession {
         if record.cards[id] == nil {
             didDelete(card)
         } else {
+            discardMarkTip(for: id)
             removals.push(.highlight(id, card.highlight, card.highlightPreference))
             finishCardChange()
         }
