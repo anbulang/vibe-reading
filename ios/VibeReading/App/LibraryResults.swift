@@ -1,52 +1,119 @@
 import SwiftUI
 
+private extension LibrarySort.Field {
+    var title: String {
+        switch self {
+        case .recent: "最近阅读时间"
+        case .title: "书名"
+        case .imported: "导入时间"
+        }
+    }
+
+    func direction(reversed: Bool) -> String {
+        if self == .title { return reversed ? "降序" : "升序" }
+        return reversed ? "由旧到新" : "由新到旧"
+    }
+}
+
+/// 即使在长书单中也能直接换排序，先选字段，再按需调整方向。
+struct LibrarySortBar: View {
+    @Binding var sort: LibrarySort
+    let searching: Bool
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(LibrarySort.Field.allCases, id: \.self) { field in
+                    let selected = sort.field == field
+                    option(field.title, id: field.rawValue, selected: selected) {
+                        if !selected { sort = LibrarySort(field) }
+                    }
+                }
+                Divider()
+                option(sort.field.direction(reversed: false), id: "forward", selected: !sort.reversed) {
+                    sort.reversed = false
+                }
+                option(sort.field.direction(reversed: true), id: "reverse", selected: sort.reversed) {
+                    sort.reversed = true
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.arrow.down")
+                    ViewThatFits(in: .horizontal) {
+                        Text("\(sort.field.title) · \(direction)").fixedSize(horizontal: true, vertical: false)
+                        Text(sort.field.title).fixedSize(horizontal: true, vertical: false)
+                        Text("排序")
+                    }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .menuOrder(.fixed)
+            .accessibilityLabel("排序，\(sort.field.title)，\(direction)")
+            .accessibilityIdentifier("library.sort")
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                if searching { Text("搜索结果 · \(count) 本").fixedSize(horizontal: true, vertical: false) }
+                Text("\(count) 本")
+            }
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 20)
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private var direction: String { sort.field.direction(reversed: sort.reversed) }
+
+    private func option(_ title: String, id: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if selected { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("library.sort.\(id)")
+    }
+}
+
 /// 两种布局共用书目、可见位置和异步任务。以书籍身份保持切换前的浏览位置。
 struct LibraryResults<Actions: View>: View {
     let books: [ShelfBook]
     let catalog: LibraryCatalog
     let layout: LibraryLayout
-    let searching: Bool
+    @Binding var visibleBook: String?
     let session: ReaderSession
     let open: (ShelfBook) -> Void
     @ViewBuilder let actions: (ShelfBook) -> Actions
     @ScaledMetric(relativeTo: .body) private var minimumWidth: CGFloat = 148
-    @State private var visibleBook: String?
 
     var body: some View {
         GeometryReader { proxy in
             let count = layout.columnCount(width: proxy.size.width - 40, minimum: minimumWidth)
             let column = GridItem(.flexible(minimum: 0), spacing: LibraryLayout.spacing, alignment: .topLeading)
             ScrollView {
-                VStack(spacing: 14) {
-                    HStack {
-                        Text(searching ? "搜索结果" : "最近阅读")
-                        Spacer()
-                        Text("\(books.count) 本").monospacedDigit()
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    LazyVGrid(columns: Array(repeating: column, count: count), spacing: layout == .grid ? 24 : 8) {
-                        ForEach(books) { book in
-                            LibraryBookButton(book: book, code: catalog.codes[book.id],
-                                              groups: catalog.groups(for: book.id).map(\.name),
-                                              layout: layout, session: session, open: { open(book) })
-                                .overlay(alignment: layout == .grid ? .bottomTrailing : .trailing) {
-                                    actions(book)
+                LazyVGrid(columns: Array(repeating: column, count: count), spacing: layout == .grid ? 24 : 8) {
+                    ForEach(books) { book in
+                        LibraryBookButton(book: book, code: catalog.codes[book.id],
+                                          groups: catalog.groups(for: book.id).map(\.name),
+                                          layout: layout, session: session, open: { open(book) })
+                            .overlay(alignment: layout == .grid ? .bottomTrailing : .trailing) {
+                                actions(book)
+                            }
+                            .padding(.horizontal, layout == .grid ? 0 : 12)
+                            .padding(.vertical, layout == .grid ? 0 : 10)
+                            .background {
+                                if layout == .list {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color(uiColor: .secondarySystemGroupedBackground))
                                 }
-                                .padding(.horizontal, layout == .grid ? 0 : 12)
-                                .padding(.vertical, layout == .grid ? 0 : 10)
-                                .background {
-                                    if layout == .list {
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .fill(Color(uiColor: .secondarySystemGroupedBackground))
-                                    }
-                                }
-                        }
+                            }
                     }
-                    .scrollTargetLayout()
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .padding(.top, 6)
                 .padding(.bottom, 28)
             }
             .background(Color(uiColor: .systemGroupedBackground))
@@ -75,7 +142,8 @@ private struct LibraryBookButton: View {
                              current: current, unavailable: progress == .unavailable, code: code, groups: groups)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(([book.title, code, current ? "正在读" : nil, label].compactMap { $0 } + groups)
+        .accessibilityLabel(([book.title, code, book.isPinned ? "已置顶" : nil,
+                              current ? "正在读" : nil, label].compactMap { $0 } + groups)
             .joined(separator: "，"))
         .accessibilityHint(current ? "返回当前书籍" :
                            progress == .unavailable ? "请重新导入原 PDF" : "从上次的位置继续阅读")
@@ -117,9 +185,7 @@ private struct LibraryBookLabel: View {
             LibraryBookCover(book: book, image: image, compact: false)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 6)
-            Text(book.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2, reservesSpace: true)
+            title.font(.subheadline.weight(.semibold))
             identifier
             groupNames
             VStack(alignment: .leading, spacing: 3) {
@@ -136,7 +202,7 @@ private struct LibraryBookLabel: View {
             LibraryBookCover(book: book, image: image, compact: true)
                 .frame(width: 60, height: 80)
             VStack(alignment: .leading, spacing: 6) {
-                Text(book.title).font(.headline).lineLimit(3)
+                title.font(.headline)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { readingBadge; page; identifier }.fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 5) { readingBadge; page; identifier }
@@ -145,6 +211,19 @@ private struct LibraryBookLabel: View {
             }
         }
         .padding(.trailing, LibraryLayout.menuTarget + 4)
+    }
+
+    private var title: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if book.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+            }
+            Text(book.title)
+                .lineLimit(layout == .grid ? 2 : 3, reservesSpace: layout == .grid)
+        }
     }
 
     @ViewBuilder private var identifier: some View {
@@ -185,7 +264,7 @@ private struct LibraryBookLabel: View {
 
 #if DEBUG
 #Preview("网格与列表") {
-    let first = ShelfBook(id: "1", title: "滑动窗口", pageCount: 80)
+    let first = ShelfBook(id: "1", title: "滑动窗口", pageCount: 80, isPinned: true)
     let other = ShelfBook(id: "2", title: "同名的长标题不会遮住书籍标识", pageCount: 4)
     ScrollView {
         VStack(spacing: 24) {

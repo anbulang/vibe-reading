@@ -27,7 +27,7 @@
 
 打开前检查书库根目录、书籍目录、PDF 副本、阅读记录和笔迹目录，读写或重试时拒绝跟随异常链接。导入过程仅暂存文件，确认目标记录可读或读者接受只读后才安装副本。重名标识放在页码旁，避免长标题截断后无法区分。
 
-本地书库、导入和续读的后续扩展见[重命名与确认删除](2026-12-20-library-management-design.md)、[书名搜索与分组管理](2026-12-20-library-search-groups-design.md)和[封面与视图切换](2026-12-20-library-covers-design.md)。保留阅读页现有工具，不新增底部导航。云同步未纳入。
+本地书库、导入和续读的后续扩展见[重命名与确认删除](2026-12-20-library-management-design.md)、[书名搜索与分组管理](2026-12-20-library-search-groups-design.md)、[封面与视图切换](2026-12-20-library-covers-design.md)和[置顶与排序](2026-12-20-library-pinning-sorting-design.md)。保留阅读页现有工具，不新增底部导航。云同步未纳入。
 
 ## 验证边界
 

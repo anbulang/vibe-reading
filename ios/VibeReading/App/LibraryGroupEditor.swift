@@ -13,6 +13,7 @@ enum LibraryGroupRoute: Hashable, Identifiable {
 struct LibraryGroupEditor: View {
     let route: LibraryGroupRoute
     let library: BookLibrary
+    let sort: LibrarySort
     let onChange: (LibraryCatalog) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var catalog: LibraryCatalog
@@ -21,10 +22,11 @@ struct LibraryGroupEditor: View {
     @State private var saving = false
     @State private var failure: String?
 
-    init(route: LibraryGroupRoute, catalog: LibraryCatalog, library: BookLibrary,
+    init(route: LibraryGroupRoute, catalog: LibraryCatalog, library: BookLibrary, sort: LibrarySort,
          onChange: @escaping (LibraryCatalog) -> Void) {
         self.route = route
         self.library = library
+        self.sort = sort
         self.onChange = onChange
         _catalog = State(initialValue: catalog)
     }
@@ -67,7 +69,7 @@ struct LibraryGroupEditor: View {
             }
         case .books(let id):
             if let group = catalog.groups.first(where: { $0.id == id }) {
-                GroupBooksEditor(catalog: catalog, group: group) { ids in
+                GroupBooksEditor(catalog: catalog, group: group, sort: sort) { ids in
                     save(.books(id, ids))
                 }
             }
@@ -276,19 +278,21 @@ private struct BookGroupsEditor: View {
 private struct GroupBooksEditor: View {
     let catalog: LibraryCatalog
     let group: LibraryGroup
+    let sort: LibrarySort
     let save: (Set<String>) -> Void
     @State private var selected: Set<String>
     @State private var query = ""
 
-    init(catalog: LibraryCatalog, group: LibraryGroup, save: @escaping (Set<String>) -> Void) {
+    init(catalog: LibraryCatalog, group: LibraryGroup, sort: LibrarySort, save: @escaping (Set<String>) -> Void) {
         self.catalog = catalog
         self.group = group
+        self.sort = sort
         self.save = save
         _selected = State(initialValue: group.bookIDs)
     }
 
     var body: some View {
-        let matches = catalog.visible(in: .all, matching: LibrarySearch(query))
+        let matches = catalog.visible(in: .all, matching: LibrarySearch(query), sort: sort)
         VStack(spacing: 0) {
             HStack {
                 Text(group.name).font(.headline).lineLimit(2)
@@ -308,7 +312,8 @@ private struct GroupBooksEditor: View {
                 }
             } else {
                 List(matches) { book in
-                    GroupChoiceRow(name: book.title, detail: catalog.codes[book.id], id: book.id,
+                    let detail = [book.isPinned ? "已置顶" : nil, catalog.codes[book.id]].compactMap { $0 }
+                    GroupChoiceRow(name: book.title, detail: detail.isEmpty ? nil : detail.joined(separator: " · "), id: book.id,
                                    selection: $selected)
                         .accessibilityIdentifier("groups.member.\(book.id)")
                 }

@@ -4,6 +4,108 @@ import XCTest
 final class LibraryJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    private func pickSort(_ option: String, expect label: String, in app: XCUIApplication) {
+        let menu = app.buttons["library.sort"]
+        tap(menu)
+        tap(app.buttons["library.sort." + option])
+        XCTAssertTrue(menu.wait(for: \.label, toEqual: "排序，" + label, timeout: 6))
+    }
+
+    private func assertFirst(_ id: String, in app: XCUIApplication) {
+        let books = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.book."))
+        XCTAssertTrue(books.firstMatch.wait(for: \.identifier, toEqual: id, timeout: 6))
+    }
+
+    func testPinsAndSortingKeepReaderAndSurviveRelaunch() {
+        let app = launch()
+        tap(app.buttons["card.open"])
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+        showLibrary(app)
+        let current = row(app, "滑动窗口", containing: "正在读").identifier
+        let other = row(app, "第二本样书", containing: "第 3 页").identifier
+        XCTAssertEqual(app.buttons["library.sort"].label, "排序，最近阅读时间，由新到旧")
+        choose("置顶", on: app.buttons[other], in: app)
+        XCTAssertEqual(row(app, "第二本样书", containing: "已置顶").identifier, other)
+        assertFirst(other, in: app)
+        switchTo("列表", in: app)
+        pickSort("imported", expect: "导入时间，由新到旧", in: app)
+        pickSort("reverse", expect: "导入时间，由旧到新", in: app)
+        tap(app.buttons[current])
+        waitForReader(app)
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+        app.terminate()
+
+        let resumed = launch(resume: true)
+        showLibrary(resumed)
+        XCTAssertTrue(resumed.buttons["library.sort"].wait(for: \.label, toEqual: "排序，导入时间，由旧到新", timeout: 6))
+        XCTAssertTrue(layoutButton("列表", in: resumed).isSelected)
+        XCTAssertEqual(row(resumed, "滑动窗口", containing: "正在读").identifier, current)
+        XCTAssertEqual(row(resumed, "第二本样书", containing: "已置顶").identifier, other)
+        choose("取消置顶", on: resumed.buttons[other], in: resumed)
+        pickSort("recent", expect: "最近阅读时间，由新到旧", in: resumed)
+        assertFirst(current, in: resumed)
+        XCTAssertFalse(resumed.buttons[other].label.contains("已置顶"))
+    }
+
+    func testPinnedBooksFollowNameReadingAndImportOrderInBothLayouts() {
+        let app = launch()
+        showLibrary(app)
+        let a = row(app, "滑动窗口", containing: "正在读").identifier
+        let b = row(app, "第二本样书", containing: "第 3 页").identifier
+        rename(app.buttons[a], to: "volume 10", in: app)
+        rename(app.buttons[b], to: "volume 2", in: app)
+        choose("置顶", on: app.buttons[a], in: app)
+        XCTAssertTrue(row(app, "volume 10", containing: "已置顶").label.contains("正在读"))
+        choose("置顶", on: app.buttons[b], in: app)
+        XCTAssertEqual(row(app, "volume 2", containing: "已置顶").identifier, b)
+        assertFirst(a, in: app)
+        pickSort("title", expect: "书名，升序", in: app)
+        assertFirst(b, in: app)
+        switchTo("列表", in: app)
+        pickSort("reverse", expect: "书名，降序", in: app)
+        assertFirst(a, in: app)
+        pickSort("imported", expect: "导入时间，由新到旧", in: app)
+        assertFirst(a, in: app)
+        pickSort("reverse", expect: "导入时间，由旧到新", in: app)
+        assertFirst(b, in: app)
+        tap(app.buttons[b])
+        waitForReader(app)
+        showLibrary(app)
+        pickSort("forward", expect: "导入时间，由新到旧", in: app)
+        assertFirst(a, in: app)
+        pickSort("recent", expect: "最近阅读时间，由新到旧", in: app)
+        assertFirst(b, in: app)
+        pickSort("reverse", expect: "最近阅读时间，由旧到新", in: app)
+        assertFirst(a, in: app)
+    }
+
+    func testPinAndSortWithinSearchKeepGroupAndExcludeHiddenPinnedBooks() {
+        let app = launch()
+        showLibrary(app)
+        let current = row(app, "滑动窗口", containing: "正在读")
+        let other = row(app, "第二本样书", containing: "第 3 页").identifier
+        choose("置顶", on: current, in: app)
+        _ = row(app, "滑动窗口", containing: "已置顶")
+        rename(app.buttons[other], to: "atlas", in: app)
+        choose("设置分组", on: app.buttons[other], in: app)
+        newGroup("study", in: app)
+        tap(app.buttons["groups.save"])
+        tap(app.buttons["library.manageGroups"])
+        let group = groupRow("study", in: app)
+        let groupID = String(group.identifier.dropFirst("groups.row.".count))
+        tap(app.buttons["groups.done"])
+        selectScope(groupID, in: app)
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("atla")
+        pickSort("title", expect: "书名，升序", in: app)
+        choose("置顶", on: app.buttons[other], in: app)
+        XCTAssertEqual(row(app, "atlas", containing: "已置顶").identifier, other)
+        XCTAssertEqual(search.value as? String, "atla")
+        XCTAssertTrue(app.buttons["library.scope"].label.contains("study"))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.book.")).count, 1)
+    }
+
     private func layoutButton(_ name: String, in app: XCUIApplication) -> XCUIElement {
         app.segmentedControls["library.layout"].buttons[name]
     }

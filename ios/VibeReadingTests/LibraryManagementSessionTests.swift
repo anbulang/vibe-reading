@@ -4,6 +4,38 @@ import XCTest
 
 @MainActor
 final class LibraryManagementSessionTests: LibraryTestCase {
+    func testPinAndSortingKeepCurrentDocumentAndDraftAfterStaleAction() async throws {
+        let session = ReaderSession(root: root)
+        try await session.open(.file(sample("另一册", pages: 3)))
+        let reader = try await testReader(in: folder, pages: 5, session: session)
+        defer { reader.stop() }
+        let book = try XCTUnwrap(session.book)
+        let document = try XCTUnwrap(reader.pdf.document)
+        let id = try XCTUnwrap(session.apply(.mark(.blue), to: CardSample.anchor(page: 0, book: book.id)))
+        session.openExplanation(cardID: id)
+        session.setDraft("还没发送", cardID: id)
+        let before = try await session.library.shelf()
+        let other = try XCTUnwrap(before.last)
+        let pinned = try await session.library.setPinned(true, for: other)
+        for field in LibrarySort.Field.allCases {
+            let visible = LibraryCatalog(books: pinned).visible(in: .all, sort: LibrarySort(field))
+            XCTAssertEqual(visible.first?.id, other.id)
+        }
+        do {
+            _ = try await session.library.setPinned(true, for: other)
+            XCTFail("旧书目需要刷新")
+        } catch LibraryEditError.stale { }
+        XCTAssertEqual(session.book?.id, book.id)
+        XCTAssertTrue(reader.pdf.document === document)
+        XCTAssertEqual(session.activeCardID, id)
+        XCTAssertEqual(session.record.cards[id]?.conversation.draft, "还没发送")
+        await session.flush()
+        let reopened = ReaderSession(root: root)
+        await reopened.restore()
+        XCTAssertEqual(reopened.book?.id, book.id)
+        XCTAssertEqual(reopened.record.cards[id]?.conversation.draft, "还没发送")
+    }
+
     func testDeletedBookCannotReattachAnOldCanvasWhenOpeningTheSamePDF() async throws {
         let reader = try await testReader(in: folder)
         defer { reader.stop() }

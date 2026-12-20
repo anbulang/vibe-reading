@@ -35,12 +35,15 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var scope = LibraryScope.all
     @State private var editingGroups: LibraryGroupRoute?
+    @State private var visibleBook: String?
     @AppStorage private var layout: LibraryLayout
+    @AppStorage private var sort: LibrarySort
     @ScaledMetric(relativeTo: .title2) private var menuIconSize: CGFloat = 24
 
     init(session: ReaderSession) {
         self.session = session
         _layout = AppStorage(wrappedValue: .grid, LibraryLayout.preferenceKey(for: session.library.root))
+        _sort = AppStorage(wrappedValue: LibrarySort(), LibrarySort.preferenceKey(for: session.library.root))
     }
 
     var body: some View {
@@ -65,7 +68,8 @@ struct LibraryView: View {
         .interactiveDismissDisabled(activity != nil)
         .sheet(item: $editingGroups) { route in
             if case .loaded(let catalog) = shelf {
-                LibraryGroupEditor(route: route, catalog: catalog, library: session.library, onChange: display)
+                LibraryGroupEditor(route: route, catalog: catalog, library: session.library, sort: sort,
+                                   onChange: display)
             }
         }
         .overlay {
@@ -131,14 +135,18 @@ struct LibraryView: View {
             }
         case .loaded(let catalog):
             let search = LibrarySearch(query)
-            let books = catalog.visible(in: scope, matching: search)
+            let books = catalog.visible(in: scope, matching: search, sort: sort)
             VStack(spacing: 0) {
                 LibraryScopeBar(catalog: catalog, scope: $scope, layout: $layout) { editingGroups = .manage }
                 Divider()
+                if !catalog.books.isEmpty {
+                    LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
+                        .onChange(of: sort) { visibleBook = books.first?.id }
+                }
                 if books.isEmpty {
                     emptyResults(catalog, searching: !search.isEmpty)
                 } else {
-                    LibraryResults(books: books, catalog: catalog, layout: layout, searching: !search.isEmpty,
+                    LibraryResults(books: books, catalog: catalog, layout: layout, visibleBook: $visibleBook,
                                    session: session, open: { open(.shelf($0.id)) }) { book in
                         actions(for: Target(book: book, code: catalog.codes[book.id]))
                     }
@@ -196,6 +204,8 @@ struct LibraryView: View {
 
     private func actions(for target: Target) -> some View {
         Menu {
+            Button(target.book.isPinned ? "取消置顶" : "置顶",
+                   systemImage: target.book.isPinned ? "pin.slash" : "pin") { togglePin(target.book) }
             Button("设置分组", systemImage: "folder") { editingGroups = .membership(target.book.id) }
             Button("重命名", systemImage: "pencil") {
                 draftTitle = target.book.title
@@ -210,6 +220,7 @@ struct LibraryView: View {
                 .frame(width: LibraryLayout.menuTarget, height: LibraryLayout.menuTarget)
                 .contentShape(Rectangle())
         }
+        .menuOrder(.fixed)
         .buttonStyle(.borderless)
         .accessibilityLabel("管理\(target.name)")
         .accessibilityIdentifier("library.actions.\(target.book.id)")
@@ -262,6 +273,14 @@ struct LibraryView: View {
     private func rename(_ book: ShelfBook, to title: String) {
         edit(progress: "正在保存…", failureTitle: "未能重命名") {
             replaceBooks(try await session.renameBook(book, to: title))
+        }
+    }
+
+    private func togglePin(_ book: ShelfBook) {
+        let pin = !book.isPinned
+        edit(progress: pin ? "正在置顶…" : "正在取消置顶…", failureTitle: pin ? "未能置顶" : "未能取消置顶") {
+            replaceBooks(try await session.library.setPinned(pin, for: book))
+            visibleBook = book.id
         }
     }
 
