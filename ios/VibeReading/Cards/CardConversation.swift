@@ -1,6 +1,34 @@
 import Foundation
 
 enum Sidebar: Equatable { case cards, conversation(UUID) }
+
+/// 只在读者离开底部后暂停跟随。回复换行、键盘和布局变化也会改变底部距离。
+struct ConversationScroll {
+    private(set) var followsLatest = true
+    private(set) var showsNewReply = false
+
+    mutating func positionChanged(nearEnd: Bool, userMoved: Bool) {
+        if nearEnd { returnToLatest() }
+        else if userMoved { followsLatest = false }
+    }
+
+    mutating func messagesAdded(_ messages: ArraySlice<CardConversation.Message>) -> Bool {
+        guard !messages.isEmpty else { return false }
+        // 本地回答可能与问题在同一帧到达。
+        if followsLatest || messages.contains(where: { $0.role == .reader }) {
+            returnToLatest()
+            return true
+        }
+        showsNewReply = true
+        return false
+    }
+
+    mutating func returnToLatest() {
+        followsLatest = true
+        showsNewReply = false
+    }
+}
+
 struct CardListPosition: Codable, Sendable, Equatable {
     let top: UUID
     let offset: CGFloat

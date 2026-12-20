@@ -7,6 +7,14 @@ import PencilKit
 struct DebugFixture {
     let root: URL
     let fresh: Bool
+    var hasDelayedReply: Bool { fresh && ProcessInfo.processInfo.arguments.contains("-vr-chat-history") }
+
+    func deliverReply(_ session: ReaderSession, card: ReadingCard) {
+        guard hasDelayedReply, session.library.root == root, let id = card.conversation.pendingID else { return }
+        let request = ExplanationRequest(bookID: card.source.page.bookID, cardID: card.id, requestID: id,
+                                         quote: card.source.title, question: card.conversation.messages.last?.text)
+        session.receive(request, reply: "刚收到的章节说明。这个例子中，每一次都向前移动一个词元。")
+    }
 
     // 连续快速滑动会把原来的文字送出视口。只在自制等高页上用阅读位置核对跨页位移。
     static func scrollMarker(_ session: ReaderSession) -> String {
@@ -63,7 +71,17 @@ struct DebugFixture {
             }
             session.showsSidebar = true
             // 预置卡来自样书，首次保存提示留给测试里的真实选文。
-            _ = session.record.cards.upsert(anchor, action: .mark(.yellow))
+            let id = session.record.cards.upsert(anchor, action: .mark(.yellow))
+            if hasDelayedReply {
+                session.record.cards.update(id) { card in
+                    for n in 1...14 {
+                        card.conversation.append(.assistant, text: "历史解答 \(n) · 每个位置都要预测下一个词元。", quote: anchor.quote)
+                        card.conversation.append(.reader, text: "问题 \(n) · 下一行怎么变化？", quote: anchor.quote)
+                    }
+                    card.conversation.pendingID = UUID()
+                    card.conversation.pendingQuote = anchor.quote
+                }
+            }
             session.changed(immediate: true)
             if ProcessInfo.processInfo.arguments.contains("-vr-prior-highlights"),
                let original = session.chapterItems.first {

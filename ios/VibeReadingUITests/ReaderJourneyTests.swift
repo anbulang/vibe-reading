@@ -481,6 +481,67 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(app.images["card.explained"].exists)
     }
 
+    private func longConversation() -> XCUIApplication {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-chat-history"])
+        let open = app.buttons["card.open"]
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        open.tap()
+        XCTAssertTrue(app.buttons["sample.reply"].wait(for: \.isHittable, toEqual: true, timeout: 4))
+        return app
+    }
+
+    private func historyStart(_ app: XCUIApplication) -> XCUIElement {
+        let history = app.scrollViews["chat.history"]
+        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "历史解答 1 ·")).firstMatch
+        for _ in 0..<5 where !app.buttons["chat.source"].isHittable { history.swipeDown(velocity: .fast) }
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        return first
+    }
+
+    func testReadingHistoryDoesNotJumpOnReplyOrFocusAndBadgeReturnsToLatest() {
+        let app = longConversation()
+        let first = historyStart(app)
+        let y = first.frame.minY
+        app.buttons["sample.reply"].tap()
+        let badge = app.buttons["chat.newReply"]
+        XCTAssertTrue(badge.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(first.frame.minY, y, accuracy: 3)
+        capture("history-new-reply")
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("draft")
+        XCTAssertTrue(badge.isHittable)
+        XCTAssertTrue(app.buttons["chat.source"].isHittable)
+        badge.tap()
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertFalse(badge.exists)
+        XCTAssertEqual(draft.value as? String, "draft")
+        app.buttons["chat.back"].tap()
+        XCTAssertTrue(app.staticTexts["有草稿"].exists || app.buttons["card.open"].label.contains("有草稿"))
+    }
+
+    func testHistoryFollowsAtEndAndOwnSendReturnsToLatest() {
+        let app = longConversation()
+        let lastQuestion = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "问题 14 ·")).firstMatch
+        XCTAssertTrue(lastQuestion.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        app.buttons["sample.reply"].tap()
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertFalse(app.buttons["chat.newReply"].exists)
+        _ = historyStart(app)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("步长是 2 呢？")
+        XCTAssertTrue(app.buttons["chat.source"].isHittable)
+        app.buttons["chat.send"].tap()
+        let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "窗口向前移动两个位置")).firstMatch
+        XCTAssertTrue(newest.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["chat.newReply"].exists)
+    }
+
     func testLassoCopiesOnceToLocatedCardAndOffersAnotherTarget() {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch("fresh", extra: ["-vr-loop"])

@@ -30,6 +30,53 @@ final class CardConversationTests: XCTestCase {
     let bot = ControlledExplanations()
     var books: URL { root.appending(path: "Books") }
 
+    func testReadingHistoryDoesNotFollowRepliesOrKeyboardUntilExplicitReturn() {
+        var scroll = ConversationScroll()
+        let answer = CardConversation.Message(role: .assistant, text: "新回复")
+        scroll.positionChanged(nearEnd: false, userMoved: true)
+        XCTAssertFalse(scroll.followsLatest)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertFalse(scroll.messagesAdded([answer]))
+        XCTAssertTrue(scroll.showsNewReply)
+        scroll.positionChanged(nearEnd: false, userMoved: false)
+        XCTAssertFalse(scroll.followsLatest, "聚焦输入框改变可视高度，不能中断阅读")
+        XCTAssertTrue(scroll.showsNewReply)
+        scroll.returnToLatest()
+        XCTAssertTrue(scroll.followsLatest)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertTrue(scroll.messagesAdded([answer]))
+    }
+
+    func testReaderSendRestoresFollowingEvenWhenLocalReplyIsBatched() {
+        let own = CardConversation.Message(role: .reader, text: "步长是 2 呢？")
+        let answer = CardConversation.Message(role: .assistant, text: "向前移动两个位置")
+        for messages in [[own], [own, answer]] {
+            var scroll = ConversationScroll()
+            scroll.positionChanged(nearEnd: false, userMoved: true)
+            XCTAssertFalse(scroll.messagesAdded([answer]))
+            XCTAssertTrue(scroll.messagesAdded(messages[...]))
+            XCTAssertTrue(scroll.followsLatest)
+            XCTAssertFalse(scroll.showsNewReply)
+        }
+    }
+
+    func testMessageHeightAloneDoesNotCancelFollowingAndManualReturnClearsBadge() {
+        let reply = CardConversation.Message(role: .assistant, text: "说明")
+        var scroll = ConversationScroll()
+        scroll.positionChanged(nearEnd: false, userMoved: false)
+        XCTAssertTrue(scroll.messagesAdded([reply]), "新消息增高不能被当作用户上翻")
+        scroll.positionChanged(nearEnd: false, userMoved: true)
+        XCTAssertFalse(scroll.messagesAdded([reply]))
+        XCTAssertTrue(scroll.showsNewReply)
+        let other = ConversationScroll()
+        XCTAssertFalse(other.showsNewReply)
+        XCTAssertTrue(other.followsLatest)
+        scroll.positionChanged(nearEnd: true, userMoved: true)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertTrue(scroll.messagesAdded([reply]))
+        XCTAssertFalse(scroll.messagesAdded([]))
+    }
+
     func setupCards() async throws -> (ReaderSession, UUID, UUID) {
         let session = ReaderSession(root: books, explanation: bot)
         let controller = try await testReader(in: root, session: session)

@@ -7,6 +7,9 @@ struct ConversationPane: View {
     let edit: () -> Void
     @FocusState private var editing: Bool
     @State private var expanded = false
+    @State private var follow = ConversationScroll()
+    @State private var scroll = ScrollPosition(edge: .bottom)
+    @State private var scrolling = false
     private var chat: CardConversation { card.conversation }
     private var accent: Color {
         card.hasExplanation ? Color(uiColor: HighlightColor.aurora.color) : .accentColor
@@ -28,6 +31,12 @@ struct ConversationPane: View {
                 }
                 .accessibilityIdentifier("chat.back")
                 Spacer()
+                #if DEBUG
+                if let fixture = DebugFixture.current, fixture.hasDelayedReply, chat.pendingID != nil {
+                    Button("回复") { fixture.deliverReply(session, card: card) }
+                        .accessibilityIdentifier("sample.reply")
+                }
+                #endif
                 Text("模拟解释").font(.caption.weight(.medium))
                     .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(accent.opacity(0.1), in: Capsule())
@@ -38,48 +47,82 @@ struct ConversationPane: View {
                 }
             }
             .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 62)
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        source
-                        Divider()
-                        ForEach(chat.messages) { message in
-                            if let quote = message.excerpt, quote != card.source.text?.quote {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Label("当时的选段", systemImage: "text.quote").font(.caption.weight(.medium))
-                                    Text(quote).font(.callout).textSelection(.enabled)
-                                }
-                                .foregroundStyle(.secondary)
-                            } else if message.excerpt != nil, message.id != chat.messages.first?.id {
-                                Text("当前选段").font(.caption).foregroundStyle(.secondary)
-                            }
-                            bubble(message)
-                        }
-                        if chat.pendingID != nil {
-                            ProgressView("正在准备示例…").font(.footnote)
-                        } else if chat.failed {
-                            Label("上次的解释未完成", systemImage: "exclamationmark.circle").font(.callout)
-                            Button("重试", systemImage: "arrow.clockwise") { session.retryExplanation(cardID: card.id) }
-                                .accessibilityIdentifier("chat.retry")
-                        }
-                        Color.clear.frame(height: 4).id("chat.end")
-                    }
-                    .padding(.horizontal, 20)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: chat.messages.count) { _, _ in scroll.scrollTo("chat.end", anchor: .bottom) }
-                .onChange(of: editing) { _, focused in
-                    if focused { scroll.scrollTo("chat.end", anchor: .bottom) }
-                }
-            }
+            history
             composer
         }
         .background(Color(uiColor: .secondarySystemBackground))
         .onChange(of: editing) { _, focused in
             if focused && session.tools.activity == .idle { session.tools.activity = .editing }
             if !focused && session.tools.activity == .editing { session.tools.activity = .idle }
+            if focused && follow.followsLatest { scroll.scrollTo(edge: .bottom) }
         }
         .onDisappear { if session.tools.activity == .editing { session.tools.activity = .idle } }
+    }
+
+    private func nearEnd(_ geometry: ScrollGeometry) -> Bool {
+        geometry.contentSize.height - geometry.visibleRect.maxY <= 16
+    }
+
+    private var history: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                source
+                Divider()
+                ForEach(chat.messages) { message in
+                    if let quote = message.excerpt, quote != card.source.text?.quote {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("当时的选段", systemImage: "text.quote").font(.caption.weight(.medium))
+                            Text(quote).font(.callout).textSelection(.enabled)
+                        }
+                        .foregroundStyle(.secondary)
+                    } else if message.excerpt != nil, message.id != chat.messages.first?.id {
+                        Text("当前选段").font(.caption).foregroundStyle(.secondary)
+                    }
+                    bubble(message)
+                }
+                if chat.pendingID != nil {
+                    ProgressView("正在准备示例…").font(.footnote)
+                } else if chat.failed {
+                    Label("上次的解释未完成", systemImage: "exclamationmark.circle").font(.callout)
+                    Button("重试", systemImage: "arrow.clockwise") { session.retryExplanation(cardID: card.id) }
+                        .accessibilityIdentifier("chat.retry")
+                }
+                Color.clear.frame(height: 4)
+            }
+            .padding(.horizontal, 20)
+        }
+        .accessibilityIdentifier("chat.history")
+        .scrollDismissesKeyboard(.interactively)
+        .scrollPosition($scroll)
+        .onScrollPhaseChange { _, phase, context in
+            let moved = scrolling
+            scrolling = phase == .interacting || phase == .decelerating
+            if scrolling || moved {
+                follow.positionChanged(nearEnd: nearEnd(context.geometry), userMoved: true)
+            }
+        }
+        .onScrollGeometryChange(for: Bool.self) { nearEnd($0) } action: { _, atEnd in
+            follow.positionChanged(nearEnd: atEnd, userMoved: scrolling)
+        }
+        .onChange(of: chat.messages.count) { previous, count in
+            guard count > previous else { return }
+            if follow.messagesAdded(chat.messages[previous...]) { scroll.scrollTo(edge: .bottom) }
+        }
+        .overlay(alignment: .bottom) {
+            if follow.showsNewReply {
+                Button {
+                    follow.returnToLatest()
+                    scroll.scrollTo(edge: .bottom)
+                } label: {
+                    Label("有新回复", systemImage: "arrow.down")
+                        .font(.subheadline.weight(.medium)).frame(minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("chat.newReply")
+            }
+        }
     }
 
     private var source: some View {
