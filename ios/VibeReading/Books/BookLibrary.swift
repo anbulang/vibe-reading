@@ -115,6 +115,7 @@ actor BookLibrary {
     func open<Record: Sendable>(_ choice: BookChoice, allowReadOnly: Bool = false,
                                 loadRecord: BookRecord<Record>.Loader) async throws -> (book: Book, record: Record?) {
         try Task.checkCancellation()
+        try recoverDeletion()
         switch choice {
         case .shelf(let id):
             _ = try localSource(for: id)
@@ -171,6 +172,7 @@ actor BookLibrary {
     }
 
     func current() async throws -> Book? {
+        try recoverDeletion()
         guard let ref = try currentReference() else { return nil }
         return try existingBook(id: ref.id, title: ref.title)
     }

@@ -42,10 +42,10 @@
 
 **接口**　`BookLibrary.delete(_:)` 接收确认时的 ShelfBook，使用上步书单格式并返回删除后书单。删除当前书清空当前指针，禁止以另一书替代。
 
-- [ ] 写 `testDeleteRemovesOnlyConfirmedBookAndReimportStartsClean`，核对副本、分章、阅读记录和笔迹都消失，原件和同名书逐字节不变。另测最后一本、缺文件、损坏指针、目录链接、过期选择、取消、写满回滚与中断恢复。
-- [ ] 跑 `swift test --package-path ios --disable-swift-testing --filter LibraryDeletionTests`，确认缺少整书删除与恢复能力。
-- [ ] 实现校验、临时移位、书单原子提交、失败回滚和重启清理。确认旧书扫描不会复活已删书。
-- [ ] 复跑 Mac 全套，要求零失败。更新交接并仅提交本步改动。
+- [x] 写 `testDeleteRemovesOnlyConfirmedBookAndReimportStartsClean`，核对副本、分章、阅读记录和笔迹都消失，原件和同名书逐字节不变。另测最后一本、缺文件、损坏指针、目录链接、过期选择、取消、写满回滚与中断恢复。
+- [x] 跑 `swift test --package-path ios --disable-swift-testing --filter LibraryDeletionTests`，确认缺少整书删除与恢复能力。
+- [x] 实现校验、临时移位、书单原子提交、失败回滚和重启清理。确认旧书扫描不会复活已删书。
+- [x] 复跑 Mac 全套，要求零失败。更新交接并仅提交本步改动。
 
 ### Task 3 · 会话保护与书库操作
 

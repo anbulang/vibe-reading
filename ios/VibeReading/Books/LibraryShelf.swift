@@ -53,12 +53,14 @@ enum ShelfProgress: Equatable, Sendable {
 }
 
 enum LibraryEditError: LocalizedError {
-    case invalidTitle, stale
+    case invalidTitle, stale, cleanupPending, recoveryFailed
 
     var errorDescription: String? {
         switch self {
         case .invalidTitle: "请输入与原名不同的单行书名。"
         case .stale: "这本书已发生变化，请重新打开书库再试。"
+        case .cleanupPending: "书目已移除，部分本机文件尚未清理。请稍后重新打开书库以继续清理。"
+        case .recoveryFailed: "未能还原书籍目录，文件仍在本机。请重新打开书库后再试。"
         }
     }
 }
@@ -68,6 +70,7 @@ private struct LibraryIndex: Codable {
     let id: String?
     let title: String?
     let recent: [ShelfBook]?
+    let lastRemoval: UUID?
 }
 
 // 只解码列表要显示的位置。卡片、聊天和笔迹的完整校验仍在打开书时由 ReaderStore 负责。
@@ -162,9 +165,15 @@ extension BookLibrary {
         return nil
     }
 
-    func saveShelf(_ books: [ShelfBook], currentID: String?) throws {
+    func lastRemovalToken() throws -> UUID? {
+        guard let data = try AtomicFiles.read(currentURL, in: root) else { return nil }
+        return (try? decodeIndex(data))?.lastRemoval
+    }
+
+    func saveShelf(_ books: [ShelfBook], currentID: String?, removal: UUID? = nil) throws {
         let active = currentID.flatMap { id in books.first { $0.id == id } }
-        let index = LibraryIndex(id: active?.id, title: active?.title, recent: books)
+        let token = try removal ?? lastRemovalToken()
+        let index = LibraryIndex(id: active?.id, title: active?.title, recent: books, lastRemoval: token)
         let data = try JSONEncoder().encode(index)
         try Task.checkCancellation()
         try writeCurrent(data, currentURL)
@@ -201,6 +210,7 @@ extension BookLibrary {
     func shelf() throws -> [ShelfBook] {
         try Task.checkCancellation()
         guard try AtomicFiles.checkType(root, .typeDirectory) else { return [] }
+        try recoverDeletion()
         let index = (try? AtomicFiles.read(currentURL, in: root)).flatMap { try? decodeIndex($0) }
         let known = index.map(indexedBooks) ?? []
         let ids = Set(known.map(\.id))
