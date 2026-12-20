@@ -64,20 +64,21 @@ private struct LibraryBookButton: View {
     let session: ReaderSession
     let open: () -> Void
     @State private var saved: ShelfProgress?
-    @State private var image: CGImage?
+    @State private var cover = LibraryCover.retry
 
     var body: some View {
         let current = session.book?.id == book.id
-        let progress = current ? .page(session.page + 1) : saved
+        let progress = cover.progress(saved: saved, currentPage: current ? session.page + 1 : nil)
         let label = progress.map(book.pageLabel) ?? "正在读取进度…"
         return Button(action: open) {
-            LibraryBookLabel(book: book, layout: layout, image: image, pageLabel: label,
+            LibraryBookLabel(book: book, layout: layout, image: cover.image, pageLabel: label,
                              current: current, unavailable: progress == .unavailable, code: code, groups: groups)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(([book.title, code, current ? "正在读" : nil, label].compactMap { $0 } + groups)
             .joined(separator: "，"))
-        .accessibilityHint(current ? "返回当前书籍" : "从上次的位置继续阅读")
+        .accessibilityHint(current ? "返回当前书籍" :
+                           progress == .unavailable ? "请重新导入原 PDF" : "从上次的位置继续阅读")
         .accessibilityIdentifier("library.book.\(book.id)")
         .task(id: book.id) {
             guard !current else { return }
@@ -86,9 +87,9 @@ private struct LibraryBookButton: View {
         }
         .task(id: book.id, priority: .utility) {
             let result = await session.library.cover(for: book)
-            if !Task.isCancelled { image = result }
+            if !Task.isCancelled { cover = result }
         }
-        .onDisappear { image = nil }
+        .onDisappear { cover = .retry }
     }
 }
 
@@ -125,8 +126,8 @@ private struct LibraryBookLabel: View {
                 readingBadge
                 page
             }
-            .frame(minHeight: 44, alignment: .leading)
-            .padding(.trailing, 44)
+            .frame(minHeight: LibraryLayout.menuTarget, alignment: .leading)
+            .padding(.trailing, LibraryLayout.menuTarget)
         }
     }
 
@@ -143,7 +144,7 @@ private struct LibraryBookLabel: View {
                 groupNames
             }
         }
-        .padding(.trailing, 48)
+        .padding(.trailing, LibraryLayout.menuTarget + 4)
     }
 
     @ViewBuilder private var identifier: some View {

@@ -36,6 +36,7 @@ struct LibraryView: View {
     @State private var scope = LibraryScope.all
     @State private var editingGroups: LibraryGroupRoute?
     @AppStorage private var layout: LibraryLayout
+    @ScaledMetric(relativeTo: .title2) private var menuIconSize: CGFloat = 24
 
     init(session: ReaderSession) {
         self.session = session
@@ -202,9 +203,11 @@ struct LibraryView: View {
             }
             Button("删除", systemImage: "trash", role: .destructive) { deleting = target }
         } label: {
+            let size = LibraryLayout.menuSymbol(scaled: menuIconSize)
             Image(systemName: "ellipsis.circle")
-                .font(.title2)
-                .frame(minWidth: 44, minHeight: 44)
+                .resizable().scaledToFit()
+                .frame(width: size, height: size)
+                .frame(width: LibraryLayout.menuTarget, height: LibraryLayout.menuTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)

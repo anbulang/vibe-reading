@@ -96,7 +96,7 @@ actor BookLibrary {
     let writeChapters: Write
     let writeCurrent: Write
     let covers = NSCache<NSString, CachedLibraryCover>()
-    typealias RenderCover = @Sendable (URL, String?) async -> CGImage?
+    typealias RenderCover = @Sendable (URL, String?, LibrarySourceVersion) async -> LibraryCover
     let renderCover: RenderCover
 
     init(root: URL = defaultRoot, writeCurrent: @escaping Write = AtomicFiles.write,
@@ -105,7 +105,9 @@ actor BookLibrary {
         self.writeCurrent = writeCurrent
         self.writeChapters = writeChapters
         let renderer = LibraryCoverRenderer()
-        self.renderCover = renderCover ?? { file, id in await renderer.render(file, verifying: id) }
+        self.renderCover = renderCover ?? { file, id, version in
+            await renderer.render(file, verifying: id, version: version)
+        }
         covers.totalCostLimit = 24 * 1024 * 1024
         covers.countLimit = 64
     }
@@ -205,6 +207,10 @@ actor BookLibrary {
     static func digest(_ url: URL) throws -> String {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
+        return try digest(file)
+    }
+
+    static func digest(_ file: FileHandle) throws -> String {
         var hash = SHA256()
         while let chunk = try file.read(upToCount: 1024 * 1024), !chunk.isEmpty {
             try Task.checkCancellation()

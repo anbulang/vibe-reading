@@ -4,6 +4,12 @@ enum LibraryLayout: String, CaseIterable, Sendable {
     case grid, list
 
     static let spacing: CGFloat = 16
+    static let menuTarget: CGFloat = 44
+
+    /// 书名、页码按系统字号排版，菜单图标在独立的触控区域内缩放。
+    static func menuSymbol(scaled: CGFloat) -> CGFloat {
+        min(scaled, menuTarget - 4)
+    }
 
     /// 使用实际书库宽度和随动态字号变化的目标列宽。即使窗口比目标列宽窄也能显示一列。
     func columnCount(width: CGFloat, minimum: CGFloat) -> Int {

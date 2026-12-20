@@ -2,6 +2,16 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryLayoutTests: XCTestCase {
+    func testMenuSymbolFitsItsReservedTapTargetAtAccessibilitySizes() {
+        XCTAssertEqual(LibraryLayout.menuTarget, 44)
+        XCTAssertEqual(LibraryLayout.menuSymbol(scaled: 24), 24)
+        for size: CGFloat in [30, 44, 54, 66, 85] {
+            let symbol = LibraryLayout.menuSymbol(scaled: size)
+            XCTAssertGreaterThanOrEqual(symbol, 24)
+            XCTAssertLessThanOrEqual(symbol + 4, LibraryLayout.menuTarget)
+        }
+    }
+
     func testGridAdaptsToTheAvailableWidthAndTextSize() {
         let grid = LibraryLayout.grid
         XCTAssertEqual(grid.columnCount(width: 500, minimum: 148), 3)
