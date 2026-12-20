@@ -37,7 +37,6 @@ final class ReaderSession {
               card.displayHighlight != nil else { return }
         if existing {
             if activeCardID != nil, activeCardID != id { closeConversation() }
-            if chapter?.pages.contains(card.source.page.index) != true { page = card.source.page.index }
             panelMarkY = markY
             showsSidebar = true
             syncPreferences()
@@ -53,8 +52,15 @@ final class ReaderSession {
     var attachmentSaving = false
     var toolBeforeLasso: ToolState?
     @ObservationIgnored private var holdingRecord = false
+    // 两章交界时可以点到邻章的高亮。侧栏跟随选中的卡，页码仍由 PDFView 决定。
+    var cardChapter: Chapter? {
+        guard tools.mode == .select, let focusedCardID, let card = record.cards[focusedCardID],
+              let book, card.source.page.bookID == book.id else { return chapter }
+        return book.chapters.first { $0.pages.contains(card.source.page.index) } ?? chapter
+    }
+
     var chapterItems: [ReadingCard] {
-        guard let book, let chapter else { return [] }
+        guard let book, let chapter = cardChapter else { return [] }
         return record.cards.items.filter {
             $0.source.page.bookID == book.id && chapter.pages.contains($0.source.page.index)
         }
@@ -70,9 +76,6 @@ final class ReaderSession {
         if newSelection { removals.trackRedraw(id, for: anchor.key) }
         removals.forgetHighlight(on: id)
         if let previous, previous != id { clearMissingListPosition(previous) }
-        if let source = book.chapters.first(where: { $0.pages.contains(anchor.page.index) }), source.id != chapter?.id {
-            page = anchor.page.index
-        }
         switch action {
         case .mark:
             // 选中就能继续阅读，保留侧栏开合、正在看的对话和正文宽度。

@@ -85,7 +85,7 @@ final class ReaderController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard pdf.bounds.width > 0, pdf.bounds.size != laidOutSize, pdf.document != nil else { return }
+        guard pdf.bounds.width > 0, pdf.bounds.size != laidOutSize, let doc = pdf.document else { return }
         if session.tools.activity == .drawing {
             pendingLayout = true
             return
@@ -95,19 +95,19 @@ final class ReaderController: UIViewController {
         changingDocument = true
         let firstLayout = laidOutSize == .zero
         laidOutSize = pdf.bounds.size
-        let fit = fitScale
-        pdf.minScaleFactor = fit
-        pdf.maxScaleFactor = fit * 5
+        // 刚重开时 currentPage 往往还是封面，横排正文和封面的适宽倍率可能不同。
+        let target = viewport.flatMap { (0..<doc.pageCount).contains($0.pageIndex) ? doc.page(at: $0.pageIndex) : nil }
+        let fit = target.map { fitScale(for: $0) } ?? fitScale
+        setScaleLimits(fit: fit)
         pdf.scaleFactor = viewport?.scale(fit: fit, maximum: pdf.maxScaleFactor) ?? fit
         pdf.layoutDocumentView()
-        if let saved = viewport, let doc = pdf.document, saved.pageIndex < doc.pageCount,
-           let target = doc.page(at: saved.pageIndex) {
+        if let saved = viewport, let target {
             let bounds = target.bounds(for:.cropBox)
             let point = saved.clamped(to: bounds)
             let center = pdf.convert(point,from:target)
             let topLeft = pdf.convert(CGPoint(x:center.x - pdf.bounds.width / 2,y:center.y),to:target)
             pdf.go(to: PDFDestination(page:target,at:topLeft))
-        } else if firstLayout, let first = pdf.document?.page(at: 0) {
+        } else if firstLayout, let first = doc.page(at: 0) {
             // PDFKit 调整倍率时默认保留视图中心，新书需显式定位到页首。
             showPageStart(first)
         }
@@ -130,12 +130,18 @@ final class ReaderController: UIViewController {
         }
         guard !changingDocument, !session.busy, !pdf.bounds.isEmpty, pdf.bounds.size == laidOutSize,
               let doc = pdf.document, bookID == session.book?.id else { return }
+        // 从两章交界滚回原页，当前页可能始终没变，PDFKit 不会再发翻页通知。
+        if let id = session.focusedCardID, let card = session.record.cards[id],
+           session.chapter?.pages.contains(card.source.page.index) == false,
+           !pdf.visiblePages.contains(where: { doc.index(for: $0) == card.source.page.index }) {
+            session.focus(on: nil)
+        }
         let top = CGPoint(x:pdf.bounds.midX, y:pdf.bounds.minY)
         guard let page = pdf.page(for: top,nearest:true) else { return }
         let index = doc.index(for:page)
         guard index != NSNotFound else { return }
         let point = pdf.convert(top,to:page)
-        let ratio = pdf.scaleFactor / fitScale
+        let ratio = pdf.scaleFactor / fitScale(for: page)
         let position = ReadingPosition(pageIndex:index, pagePoint:point, fitRatio:ratio)
         guard position.isValid else { return }
         let saved = ReadingPosition(pageIndex:index, pagePoint:position.clamped(to:page.bounds(for:.cropBox)), fitRatio:ratio)
@@ -147,9 +153,18 @@ final class ReaderController: UIViewController {
 
     var fitScale: CGFloat {
         guard let page = pdf.currentPage ?? pdf.document?.page(at: 0) else { return 1 }
+        return fitScale(for: page)
+    }
+
+    private func fitScale(for page: PDFPage) -> CGFloat {
         let box = page.bounds(for: .cropBox)
         let width = page.rotation % 180 == 0 ? box.width : box.height
         return max(0.01, pdf.bounds.width / max(1, width))
+    }
+
+    private func setScaleLimits(fit: CGFloat) {
+        if pdf.minScaleFactor != fit { pdf.minScaleFactor = fit }
+        if pdf.maxScaleFactor != fit * 5 { pdf.maxScaleFactor = fit * 5 }
     }
 
     @objc private func pageChanged() {
@@ -159,6 +174,9 @@ final class ReaderController: UIViewController {
         if number != NSNotFound, session.page != number {
             selection.cancel()
             session.page = number
+            if pdf.bounds.size == laidOutSize, pdf.bounds.width > 0 {
+                setScaleLimits(fit: fitScale(for: current))
+            }
         }
     }
 

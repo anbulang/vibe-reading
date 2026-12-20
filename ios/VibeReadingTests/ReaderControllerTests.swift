@@ -42,6 +42,27 @@ final class ReaderControllerTests: XCTestCase {
         }
     }
 
+    func testFitRatioUsesTopAnchorEvenWhenNextWiderPageIsCurrent() async throws {
+        let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { reader.stop() }
+        let pdf = reader.pdf
+        let cover = try XCTUnwrap(pdf.document?.page(at: 0))
+        let wide = try XCTUnwrap(pdf.document?.page(at: 1))
+        wide.rotation = 90
+        pdf.layoutDocumentView()
+        pdf.scaleFactor = pdf.bounds.width / 612 * 2
+        pdf.go(to: PDFDestination(page: cover, at: CGPoint(x: 0, y: 75)))
+        pdf.layoutIfNeeded()
+        let top = CGPoint(x: pdf.bounds.midX, y: pdf.bounds.minY)
+        XCTAssertTrue(pdf.page(for: top, nearest: false) === cover)
+        XCTAssertTrue(pdf.currentPage === wide)
+        reader.captureState()
+        let position = try XCTUnwrap(reader.session.record.position)
+        XCTAssertEqual(position.pageIndex, 0)
+        XCTAssertEqual(position.fitRatio, 2, accuracy: 0.01)
+        await reader.session.flush()
+    }
+
     func testCannotChangeChapterWithPenDown() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let reader = try await testReader(in: root)
@@ -57,6 +78,55 @@ final class ReaderControllerTests: XCTestCase {
         reader.session.tools.activity = .idle
         reader.go(toPage: 2)
         XCTAssertEqual(reader.session.page, 2)
+    }
+
+    func testMarkInNextChapterCannotRedirectWritingUndoToNeighbor() async throws {
+        let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString), pages: 5)
+        defer { reader.stop() }
+        let session = reader.session, pdf = reader.pdf
+        let doc = try XCTUnwrap(pdf.document)
+        let current = try XCTUnwrap(doc.page(at: 1))
+        let neighbor = try XCTUnwrap(doc.page(at: 2))
+        pdf.go(to: PDFDestination(page: current, at: CGPoint(x: 0, y: 380)))
+        pdf.layoutIfNeeded()
+        XCTAssertTrue(pdf.currentPage === current)
+        let word = try XCTUnwrap(doc.findString("Moving", withOptions: []).first { $0.pages.first === neighbor })
+        XCTAssertTrue(pdf.bounds.intersects(pdf.convert(word.bounds(for: neighbor), from: neighbor)))
+        let anchor = try XCTUnwrap(reader.selection.anchor(from: word, in: doc, bookID: XCTUnwrap(reader.bookID)))
+        let id = try XCTUnwrap(session.apply(.mark(.yellow), to: anchor))
+        XCTAssertEqual(session.page, 1, "新建邻章标记不能改动实际页码")
+        session.focusMark(id, existing: true)
+        XCTAssertEqual(session.page, 1, "原文点回卡片也不能改动实际页码")
+        XCTAssertEqual(session.chapterItems.map(\.id), [id], "仍能找回邻章卡片")
+
+        session.tools.choose(.pen)
+        reader.refreshTools()
+        XCTAssertEqual(session.page, 1, "书写模式的页码应与 PDF 当前页相符")
+        XCTAssertTrue(session.chapterItems.isEmpty, "退出选文后应恢复当前章")
+        let provider = reader.overlays
+        let here = try XCTUnwrap(provider.pdfView(pdf, overlayViewFor: current) as? InkCanvas)
+        let next = try XCTUnwrap(provider.pdfView(pdf, overlayViewFor: neighbor) as? InkCanvas)
+        let a = try XCTUnwrap(here.canvas.undoManager)
+        let b = try XCTUnwrap(next.canvas.undoManager)
+        for manager in [a, b] {
+            manager.groupsByEvent = false
+            manager.beginUndoGrouping()
+            manager.registerUndo(withTarget: manager) { _ in }
+            manager.endUndoGrouping()
+        }
+        provider.undo(redo: false)
+        XCTAssertFalse(a.canUndo)
+        XCTAssertTrue(b.canUndo)
+        XCTAssertNotNil(session.record.cards[id])
+        session.tools.choose(.select)
+        reader.refreshTools()
+        // 回到第 2 页页首时，PDFKit 的当前页没有变化，未必会再发翻页通知。
+        reader.go(toPage: 1)
+        pdf.layoutIfNeeded()
+        await session.flush()
+        XCTAssertEqual(session.page, 1)
+        XCTAssertTrue(session.chapterItems.isEmpty)
+        XCTAssertNil(session.focusedCardID)
     }
 
     func testUndoTargetsCurrentPageEvenWhenLastEditedNeighborIsInWindow() async throws {
@@ -91,16 +161,18 @@ final class ReaderControllerTests: XCTestCase {
             }
             manager.endUndoGrouping()
         }
-        reader.session.page = 0
+        XCTAssertTrue(pdf.currentPage === doc.page(at: 0))
         provider.undo(redo: false)
         XCTAssertFalse(currentUndo.canUndo)
         XCTAssertTrue(currentUndo.canRedo)
         XCTAssertTrue(neighborUndo.canUndo)
         XCTAssertFalse(neighborUndo.canRedo)
-        reader.session.page = 1
+        reader.go(toPage: 1)
+        XCTAssertTrue(pdf.currentPage === doc.page(at: 1))
         provider.undo(redo: true)
         XCTAssertTrue(currentUndo.canRedo, "邻页没有可重做的操作时，不能取另一页的笔画")
-        reader.session.page = 0
+        reader.go(toPage: 0)
+        XCTAssertTrue(pdf.currentPage === doc.page(at: 0))
         a.canvas.tool = PKInkingTool(.pen, color: .green)
         a.canvasViewDidBeginUsingTool(a.canvas)
         a.canvasViewDidEndUsingTool(a.canvas)

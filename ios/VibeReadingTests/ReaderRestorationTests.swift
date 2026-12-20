@@ -514,6 +514,48 @@ final class ReaderRestorationTests: XCTestCase {
         }
     }
 
+    func testRepeatedReopenUsesRotatedTargetWidthInsteadOfCoverWidth() async throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "mixed.pdf")
+        let sample = try XCTUnwrap(PDFDocument(data: SamplePDF.make(pages: 5)))
+        let target = try XCTUnwrap(sample.page(at: 2))
+        target.setBounds(CGRect(x: 12, y: 28, width: 580, height: 740), for: .cropBox)
+        target.rotation = 90
+        try XCTUnwrap(sample.dataRepresentation()).write(to: file)
+        let library = root.appending(path: "Books")
+        let original = ReaderSession(root: library)
+        await original.load(file)
+        let point = CGPoint(x: 112, y: 398)
+        original.savePosition(.init(pageIndex: 2, pagePoint: point, fitRatio: 1.5))
+        await original.flush()
+
+        // 每次都先显示普通封面，再让真实 PDFView 按存档恢复横版裁切页。
+        for width: CGFloat in [960, 760] {
+            let session = ReaderSession(root: library)
+            await session.restore()
+            let reader = ReaderController(session: session)
+            defer { reader.stop() }
+            session.controller = reader
+            reader.loadViewIfNeeded()
+            reader.view.frame = CGRect(x: 0, y: 0, width: width, height: 540)
+            reader.open(try XCTUnwrap(session.book))
+            reader.view.layoutIfNeeded()
+            let pdf = reader.pdf
+            let page = try XCTUnwrap(pdf.document?.page(at: 2))
+            XCTAssertEqual(page.rotation, 90)
+            XCTAssertTrue(pdf.currentPage === page)
+            XCTAssertEqual(pdf.minScaleFactor, width / 740, accuracy: 0.01)
+            XCTAssertEqual(pdf.scaleFactor, width / 740 * 1.5, accuracy: 0.01)
+            let top = pdf.convert(CGPoint(x: pdf.bounds.midX, y: pdf.bounds.minY), to: page)
+            XCTAssertEqual(top.x, point.x, accuracy: 2)
+            XCTAssertEqual(top.y, point.y, accuracy: 2)
+            await session.flush()
+            let saved = try XCTUnwrap(session.record.position)
+            XCTAssertEqual(saved.pageIndex, 2)
+            XCTAssertEqual(saved.fitRatio, 1.5, accuracy: 0.01)
+        }
+    }
+
     func testRestoreAtDifferentWidth() async throws {
         try FileManager.default.createDirectory(at: root,withIntermediateDirectories:true)
         let file = root.appendingPathComponent("training.pdf")
