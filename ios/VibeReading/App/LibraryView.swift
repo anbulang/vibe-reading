@@ -34,6 +34,8 @@ struct LibraryView: View {
     @State private var deleting: Target?
     @State private var query = ""
     @State private var scope = LibraryScope.all
+    @State private var selection: LibrarySelection?
+    @State private var deletionReview: LibraryDeletionReview?
     @State private var editingGroups: LibraryGroupRoute?
     @State private var visibleBook: String?
     @AppStorage private var layout: LibraryLayout
@@ -49,27 +51,36 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("书库")
+                .navigationTitle(selection.map { "已选 \($0.ids.count) 本" } ?? "书库")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { dismiss() }
-                            .accessibilityIdentifier("library.close")
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        if case .loaded(let catalog) = shelf, !catalog.books.isEmpty {
-                            importButton
+                        if selection != nil {
+                            Button("取消") { selection = nil }
+                                .accessibilityLabel("取消选择")
+                                .accessibilityIdentifier("library.selection.cancel")
+                        } else {
+                            Button("关闭") { dismiss() }
+                                .accessibilityIdentifier("library.close")
                         }
                     }
                 }
         }
         .task(id: reload) { await load() }
         .disabled(activity != nil)
-        .interactiveDismissDisabled(activity != nil)
+        .interactiveDismissDisabled(activity != nil || selection?.ids.isEmpty == false)
         .sheet(item: $editingGroups) { route in
             if case .loaded(let catalog) = shelf {
-                LibraryGroupEditor(route: route, catalog: catalog, library: session.library, sort: sort,
-                                   onChange: display)
+                LibraryGroupEditor(route: route, catalog: catalog, library: session.library, sort: sort) { updated in
+                    display(updated)
+                    if case .batch = route { selection = nil }
+                }
+            }
+        }
+        .sheet(item: $deletionReview) { review in
+            LibraryBatchDeletionSheet(review: review, session: session) { books in
+                selection = nil
+                replaceBooks(books)
             }
         }
         .overlay {
@@ -106,7 +117,7 @@ struct LibraryView: View {
             Button("删除", role: .destructive) { delete(target.book) }
         } message: { target in
             let current = session.book?.id == target.book.id ? "这是正在读的书。\n" : ""
-            Text("\(current)将删除本机 PDF 副本、分组归属、阅读进度、手动分章、卡片、对话、草稿和手写。原始 PDF 不受影响。\n此操作无法撤销。")
+            Text(current + LibraryDeletionReview.warning)
         }
         .alert(failure?.title ?? "无法打开",
                isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
@@ -134,27 +145,65 @@ struct LibraryView: View {
                 importButton
             }
         case .loaded(let catalog):
-            let search = LibrarySearch(query)
-            let books = catalog.visible(in: scope, matching: search, sort: sort)
-            VStack(spacing: 0) {
-                LibraryScopeBar(catalog: catalog, scope: $scope, layout: $layout) { editingGroups = .manage }
-                Divider()
-                if !catalog.books.isEmpty {
-                    LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
-                        .onChange(of: sort) { visibleBook = books.first?.id }
+            loaded(catalog)
+        }
+    }
+
+    private func loaded(_ catalog: LibraryCatalog) -> some View {
+        let search = LibrarySearch(query)
+        let books = catalog.visible(in: scope, matching: search, sort: sort)
+        let summary = selection?.summary(in: books)
+        return VStack(spacing: 0) {
+            LibraryScopeBar(catalog: catalog, scope: $scope, layout: $layout, selecting: selection != nil) {
+                editingGroups = .manage
+            }
+            Divider()
+            if !catalog.books.isEmpty {
+                LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
+                    .onChange(of: sort) { visibleBook = books.first?.id }
+            }
+            if books.isEmpty {
+                emptyResults(catalog, searching: !search.isEmpty)
+            } else {
+                LibraryResults(books: books, catalog: catalog, layout: layout, visibleBook: $visibleBook,
+                               session: session, selection: selection, activate: activate) { book in
+                    actions(for: Target(book: book, code: catalog.codes[book.id]))
                 }
-                if books.isEmpty {
-                    emptyResults(catalog, searching: !search.isEmpty)
-                } else {
-                    LibraryResults(books: books, catalog: catalog, layout: layout, visibleBook: $visibleBook,
-                                   session: session, open: { open(.shelf($0.id)) }) { book in
-                        actions(for: Target(book: book, code: catalog.codes[book.id]))
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let summary {
+                    Button(summary.allSelected ? "取消全选" : "全选") { selection?.toggleAll(in: books) }
+                        .disabled(books.isEmpty)
+                        .accessibilityLabel(summary.allSelected ? "取消全选当前结果" : "全选当前结果")
+                        .accessibilityIdentifier("library.selectAll")
+                } else if !catalog.books.isEmpty {
+                    Button("选择") { selection = LibrarySelection() }
+                        .accessibilityIdentifier("library.select")
+                    importButton
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let selection, let summary {
+                LibraryBatchBar(count: selection.ids.count, hiddenCount: summary.hiddenCount) {
+                    editingGroups = .batch(selection.ids, hiddenCount: summary.hiddenCount)
+                } review: {
+                    deletionReview = selection.review(in: catalog, visible: books, sort: sort, currentID: session.book?.id)
+                    if deletionReview == nil {
+                        failure = Failure(title: "无法删除", message: LibraryEditError.stale.localizedDescription)
                     }
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
-            .searchPresentationToolbarBehavior(.avoidHidingContent)
         }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+    }
+
+    private func activate(_ book: ShelfBook) {
+        if selection != nil { selection?.toggle(book.id) }
+        else { open(.shelf(book.id)) }
     }
 
     @ViewBuilder private func emptyResults(_ catalog: LibraryCatalog, searching: Bool) -> some View {
@@ -183,9 +232,13 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("这个分组还没有书", systemImage: "folder")
             } actions: {
-                Button("添加书籍") { editingGroups = .books(id) }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("library.addBooks")
+                if selection != nil {
+                    Button("查看全部") { scope = .all }
+                } else {
+                    Button("添加书籍") { editingGroups = .books(id) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("library.addBooks")
+                }
             }
         } else {
             ContentUnavailableView {
@@ -320,6 +373,7 @@ private struct LibraryScopeBar: View {
     let catalog: LibraryCatalog
     @Binding var scope: LibraryScope
     @Binding var layout: LibraryLayout
+    let selecting: Bool
     let manage: () -> Void
 
     private var title: String {
@@ -335,14 +389,14 @@ private struct LibraryScopeBar: View {
             HStack(spacing: 12) {
                 scopeMenu.frame(minWidth: 90, alignment: .leading)
                 Spacer(minLength: 0)
-                manageButton.fixedSize()
+                if !selecting { manageButton.fixedSize() }
                 picker.frame(width: 104)
             }
             VStack(spacing: 4) {
                 HStack {
                     scopeMenu
                     Spacer(minLength: 0)
-                    manageButton
+                    if !selecting { manageButton }
                 }
                 picker
             }

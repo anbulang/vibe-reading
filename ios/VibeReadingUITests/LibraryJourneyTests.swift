@@ -4,6 +4,145 @@ import XCTest
 final class LibraryJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    func testBatchDeleteRequiresReviewAndCancelRetainsSelection() {
+        let app = launch()
+        showLibrary(app)
+        let first = row(app, "滑动窗口", containing: "正在读")
+        let second = row(app, "第二本样书", containing: "第 3 页")
+        let currentID = first.identifier
+        let otherID = second.identifier
+        rename(second, to: "atlas", in: app)
+        tap(app.buttons["library.select"])
+        XCTAssertFalse(app.buttons["library.batch.groups"].isEnabled)
+        XCTAssertFalse(app.buttons["library.batch.delete"].isEnabled)
+        tap(app.buttons[currentID])
+        XCTAssertTrue(app.buttons[currentID].wait(for: \.isSelected, toEqual: true, timeout: 6))
+        XCTAssertFalse(app.buttons[currentID.replacingOccurrences(of: "library.book.", with: "library.actions.")].exists)
+        switchTo("列表", in: app)
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("atlas")
+        XCTAssertTrue(app.buttons[currentID].waitForNonExistence(timeout: 6))
+        tap(app.buttons["library.selectAll"])
+        XCTAssertTrue(app.buttons[otherID].wait(for: \.isSelected, toEqual: true, timeout: 6))
+        XCTAssertTrue(app.staticTexts["library.batch.hidden"].label.contains("1 本"))
+        tap(app.buttons["library.batch.delete"])
+        let warning = app.staticTexts["library.batch.warning"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 6))
+        for text in ["无法撤销", "本机 PDF 副本", "分组归属", "阅读进度", "手动分章", "卡片",
+                     "对话", "草稿", "手写", "原始 PDF 不受影响"] {
+            XCTAssertTrue(warning.label.contains(text), text)
+        }
+        let current = currentID.replacingOccurrences(of: "library.book.", with: "library.batch.review.")
+        let hidden = app.descendants(matching: .any)[current]
+        XCTAssertTrue(hidden.waitForExistence(timeout: 6))
+        XCTAssertTrue(hidden.label.contains("滑动窗口"))
+        XCTAssertTrue(hidden.label.contains("正在读"))
+        XCTAssertTrue(hidden.label.contains("不在当前结果"))
+        XCTAssertTrue(app.buttons["library.batch.delete.confirm"].label.contains("2 本"))
+        tap(app.buttons["library.batch.delete.cancel"])
+        XCTAssertTrue(app.buttons[otherID].wait(for: \.isSelected, toEqual: true, timeout: 6))
+        XCTAssertEqual(search.value as? String, "atlas")
+        tap(app.buttons["library.selectAll"])
+        XCTAssertTrue(app.buttons[otherID].wait(for: \.isSelected, toEqual: false, timeout: 6))
+        XCTAssertTrue(app.buttons["library.batch.delete"].isEnabled)
+        tap(app.buttons["library.selection.cancel"])
+        XCTAssertTrue(app.buttons["library.select"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons[otherID].exists)
+    }
+
+    func testBatchGroupEditingKeepsMixedMembershipAndCancellingKeepsPicks() {
+        let app = launch()
+        showLibrary(app)
+        let first = row(app, "滑动窗口", containing: "正在读")
+        let second = row(app, "第二本样书", containing: "第 3 页")
+        choose("设置分组", on: first, in: app)
+        newGroup("one", in: app)
+        tap(app.buttons["groups.save"])
+        tap(app.buttons["library.manageGroups"])
+        let group = groupRow("one", in: app)
+        let groupID = String(group.identifier.dropFirst("groups.row.".count))
+        tap(app.buttons["groups.done"])
+        tap(app.buttons["library.select"])
+        tap(app.buttons["library.selectAll"])
+        selectScope(groupID, in: app)
+        XCTAssertTrue(app.staticTexts["library.batch.hidden"].waitForExistence(timeout: 6))
+        tap(app.buttons["library.batch.groups"])
+        newGroup("cancelled", in: app)
+        tap(app.buttons["groups.cancel"])
+        XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 6))
+        tap(app.buttons["library.batch.groups"])
+        XCTAssertFalse(app.staticTexts["cancelled"].exists)
+        XCTAssertTrue(app.staticTexts["已加入 1 / 2 本"].waitForExistence(timeout: 6))
+        newGroup("both", in: app)
+        tap(app.buttons["groups.save"])
+        XCTAssertTrue(app.buttons["library.select"].waitForExistence(timeout: 6))
+        XCTAssertTrue(first.label.contains("one"))
+        XCTAssertTrue(first.label.contains("both"))
+        selectScope("all", in: app)
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        XCTAssertTrue(second.label.contains("both"))
+        XCTAssertFalse(second.label.contains("one"))
+        for option in ["全部加入", "全部移出"] {
+            tap(app.buttons["library.select"])
+            tap(app.buttons["library.selectAll"])
+            tap(app.buttons["library.batch.groups"])
+            tap(app.segmentedControls["groups.batch." + groupID].buttons[option])
+            tap(app.buttons["groups.save"])
+            XCTAssertTrue(app.buttons["library.select"].waitForExistence(timeout: 6))
+            XCTAssertEqual(first.label.contains("one"), option == "全部加入")
+            XCTAssertEqual(second.label.contains("one"), option == "全部加入")
+            XCTAssertTrue(first.label.contains("both"))
+            XCTAssertTrue(second.label.contains("both"))
+        }
+    }
+
+    func testBatchDeletionOfNamesakesRequiresConfirmationAndLeavesLibraryEmptyOnRelaunch() {
+        let app = launch()
+        showLibrary(app)
+        let current = row(app, "滑动窗口", containing: "正在读")
+        let other = row(app, "第二本样书", containing: "第 3 页")
+        let ids = [current.identifier, other.identifier]
+        rename(current, to: "atlas", in: app)
+        rename(other, to: "atlas", in: app)
+        tap(app.buttons["library.select"])
+        tap(app.buttons["library.selectAll"])
+        tap(app.buttons["library.batch.delete"])
+        for id in ids {
+            let key = id.replacingOccurrences(of: "library.book.", with: "library.batch.review.")
+            let item = app.descendants(matching: .any)[key]
+            XCTAssertTrue(item.waitForExistence(timeout: 6))
+            XCTAssertTrue(item.label.contains("atlas"))
+            XCTAssertTrue(item.label.contains(id.dropFirst("library.book.".count).prefix(6).uppercased()))
+        }
+        tap(app.buttons["library.batch.delete.confirm"])
+        XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["library.import"].isHittable)
+        XCTAssertFalse(app.buttons["library.select"].exists)
+        tap(app.buttons["library.close"])
+        XCTAssertTrue(app.buttons["book.open"].waitForExistence(timeout: 6))
+        app.terminate()
+        let resumed = launch(resume: true)
+        tap(resumed.buttons["library.open"])
+        XCTAssertTrue(resumed.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
+    }
+
+    func testBatchModeDeletingOnlyOtherBookReturnsToCurrentChat() {
+        let app = launch()
+        tap(app.buttons["card.open"])
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+        showLibrary(app)
+        let other = row(app, "第二本样书", containing: "第 3 页")
+        tap(app.buttons["library.select"])
+        tap(other)
+        tap(app.buttons["library.batch.delete"])
+        tap(app.buttons["library.batch.delete.confirm"])
+        XCTAssertTrue(other.waitForNonExistence(timeout: 6))
+        tap(row(app, "滑动窗口", containing: "正在读"))
+        waitForReader(app)
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+    }
+
     private func pickSort(_ option: String, expect label: String, in app: XCUIApplication) {
         let menu = app.buttons["library.sort"]
         tap(menu)

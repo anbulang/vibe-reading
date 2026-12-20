@@ -5,6 +5,7 @@ enum LibraryGroupRoute: Hashable, Identifiable {
     case name(UUID?)
     case books(UUID)
     case membership(String)
+    case batch(Set<String>, hiddenCount: Int)
 
     var id: Self { self }
 }
@@ -76,6 +77,10 @@ struct LibraryGroupEditor: View {
         case .membership(let id):
             if let book = catalog.books.first(where: { $0.id == id }) {
                 BookGroupsEditor(catalog: catalog, book: book) { edit in save(edit) }
+            }
+        case .batch(let ids, let hiddenCount):
+            LibraryBatchGroupEditor(groups: catalog.groups, bookIDs: ids, hiddenCount: hiddenCount) { draft in
+                save(.batch(draft))
             }
         }
     }
@@ -162,7 +167,7 @@ struct LibraryGroupEditor: View {
     }
 }
 
-private struct GroupNameForm: View {
+struct GroupNameForm: View {
     let groups: [LibraryGroup]
     let original: LibraryGroup?
     let addingToDraft: Bool
@@ -199,7 +204,7 @@ private struct GroupNameForm: View {
                 if case .failure(let problem) = checked, !input.isEmpty {
                     Text(problem.localizedDescription).foregroundStyle(.red)
                 } else if addingToDraft {
-                    Text("添加后会自动勾选，保存书籍分组时生效。")
+                    Text("添加后会自动选中，保存书籍分组时生效。")
                 }
             }
         }
@@ -327,7 +332,7 @@ private struct GroupBooksEditor: View {
     }
 }
 
-private struct GroupSelectionActions: ViewModifier {
+struct GroupSelectionActions: ViewModifier {
     let changed: Bool
     let save: () -> Void
     @Environment(\.dismiss) private var dismiss

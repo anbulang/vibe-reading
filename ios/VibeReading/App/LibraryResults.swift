@@ -84,7 +84,8 @@ struct LibraryResults<Actions: View>: View {
     let layout: LibraryLayout
     @Binding var visibleBook: String?
     let session: ReaderSession
-    let open: (ShelfBook) -> Void
+    let selection: LibrarySelection?
+    let activate: (ShelfBook) -> Void
     @ViewBuilder let actions: (ShelfBook) -> Actions
     @ScaledMetric(relativeTo: .body) private var minimumWidth: CGFloat = 148
 
@@ -95,11 +96,22 @@ struct LibraryResults<Actions: View>: View {
             ScrollView {
                 LazyVGrid(columns: Array(repeating: column, count: count), spacing: layout == .grid ? 24 : 8) {
                     ForEach(books) { book in
+                        let selected = selection?.ids.contains(book.id)
                         LibraryBookButton(book: book, code: catalog.codes[book.id],
                                           groups: catalog.groups(for: book.id).map(\.name),
-                                          layout: layout, session: session, open: { open(book) })
+                                          layout: layout, session: session, selected: selected,
+                                          activate: { activate(book) })
                             .overlay(alignment: layout == .grid ? .bottomTrailing : .trailing) {
-                                actions(book)
+                                if let selected {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                        .font(.title2)
+                                        .foregroundStyle(selected ? Color.accentColor : .secondary)
+                                        .frame(width: LibraryLayout.menuTarget, height: LibraryLayout.menuTarget)
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                } else {
+                                    actions(book)
+                                }
                             }
                             .padding(.horizontal, layout == .grid ? 0 : 12)
                             .padding(.vertical, layout == .grid ? 0 : 10)
@@ -107,6 +119,10 @@ struct LibraryResults<Actions: View>: View {
                                 if layout == .list {
                                     RoundedRectangle(cornerRadius: 12)
                                         .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                }
+                                if selected == true {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color.accentColor.opacity(0.09))
                                 }
                             }
                     }
@@ -129,7 +145,8 @@ private struct LibraryBookButton: View {
     let groups: [String]
     let layout: LibraryLayout
     let session: ReaderSession
-    let open: () -> Void
+    let selected: Bool?
+    let activate: () -> Void
     @State private var saved: ShelfProgress?
     @State private var cover = LibraryCover.retry
 
@@ -137,7 +154,7 @@ private struct LibraryBookButton: View {
         let current = session.book?.id == book.id
         let progress = cover.progress(saved: saved, currentPage: current ? session.page + 1 : nil)
         let label = progress.map(book.pageLabel) ?? "正在读取进度…"
-        return Button(action: open) {
+        return Button(action: activate) {
             LibraryBookLabel(book: book, layout: layout, image: cover.image, pageLabel: label,
                              current: current, unavailable: progress == .unavailable, code: code, groups: groups)
         }
@@ -145,8 +162,10 @@ private struct LibraryBookButton: View {
         .accessibilityLabel(([book.title, code, book.isPinned ? "已置顶" : nil,
                               current ? "正在读" : nil, label].compactMap { $0 } + groups)
             .joined(separator: "，"))
-        .accessibilityHint(current ? "返回当前书籍" :
-                           progress == .unavailable ? "请重新导入原 PDF" : "从上次的位置继续阅读")
+        .accessibilityAddTraits(selected == true ? .isSelected : [])
+        .accessibilityHint(selected.map { $0 ? "取消选择这本书" : "选择这本书" } ??
+                           (current ? "返回当前书籍" :
+                            progress == .unavailable ? "请重新导入原 PDF" : "从上次的位置继续阅读"))
         .accessibilityIdentifier("library.book.\(book.id)")
         .task(id: book.id) {
             guard !current else { return }
