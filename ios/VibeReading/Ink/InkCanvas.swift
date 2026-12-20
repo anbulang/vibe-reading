@@ -74,10 +74,17 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     private var changedAfterBegin = false
     private(set) var usingTool = false
     private var confirmedLift = false
-    private(set) var awaitingInk = false {
+    // PencilKit 交付的是整页快照。上一次抬笔可能已经采集了新图，但还没收到对应通知。
+    private struct PendingInk {
+        var priorRevision: UInt64?
+        var current = false
+        var any: Bool { priorRevision != nil || current }
+    }
+    var awaitingInk: Bool { pendingInk.any }
+    private var pendingInk = PendingInk() {
         didSet {
-            if oldValue != awaitingInk {
-                provider?.session.ink.notePencil(key, token: token, awaiting: awaitingInk)
+            if oldValue.any != pendingInk.any {
+                provider?.session.ink.notePencil(key, token: token, awaiting: pendingInk.any)
             }
         }
     }
@@ -211,8 +218,8 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         usingTool = true
-        awaitingInk = true
-        lastNotifiedRevision = revision
+        if !awaitingInk { lastNotifiedRevision = revision }
+        pendingInk = PendingInk(priorRevision: awaitingInk ? revision : nil, current: true)
         changedAfterBegin = false
         confirmedLift = false
         outOfBounds = false
@@ -223,7 +230,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         confirmedLift = !expectingUpdates
         if !usingTool && confirmedLift && changedAfterBegin {
             capture()
-            awaitingInk = false
+            pendingInk.current = false
             provider?.finishIfDetached(self)
         }
     }
@@ -231,15 +238,15 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func cancelPencil() {
         guard usingTool || awaitingInk else { return }
         capture()
-        awaitingInk = false
+        pendingInk.current = false
         if usingTool { endUse() }
         else { provider?.finishIfDetached(self) }
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         capture()
-        // 橡皮不依赖压力，空擦也不会发变更回调。画笔则需已确认的变更或抬笔后的最终回调。
-        if canvasView.tool is PKEraserTool || (changedAfterBegin && confirmedLift) { awaitingInk = false }
+        // 空擦和取消只能结束本次操作，不能确认更早的笔迹。
+        if canvasView.tool is PKEraserTool || (changedAfterBegin && confirmedLift) { pendingInk.current = false }
         endUse()
     }
 
@@ -258,8 +265,12 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         // 同一份估计笔压的重复通知不能释放离屏画布。抬笔先采集的新图仍需接受首次通知。
         guard revision != lastNotifiedRevision else { return }
         lastNotifiedRevision = revision
-        changedAfterBegin = true
-        if !usingTool { awaitingInk = false }
+        let onlyPrior = pendingInk.priorRevision == revision
+        pendingInk.priorRevision = nil
+        if !onlyPrior {
+            changedAfterBegin = true
+            if !usingTool { pendingInk.current = false }
+        }
         provider?.finishIfDetached(self)
     }
 
