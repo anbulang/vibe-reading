@@ -4,6 +4,95 @@ import XCTest
 final class LibraryJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    private func layoutButton(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.segmentedControls["library.layout"].buttons[name]
+    }
+
+    private func switchTo(_ layout: String, in app: XCUIApplication) {
+        let button = layoutButton(layout, in: app)
+        tap(button)
+        XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 6))
+    }
+
+    func testGridAndListLayOutTheSameBooksAndRememberTheChoice() {
+        let app = launch()
+        showLibrary(app)
+        let active = row(app, "滑动窗口", containing: "正在读")
+        let other = row(app, "第二本样书", containing: "第 3 页")
+        let id = active.identifier
+        XCTAssertTrue(layoutButton("网格", in: app).isSelected)
+        XCTAssertGreaterThan(other.frame.minX, active.frame.minX)
+        let gridWidth = active.frame.width
+        switchTo("列表", in: app)
+        XCTAssertGreaterThan(active.frame.width, gridWidth)
+        XCTAssertGreaterThan(other.frame.minY, active.frame.minY)
+        XCTAssertEqual(active.identifier, id)
+        tap(app.buttons["library.close"])
+        showLibrary(app)
+        XCTAssertTrue(layoutButton("列表", in: app).wait(for: \.isSelected, toEqual: true, timeout: 6))
+        app.terminate()
+        let restored = launch(resume: true)
+        showLibrary(restored)
+        XCTAssertTrue(layoutButton("列表", in: restored).wait(for: \.isSelected, toEqual: true, timeout: 6))
+        tap(row(restored, "第二本样书", containing: "第 3 页"))
+        waitForReader(restored)
+        XCTAssertTrue(restored.staticTexts["3 / 4"].waitForExistence(timeout: 6))
+        showLibrary(restored)
+        switchTo("网格", in: restored)
+        tap(restored.buttons[id])
+        waitForReader(restored)
+        XCTAssertTrue(restored.buttons["card.sample"].waitForExistence(timeout: 6))
+    }
+
+    func testLayoutSwitchKeepsSearchScopeAndIndependentBookActions() {
+        let app = launch()
+        showLibrary(app)
+        let target = row(app, "第二本样书", containing: "第 3 页")
+        let id = target.identifier
+        rename(target, to: "atlas", in: app)
+        choose("设置分组", on: app.buttons[id], in: app)
+        newGroup("reading", in: app)
+        tap(app.buttons["groups.save"])
+        tap(app.buttons["library.manageGroups"])
+        let group = groupRow("reading", in: app)
+        let groupID = String(group.identifier.dropFirst("groups.row.".count))
+        tap(app.buttons["groups.done"])
+        selectScope(groupID, in: app)
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("atla")
+        for layout in ["列表", "网格"] {
+            switchTo(layout, in: app)
+            XCTAssertEqual(search.value as? String, "atla")
+            XCTAssertTrue(app.buttons["library.scope"].label.contains("reading"))
+            let book = row(app, "atlas", containing: "第 3 页")
+            XCTAssertEqual(book.identifier, id)
+            XCTAssertTrue(book.label.contains("reading"))
+            choose("删除", on: book, in: app)
+            tap(app.alerts.firstMatch.buttons["取消"])
+            XCTAssertTrue(app.buttons["library.close"].exists)
+            XCTAssertTrue(app.buttons[id].exists)
+        }
+    }
+
+    func testUnavailableBookAndCurrentConversationSurviveSwitchingLayouts() {
+        let app = launch(extra: ["-vr-missing-copy"])
+        tap(app.buttons["card.open"])
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+        showLibrary(app)
+        for layout in ["列表", "网格"] {
+            switchTo(layout, in: app)
+            let unavailable = row(app, "第二本样书", containing: "副本不可用")
+            choose("重命名", on: unavailable, in: app)
+            tap(app.alerts["重命名"].buttons["取消"])
+            tap(unavailable)
+            tap(app.alerts["无法打开"].buttons["知道了"])
+        }
+        tap(row(app, "滑动窗口", containing: "正在读"))
+        waitForReader(app)
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+    }
+
     func testEmptyLibraryAllowsGroupSetupAndStillOffersImport() {
         let app = launch(extra: ["-vr-empty-library"])
         tap(app.buttons["library.open"])

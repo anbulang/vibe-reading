@@ -1,0 +1,205 @@
+import SwiftUI
+
+/// 两种布局共用书目、可见位置和异步任务。以书籍身份保持切换前的浏览位置。
+struct LibraryResults<Actions: View>: View {
+    let books: [ShelfBook]
+    let catalog: LibraryCatalog
+    let layout: LibraryLayout
+    let searching: Bool
+    let session: ReaderSession
+    let open: (ShelfBook) -> Void
+    @ViewBuilder let actions: (ShelfBook) -> Actions
+    @ScaledMetric(relativeTo: .body) private var minimumWidth: CGFloat = 148
+    @State private var visibleBook: String?
+
+    var body: some View {
+        GeometryReader { proxy in
+            let count = layout.columnCount(width: proxy.size.width - 40, minimum: minimumWidth)
+            let column = GridItem(.flexible(minimum: 0), spacing: LibraryLayout.spacing, alignment: .topLeading)
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack {
+                        Text(searching ? "搜索结果" : "最近阅读")
+                        Spacer()
+                        Text("\(books.count) 本").monospacedDigit()
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    LazyVGrid(columns: Array(repeating: column, count: count), spacing: layout == .grid ? 24 : 8) {
+                        ForEach(books) { book in
+                            LibraryBookButton(book: book, code: catalog.codes[book.id],
+                                              groups: catalog.groups(for: book.id).map(\.name),
+                                              layout: layout, session: session, open: { open(book) })
+                                .overlay(alignment: layout == .grid ? .bottomTrailing : .trailing) {
+                                    actions(book)
+                                }
+                                .padding(.horizontal, layout == .grid ? 0 : 12)
+                                .padding(.vertical, layout == .grid ? 0 : 10)
+                                .background {
+                                    if layout == .list {
+                                        RoundedRectangle(cornerRadius: 12)
+                                            .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                    }
+                                }
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 28)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .scrollPosition(id: $visibleBook, anchor: .top)
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+}
+
+private struct LibraryBookButton: View {
+    let book: ShelfBook
+    let code: String?
+    let groups: [String]
+    let layout: LibraryLayout
+    let session: ReaderSession
+    let open: () -> Void
+    @State private var saved: ShelfProgress?
+    @State private var image: CGImage?
+
+    var body: some View {
+        let current = session.book?.id == book.id
+        let progress = current ? .page(session.page + 1) : saved
+        let label = progress.map(book.pageLabel) ?? "正在读取进度…"
+        return Button(action: open) {
+            LibraryBookLabel(book: book, layout: layout, image: image, pageLabel: label,
+                             current: current, unavailable: progress == .unavailable, code: code, groups: groups)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(([book.title, code, current ? "正在读" : nil, label].compactMap { $0 } + groups)
+            .joined(separator: "，"))
+        .accessibilityHint(current ? "返回当前书籍" : "从上次的位置继续阅读")
+        .accessibilityIdentifier("library.book.\(book.id)")
+        .task(id: book.id) {
+            guard !current else { return }
+            let result = await session.library.progress(for: book)
+            if !Task.isCancelled { saved = result }
+        }
+        .task(id: book.id, priority: .utility) {
+            let result = await session.library.cover(for: book)
+            if !Task.isCancelled { image = result }
+        }
+        .onDisappear { image = nil }
+    }
+}
+
+private struct LibraryBookLabel: View {
+    let book: ShelfBook
+    let layout: LibraryLayout
+    let image: CGImage?
+    let pageLabel: String
+    let current: Bool
+    let unavailable: Bool
+    var code: String?
+    var groups: [String] = []
+
+    var body: some View {
+        Group {
+            if layout == .grid { tile } else { row }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var tile: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            LibraryBookCover(book: book, image: image, compact: false)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 6)
+            Text(book.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2, reservesSpace: true)
+            identifier
+            groupNames
+            VStack(alignment: .leading, spacing: 3) {
+                readingBadge
+                page
+            }
+            .frame(minHeight: 44, alignment: .leading)
+            .padding(.trailing, 44)
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 14) {
+            LibraryBookCover(book: book, image: image, compact: true)
+                .frame(width: 60, height: 80)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(book.title).font(.headline).lineLimit(3)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { readingBadge; page; identifier }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 5) { readingBadge; page; identifier }
+                }
+                groupNames
+            }
+        }
+        .padding(.trailing, 48)
+    }
+
+    @ViewBuilder private var identifier: some View {
+        if let code {
+            Text(code).font(.caption.monospaced()).foregroundStyle(.secondary)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(.quaternary, in: .rect(cornerRadius: 5))
+        }
+    }
+
+    @ViewBuilder private var groupNames: some View {
+        if !groups.isEmpty {
+            Text(groups.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+    }
+
+    @ViewBuilder private var readingBadge: some View {
+        if current {
+            Text("正在读").font(.caption.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 5))
+        }
+    }
+
+    private var page: some View {
+        HStack(spacing: 4) {
+            if unavailable { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+            Text(pageLabel)
+        }
+        .font(layout == .grid ? .caption.monospacedDigit() : .subheadline.monospacedDigit())
+        .foregroundStyle(.secondary)
+    }
+}
+
+#if DEBUG
+#Preview("网格与列表") {
+    let first = ShelfBook(id: "1", title: "滑动窗口", pageCount: 80)
+    let other = ShelfBook(id: "2", title: "同名的长标题不会遮住书籍标识", pageCount: 4)
+    ScrollView {
+        VStack(spacing: 24) {
+            HStack(alignment: .top, spacing: 16) {
+                LibraryBookLabel(book: first, layout: .grid, image: nil, pageLabel: "第 25 页 / 共 80 页",
+                                 current: true, unavailable: false, groups: ["算法", "在读"])
+                LibraryBookLabel(book: other, layout: .grid, image: nil, pageLabel: "副本不可用",
+                                 current: false, unavailable: true, code: "A7E364")
+            }
+            LibraryBookLabel(book: first, layout: .list, image: nil, pageLabel: "第 25 页 / 共 80 页",
+                             current: true, unavailable: false, groups: ["算法", "在读"])
+            LibraryBookLabel(book: other, layout: .list, image: nil, pageLabel: "副本不可用",
+                             current: false, unavailable: true, code: "A7E364")
+        }
+        .padding()
+    }
+}
+#endif

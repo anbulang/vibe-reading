@@ -35,6 +35,12 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var scope = LibraryScope.all
     @State private var editingGroups: LibraryGroupRoute?
+    @AppStorage private var layout: LibraryLayout
+
+    init(session: ReaderSession) {
+        self.session = session
+        _layout = AppStorage(wrappedValue: .grid, LibraryLayout.preferenceKey(for: session.library.root))
+    }
 
     var body: some View {
         NavigationStack {
@@ -126,12 +132,15 @@ struct LibraryView: View {
             let search = LibrarySearch(query)
             let books = catalog.visible(in: scope, matching: search)
             VStack(spacing: 0) {
-                LibraryScopeBar(catalog: catalog, scope: $scope) { editingGroups = .manage }
+                LibraryScopeBar(catalog: catalog, scope: $scope, layout: $layout) { editingGroups = .manage }
                 Divider()
                 if books.isEmpty {
                     emptyResults(catalog, searching: !search.isEmpty)
                 } else {
-                    results(books, in: catalog, searching: !search.isEmpty)
+                    LibraryResults(books: books, catalog: catalog, layout: layout, searching: !search.isEmpty,
+                                   session: session, open: { open(.shelf($0.id)) }) { book in
+                        actions(for: Target(book: book, code: catalog.codes[book.id]))
+                    }
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
@@ -176,32 +185,6 @@ struct LibraryView: View {
                 Button("查看全部") { scope = .all }
             }
         }
-    }
-
-    private func results(_ books: [ShelfBook], in catalog: LibraryCatalog, searching: Bool) -> some View {
-        List {
-            Section {
-                ForEach(books) { book in
-                    let code = catalog.codes[book.id]
-                    HStack(spacing: 10) {
-                        LibraryBookButton(book: book, code: code,
-                                          groups: catalog.groups(for: book.id).map(\.name),
-                                          session: session) {
-                            open(.shelf(book.id))
-                        }
-                        actions(for: Target(book: book, code: code))
-                    }
-                }
-            } header: {
-                HStack {
-                    Text(searching ? "搜索结果" : "最近阅读")
-                    Spacer()
-                    Text("\(books.count) 本")
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
     }
 
     private var importButton: some View {
@@ -314,6 +297,7 @@ struct LibraryView: View {
 private struct LibraryScopeBar: View {
     let catalog: LibraryCatalog
     @Binding var scope: LibraryScope
+    @Binding var layout: LibraryLayout
     let manage: () -> Void
 
     private var title: String {
@@ -325,37 +309,70 @@ private struct LibraryScopeBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Menu {
-                option("全部", count: catalog.books.count, scope: .all, id: "all")
-                option("未分组", count: catalog.ungroupedCount, scope: .ungrouped, id: "ungrouped")
-                if !catalog.groups.isEmpty {
-                    Divider()
-                    ForEach(catalog.groups) { group in
-                        option(group.name, count: group.bookIDs.count, scope: .group(group.id), id: group.id.uuidString)
-                    }
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: scope == .all ? "books.vertical" : "folder")
-                    Text(title).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption.bold())
-                }
-                .font(.headline)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                scopeMenu.frame(minWidth: 90, alignment: .leading)
+                Spacer(minLength: 0)
+                manageButton.fixedSize()
+                picker.frame(width: 104)
             }
-            .menuOrder(.fixed)
-            .accessibilityLabel("查看分组，\(title)")
-            .accessibilityIdentifier("library.scope")
-            Spacer(minLength: 0)
-            Button("管理分组", action: manage)
-                .frame(minHeight: 44)
-                .layoutPriority(1)
-                .accessibilityIdentifier("library.manageGroups")
+            VStack(spacing: 4) {
+                HStack {
+                    scopeMenu
+                    Spacer(minLength: 0)
+                    manageButton
+                }
+                picker
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 4)
+    }
+
+    private var manageButton: some View {
+        Button("管理分组", action: manage)
+            .frame(minHeight: 44)
+            .layoutPriority(1)
+            .accessibilityIdentifier("library.manageGroups")
+    }
+
+    private var picker: some View {
+        Picker("书库视图", selection: $layout) {
+            Image(systemName: "square.grid.2x2")
+                .accessibilityLabel("网格")
+                .tag(LibraryLayout.grid)
+            Image(systemName: "list.bullet")
+                .accessibilityLabel("列表")
+                .tag(LibraryLayout.list)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("library.layout")
+    }
+
+    private var scopeMenu: some View {
+        Menu {
+            option("全部", count: catalog.books.count, scope: .all, id: "all")
+            option("未分组", count: catalog.ungroupedCount, scope: .ungrouped, id: "ungrouped")
+            if !catalog.groups.isEmpty {
+                Divider()
+                ForEach(catalog.groups) { group in
+                    option(group.name, count: group.bookIDs.count, scope: .group(group.id), id: group.id.uuidString)
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: scope == .all ? "books.vertical" : "folder")
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }
+            .font(.headline)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("查看分组，\(title)")
+        .accessibilityIdentifier("library.scope")
     }
 
     private func option(_ name: String, count: Int, scope value: LibraryScope, id: String) -> some View {
@@ -369,98 +386,3 @@ private struct LibraryScopeBar: View {
         .accessibilityIdentifier("library.scope.\(id)")
     }
 }
-
-private struct LibraryBookButton: View {
-    let book: ShelfBook
-    let code: String?
-    let groups: [String]
-    let session: ReaderSession
-    let action: () -> Void
-    @State private var saved: ShelfProgress?
-
-    var body: some View {
-        let current = session.book?.id == book.id
-        let progress = current ? .page(session.page + 1) : saved
-        let label = progress.map(book.pageLabel) ?? "正在读取进度…"
-        return Button(action: action) {
-            LibraryBookRow(title: book.title, pageLabel: label, current: current,
-                           unavailable: progress == .unavailable, code: code, groups: groups)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(([book.title, code, current ? "正在读" : nil, label].compactMap { $0 } + groups)
-            .joined(separator: "，"))
-        .accessibilityHint(current ? "返回当前书籍" : "从上次的位置继续阅读")
-        .accessibilityIdentifier("library.book.\(book.id)")
-        .task(id: book.id) {
-            guard !current else { return }
-            let result = await session.library.progress(for: book)
-            if !Task.isCancelled { saved = result }
-        }
-    }
-}
-
-private struct LibraryBookRow: View {
-    let title: String
-    let pageLabel: String
-    let current: Bool
-    let unavailable: Bool
-    var code: String?
-    var groups: [String] = []
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: unavailable ? "exclamationmark.triangle" : current ? "book.fill" : "book.closed")
-                .font(.title2)
-                .foregroundStyle(unavailable ? Color.orange : current ? .accentColor : .secondary)
-                .frame(width: 46, height: 56)
-                .background(current ? Color.accentColor.opacity(0.09) : Color.secondary.opacity(0.08),
-                            in: .rect(cornerRadius: 9))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.headline).lineLimit(3).multilineTextAlignment(.leading)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { metadata }
-                    VStack(alignment: .leading, spacing: 5) { metadata }
-                }
-                if !groups.isEmpty {
-                    Text(groups.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder private var metadata: some View {
-        if current {
-            Text("正在读").font(.caption.weight(.medium))
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 5))
-        }
-        Text(pageLabel).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-        if let code {
-            Text(code).font(.caption.monospaced()).foregroundStyle(.secondary)
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(.quaternary, in: .rect(cornerRadius: 5))
-        }
-    }
-}
-
-#if DEBUG
-#Preview("最近阅读") {
-    List {
-        LibraryBookRow(title: "滑动窗口", pageLabel: "第 25 页 / 共 80 页", current: true, unavailable: false,
-                       groups: ["算法", "在读"])
-        LibraryBookRow(title: "第二本样书", pageLabel: "第 3 页 / 共 4 页", current: false, unavailable: false)
-        LibraryBookRow(title: "同名的长标题不会遮住书籍标识", pageLabel: "第 3 页 / 共 4 页",
-                       current: false, unavailable: false, code: "A7E364")
-        LibraryBookRow(title: "本机书籍", pageLabel: "副本不可用", current: false, unavailable: true)
-    }
-}
-#endif
