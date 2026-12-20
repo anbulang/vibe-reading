@@ -1,11 +1,12 @@
 # 本会话图片与文件索引
 
-路径更新：2026-12-15。文档和图片均使用相对路径。
+路径更新：2026-12-16。文档和图片均使用相对路径。
 
 历史聊天消息无法由此文件改写；以下图片和链接指向迁移后已存在的文件。v0.3 为当前设计，其余为历史稿。原始图片未修改或重新生成。
 
 ## 当前主要文件
 
+- [选文松手即标黄](design/2026-12-16/ipad-reader-p1/selection.png) · [极光紫与普通高亮对比](design/2026-12-16/ipad-reader-p1/aurora.png)（iPad 模拟器，自制样例）
 - [第一阶段 iPad 阅读原型](design/2026-12-15/ipad-reader-p1/README.md) · [五页预览 PDF](design/2026-12-15/ipad-reader-p1/Vibe-Reading-iPad-Preview.pdf)
 - [当前产品规格 v0.3](product/mvp-v0.3.md)
 - [当前设计说明](design/2026-11-10/revision-v0.3/README.md)

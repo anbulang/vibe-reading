@@ -1,0 +1,69 @@
+name: VibeReading
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Debug.xcconfig
+settings:
+  base:
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    SWIFT_VERSION: "6.0"
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_EMIT_LOC_STRINGS: NO
+targets:
+  VibeReading:
+    type: application
+    platform: iOS
+    sources:
+      - VibeReading
+      - Fixtures
+      # 以完整的 Icon Composer 文件交给资源编译器，避免拆开复制内部图层。
+      - path: AppIcon.icon
+        type: file
+        buildPhase: resources
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: com.anbulang.vibereading.prototype
+        INFOPLIST_KEY_CFBundleDisplayName: Vibe Reading
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_FILE: VibeReading/Info.plist
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: NO
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        SUPPORTS_MACCATALYST: NO
+  VibeReadingTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [VibeReadingTests]
+    dependencies:
+      - target: VibeReading
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "2"
+        PRODUCT_BUNDLE_IDENTIFIER: com.anbulang.vibereading.prototype.tests
+  VibeReadingUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [VibeReadingUITests]
+    dependencies:
+      - target: VibeReading
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "2"
+        PRODUCT_BUNDLE_IDENTIFIER: com.anbulang.vibereading.prototype.uitests
+        TEST_TARGET_NAME: VibeReading
+schemes:
+  VibeReading:
+    build:
+      targets:
+        VibeReading: all
+        VibeReadingTests: [test]
+        VibeReadingUITests: [test]
+    test:
+      targets:
+        - VibeReadingTests
+        - VibeReadingUITests
