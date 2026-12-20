@@ -69,6 +69,87 @@ final class LibraryPinningTests: LibraryTestCase {
         XCTAssertEqual(try Data(contentsOf: marker), data)
     }
 
+    func testRetryMissingLegacyDirectoryKeepsUnknownImportDateAfterRestart() async throws {
+        let library = BookLibrary(root: root)
+        let file = try sample("找回旧书", pages: 3)
+        let old = try await library.importPDF(from: file)
+        let other = try await library.importPDF(from: sample("有日期", pages: 5))
+        let books = try await library.shelf()
+        _ = try await library.setPinned(true, for: books[0])
+        _ = try await library.setPinned(true, for: books[1])
+        let index = try editIndex { $0[1]["importedAt"] = nil }
+        let directory = old.url.deletingLastPathComponent()
+        try FileManager.default.moveItem(at: directory, to: folder.appending(path: "丢失的目录"))
+        let missing = try await library.shelf()
+        XCTAssertNil(missing[1].importedAt)
+
+        let full = BookLibrary(root: root, writeCurrent: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        do {
+            _ = try await full.importPDF(from: file)
+            XCTFail("书单没有写入时应撤回本次安装")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        XCTAssertEqual(try Data(contentsOf: marker), index)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        let afterFailure = try await library.shelf()
+        XCTAssertNil(afterFailure[1].importedAt)
+
+        _ = try await library.importPDF(from: file)
+        let restarted = BookLibrary(root: root)
+        let repaired = try await restarted.catalog()
+        XCTAssertEqual(repaired.books.map(\.id), [old.id, other.id])
+        XCTAssertTrue(repaired.books.allSatisfy(\.isPinned))
+        XCTAssertEqual(repaired.books[0].entryID, books[1].entryID)
+        XCTAssertNil(repaired.books[0].importedAt)
+        for reversed in [false, true] {
+            let order = LibrarySort(.imported, reversed: reversed)
+            XCTAssertEqual(repaired.visible(in: .all, sort: order).map(\.id), [other.id, old.id])
+        }
+        _ = try await restarted.open(id: old.id)
+        let reopened = try await BookLibrary(root: root).shelf()
+        XCTAssertNil(reopened[0].importedAt)
+    }
+
+    func testLegacyCurrentPointerWithoutDirectoryKeepsUnknownDateAfterRepairAndPin() async throws {
+        let library = BookLibrary(root: root)
+        let file = try sample("旧版当前书", pages: 4)
+        let id = try BookLibrary.digest(file)
+        try await library.prepareLibraryRoot()
+        try JSONSerialization.data(withJSONObject: ["id": id, "title": "旧版当前书"]).write(to: marker)
+        _ = try await library.importPDF(from: file)
+        let recovered = try await library.shelf()
+        XCTAssertNil(recovered[0].importedAt)
+        _ = try await library.setPinned(true, for: recovered[0])
+        _ = try await library.importPDF(from: file)
+        let restarted = try await BookLibrary(root: root).shelf()
+        XCTAssertEqual(restarted[0].id, id)
+        XCTAssertTrue(restarted[0].isPinned)
+        XCTAssertNil(restarted[0].importedAt)
+    }
+
+    func testMisorderedCurrentRowRetainsPinDateAndIdentityWhenEditingAnotherBook() async throws {
+        let library = BookLibrary(root: root)
+        _ = try await library.importPDF(from: sample("另一册", pages: 3))
+        let file = try sample("原书名", pages: 5)
+        let active = try await library.importPDF(from: file)
+        let books = try await library.shelf()
+        let renamed = try await library.rename(books[0], to: "我的书名")
+        let expected = try await library.setPinned(true, for: renamed[0])
+        let index = try editIndex { $0.swapAt(0, 1) }
+        let corrected = try await library.shelf()
+        XCTAssertEqual(corrected, expected)
+        XCTAssertEqual(try Data(contentsOf: marker), index)
+
+        _ = try await library.setPinned(true, for: corrected[1])
+        let fresh = BookLibrary(root: root)
+        let restored = try await fresh.shelf()
+        XCTAssertEqual(restored[0], expected[0])
+        XCTAssertTrue(restored[1].isPinned)
+        let current = try await fresh.current()
+        XCTAssertEqual(current?.id, active.id)
+        let reimported = try await fresh.importPDF(from: file)
+        XCTAssertEqual(reimported.title, "我的书名")
+    }
+
     private func editIndex(_ edit: (inout [[String: Any]]) -> Void) throws -> Data {
         var top = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as? [String: Any])
         var books = try XCTUnwrap(top["recent"] as? [[String: Any]])
@@ -128,15 +209,24 @@ final class LibraryPinningTests: LibraryTestCase {
         let first = try XCTUnwrap(saved[0].importedAt)
         XCTAssertTrue((start...end).contains(first))
         _ = try await library.setPinned(true, for: saved[0])
+        let notes = try writeRecord(for: a, pageIndex: 2)
         try FileManager.default.removeItem(at: a.url)
         let missing = try await library.shelf()
         XCTAssertTrue(missing[0].isPinned)
         XCTAssertEqual(missing[0].importedAt, first)
+        let full = BookLibrary(root: root, writeCurrent: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        do {
+            _ = try await full.importPDF(from: file)
+            XCTFail("修复失败只能撤回刚放入的 PDF")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: a.url.path))
+        XCTAssertEqual(try Data(contentsOf: recordURL(a)), notes)
         _ = try await library.importPDF(from: file)
         let repaired = try await library.shelf()
         XCTAssertTrue(repaired[0].isPinned)
         XCTAssertEqual(repaired[0].importedAt, first)
         XCTAssertEqual(repaired[0].entryID, saved[0].entryID)
+        XCTAssertEqual(try Data(contentsOf: recordURL(a)), notes)
     }
 
     func testMultiplePinsAndUnpinNeverRewriteRecencyOrSelectACurrentBook() async throws {

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import PDFKit
 
 enum BookChoice: Sendable {
@@ -167,18 +168,28 @@ actor BookLibrary {
         try Task.checkCancellation()
         let folder = try checkedFolder(for: book.id)
         let destination = book.url
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let installing = try !AtomicFiles.checkType(destination, .typeRegular)
-        if installing {
-            try fm.moveItem(at: temp, to: destination)
-        } else if try Self.digest(destination) != book.id {
-            _ = try fm.replaceItemAt(destination, withItemAt: temp)
-        }
+        var createdFolder = false
+        var installed = false
         do {
-            return try makeCurrent(book, installedAt: installing ? .now : nil)
+            return try makeCurrent(book) {
+                if try !AtomicFiles.checkType(folder, .typeDirectory) {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+                    createdFolder = true
+                }
+                if try !AtomicFiles.checkType(destination, .typeRegular) {
+                    try fm.moveItem(at: temp, to: destination)
+                    installed = true
+                    return .now
+                }
+                if try Self.digest(destination) != book.id {
+                    _ = try fm.replaceItemAt(destination, withItemAt: temp)
+                }
+                return nil
+            }
         } catch {
-            // 旧书扫描会发现留在目录里的副本。只撤回这次新放入的文件，保留原有书籍和批注。
-            if installing { try? fm.removeItem(at: destination) }
+            // 只撤回这次放入的副本。rmdir 只会移除空目录，保留已有目录和任何新写入的记录。
+            if installed { try? fm.removeItem(at: destination) }
+            if createdFolder { _ = Darwin.rmdir(folder.path) }
             throw error
         }
     }

@@ -9,6 +9,8 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     var sourceVersion: LibrarySourceVersion?
     var isPinned = false
     var importedAt: Date?
+    // 修复前已无原目录，之后不能再用新目录的日期估算首次导入时间。
+    var importDateUnknown: Bool?
 
     func newTitle(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,6 +65,8 @@ extension ShelfBook {
         if let date = try? values.decode(Date.self, forKey: .importedAt),
            date > .distantPast, date < .distantFuture {
             importedAt = date
+        } else {
+            importDateUnknown = try? values.decode(Bool.self, forKey: .importDateUnknown)
         }
     }
 }
@@ -200,12 +204,16 @@ extension BookLibrary {
         var books = (index.recent ?? []).filter {
             Self.validBookID($0.id) && !$0.title.isEmpty && seen.insert($0.id).inserted
         }
-        for offset in books.indices where books[offset].importedAt == nil {
+        for offset in books.indices where books[offset].importedAt == nil && books[offset].importDateUnknown != true {
             books[offset].importedAt = legacyImportDate(for: books[offset].id)
         }
         if let id = index.id, books.first?.id != id {
-            books.removeAll { $0.id == id }
-            books.insert(legacyBook(id: id, title: index.title), at: 0)
+            if let offset = books.firstIndex(where: { $0.id == id }) {
+                let active = books.remove(at: offset)
+                books.insert(active, at: 0)
+            } else {
+                books.insert(legacyBook(id: id, title: index.title), at: 0)
+            }
         }
         return books
     }
@@ -264,21 +272,28 @@ extension BookLibrary {
         return state.books
     }
 
-    func makeCurrent(_ candidate: Book, installedAt: Date? = nil) throws -> Book {
+    func makeCurrent(_ candidate: Book, install: () throws -> Date? = { nil }) throws -> Book {
         var book = candidate
         let index = try indexForUpdate()
         var recent = index.map(indexedBooks) ?? []
         // 先用旧书单核对归属，防止损坏记录中的孤立标识在同一 PDF 重导后重新生效。
         let groups = LibraryGroup.retained(index?.groups?.values ?? [], for: recent)
         let previous = recent.first { $0.id == book.id }
-        let importedAt = previous?.importedAt ?? installedAt ?? legacyImportDate(for: book.id)
-        if let previous, previous.customTitle == true { book.title = previous.title }
+        // 先读完旧书单再安装副本。即使原目录丢失，修复时间也不能冒充首次导入时间。
+        let installedAt = try install()
+        let importedAt: Date?
+        if let previous {
+            importedAt = previous.importedAt
+            if previous.customTitle == true { book.title = previous.title }
+        } else {
+            importedAt = installedAt ?? legacyImportDate(for: book.id)
+        }
         recent.removeAll { $0.id == book.id }
         // 同一份 PDF 删除后再导入时，旧的操作确认不能作用于新记录。
         recent.insert(ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount,
                                 customTitle: previous?.customTitle, entryID: previous?.entryID ?? UUID(),
                                 sourceVersion: LibrarySourceVersion(book.url), isPinned: previous?.isPinned ?? false,
-                                importedAt: importedAt), at: 0)
+                                importedAt: importedAt, importDateUnknown: importedAt == nil ? true : nil), at: 0)
         try saveShelf(recent, currentID: book.id, groups: groups)
         return book
     }
