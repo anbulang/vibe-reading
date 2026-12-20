@@ -115,6 +115,7 @@ final class ReaderJourneyTests: XCTestCase {
         excerpt.press(forDuration: 0.65)
         let delete = app.buttons["selection.delete"]
         XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(delete.label, "删除标记")
         XCTAssertTrue(app.buttons["card.sample"].isHittable)
         XCTAssertGreaterThan(close.frame.minY, excerpt.frame.maxY)
         XCTAssertLessThan(delete.frame.maxY, close.frame.minY)
@@ -135,7 +136,9 @@ final class ReaderJourneyTests: XCTestCase {
         excerpt.press(forDuration: 0.65)
         let delete = app.buttons["selection.delete"]
         XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertEqual(delete.label, "删除整卡")
         XCTAssertEqual(app.buttons["selection.mark"].value as? String, "极光紫")
+        XCTAssertEqual(app.buttons["selection.explain"].label, "继续对话")
         XCTAssertTrue(app.buttons["selection.explain"].isHittable)
         delete.tap()
         let undo = app.buttons["card.undo"]
@@ -196,7 +199,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Window"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons["card.sample"].label, "The targets are shifted by one token.")
         actions.tap()
-        app.buttons["取消标记"].tap()
+        app.buttons["仅去掉高亮"].tap()
         XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["reader.saved"].waitForExistence(timeout: 5))
         app.terminate()
@@ -218,7 +221,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
         let text = reply.label
         app.buttons["chat.actions"].tap()
-        app.buttons["删除卡片"].tap()
+        app.buttons["删除整卡"].tap()
         let undo = app.buttons["card.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["还没有卡片"].exists)
@@ -267,7 +270,7 @@ final class ReaderJourneyTests: XCTestCase {
         app.buttons["card.open"].tap()
         XCTAssertTrue(app.staticTexts["chat.reply"].firstMatch.waitForExistence(timeout: 4))
         app.buttons["chat.actions"].tap()
-        app.buttons["取消标记"].tap()
+        app.buttons["仅去掉高亮"].tap()
         app.buttons["chat.back"].tap()
         let menu = app.buttons["card.actions"]
         XCTAssertTrue(menu.waitForExistence(timeout: 4))
@@ -280,7 +283,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertEqual(mark.value as? String, "极光紫")
         XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
         menu.tap()
-        app.buttons["删除卡片"].tap()
+        app.buttons["删除整卡"].tap()
         XCTAssertTrue(mark.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.buttons["card.undo"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["还没有卡片"].exists)
@@ -338,6 +341,9 @@ final class ReaderJourneyTests: XCTestCase {
         body.press(forDuration: 0.65)
         let mark = app.buttons["selection.mark"]
         let explain = app.buttons["selection.explain"]
+        let saved = app.staticTexts["reader.notice"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 3))
+        XCTAssertEqual(saved.label, "已存入本章卡片")
         XCTAssertTrue(mark.waitForExistence(timeout: 3))
         XCTAssertTrue(mark.isHittable)
         XCTAssertEqual(mark.label, "标记")
@@ -349,13 +355,14 @@ final class ReaderJourneyTests: XCTestCase {
         explain.tap()
         let reply = app.staticTexts["chat.reply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 4))
-        XCTAssertEqual(reply.label, "此选段暂无模拟解释")
+        XCTAssertEqual(reply.label, "本段暂无示例，标记已保留")
         app.buttons["chat.back"].tap()
         XCTAssertTrue(actions.element(boundBy: 1).waitForExistence(timeout: 4))
         XCTAssertEqual(actions.count, 2)
         body.tap()
         XCTAssertTrue(mark.waitForExistence(timeout: 3))
         XCTAssertEqual(mark.value as? String, "黄色")
+        XCTAssertEqual(explain.label, "继续对话")
         XCTAssertFalse(app.images["card.explained"].exists)
     }
 

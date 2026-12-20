@@ -9,6 +9,137 @@ final class ReaderRestorationTests: XCTestCase {
     let key = PageKey(bookID:"book",index:48)
     override func tearDown() { try? FileManager.default.removeItem(at:root) }
 
+    func testFirstMarkFollowsDurableSaveNotAnExistingCardOrRefinement() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(session.book?.id)
+        let old = CardSample.anchor(page: 0, book: book)
+        let id = session.record.cards.upsert(old, action: .mark(.yellow))
+        session.apply(.mark(.blue), to: old)
+        session.apply(.mark(.blue), to: CardSample.anchor(at: 25, page: 0, book: book), refining: id)
+        await session.flush()
+        XCTAssertNil(session.toast)
+        session.apply(.explain, to: CardSample.anchor(at: 55, page: 0, book: book))
+        XCTAssertNil(session.toast)
+        await session.flush()
+        XCTAssertEqual(session.toast, "已存入本章卡片")
+        XCTAssertTrue(session.showsSidebar)
+        session.toast = nil
+        session.apply(.mark(.yellow), to: CardSample.anchor(at: 75, page: 0, book: book))
+        await session.flush()
+        XCTAssertNil(session.toast)
+    }
+
+    func testFailedFirstMarkWaitsForRetryAndDoesNotCelebrateDeletedCards() async throws {
+        let full = root.appending(path: "full")
+        let session = ReaderSession(root: root.appending(path: "Books")) { data, url in
+            if FileManager.default.fileExists(atPath: full.path) { throw CocoaError(.fileWriteOutOfSpace) }
+            try AtomicFiles.write(data, to: url)
+        }
+        let reader = try await testReader(in: root, session: session)
+        defer { reader.stop() }
+        let anchor = CardSample.anchor(page: 0, book: try XCTUnwrap(session.book?.id))
+        let removed = try XCTUnwrap(session.apply(.mark(.yellow), to: anchor))
+        session.deleteCard(removed)
+        await session.flush()
+        XCTAssertNil(session.toast)
+        try Data().write(to: full)
+        session.apply(.mark(.yellow), to: anchor)
+        await session.flush()
+        XCTAssertTrue(session.saveFailed)
+        XCTAssertNil(session.toast)
+        try FileManager.default.removeItem(at: full)
+        await session.retry()
+        XCTAssertFalse(session.saveFailed)
+        XCTAssertEqual(session.toast, "已存入本章卡片")
+        XCTAssertFalse(session.showsSidebar)
+    }
+
+    func testFirstNonEmptyInkSaveIsIndependentOfTextAndIgnoresEmptyErase() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let page = PageKey(bookID: try XCTUnwrap(session.book?.id), index: 0)
+        let token = session.ink.attach(page)
+        func save(_ drawing: PKDrawing, _ revision: UInt64) async {
+            session.ink.enqueue(drawing, geometry: DrawingSample.geometry, revision: revision, key: page, token: token)
+            await session.flush()
+        }
+        await save(PKDrawing(), 1)
+        XCTAssertNil(session.toast)
+        await save(PKDrawing(strokes: [DrawingSample.stroke()]), 2)
+        XCTAssertEqual(session.toast, "已保存到原页")
+        session.toast = nil
+        await save(PKDrawing(strokes: [DrawingSample.stroke(y: 128)]), 3)
+        XCTAssertNil(session.toast)
+        session.apply(.mark(.yellow), to: CardSample.anchor(page: 0, book: page.bookID))
+        await session.flush()
+        XCTAssertEqual(session.toast, "已存入本章卡片")
+    }
+
+    func testFirstSaveHintsRemainDismissedAcrossSessionsInOneLibrary() async throws {
+        let suite = "reader.test." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let books = root.appending(path: "Books")
+        let session = ReaderSession(root: books, tipDefaults: defaults)
+        let reader = try await testReader(in: root, session: session)
+        let page = PageKey(bookID: try XCTUnwrap(session.book?.id), index: 0)
+        session.apply(.mark(.yellow), to: CardSample.anchor(page: 0, book: page.bookID))
+        await session.flush()
+        XCTAssertEqual(session.toast, "已存入本章卡片")
+        reader.stop()
+        let restored = ReaderSession(root: books, tipDefaults: defaults)
+        await restored.restore()
+        XCTAssertEqual(restored.book?.id, page.bookID)
+        restored.apply(.mark(.yellow), to: CardSample.anchor(at: 66, page: 0, book: page.bookID))
+        await restored.flush()
+        XCTAssertNil(restored.toast)
+        let token = restored.ink.attach(page)
+        restored.ink.enqueue(PKDrawing(strokes: [DrawingSample.stroke()]), geometry: DrawingSample.geometry,
+                             revision: 1, key: page, token: token)
+        await restored.flush()
+        XCTAssertEqual(restored.toast, "已保存到原页")
+        let third = ReaderSession(root: books, tipDefaults: defaults)
+        await third.restore()
+        let nextToken = third.ink.attach(page)
+        third.ink.enqueue(PKDrawing(strokes: [DrawingSample.stroke(y: 96)]), geometry: DrawingSample.geometry,
+                          revision: 2, key: page, token: nextToken)
+        await third.flush()
+        XCTAssertNil(third.toast)
+    }
+
+    func testFirstInkHintWaitsForRetryAndStaysSilentIfErasedBeforeRetry() async throws {
+        let full = root.appending(path: "full")
+        let session = ReaderSession(root: root.appending(path: "Books")) { data, url in
+            if url.pathExtension == "plist" && FileManager.default.fileExists(atPath: full.path) {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try AtomicFiles.write(data, to: url)
+        }
+        let reader = try await testReader(in: root, session: session)
+        defer { reader.stop() }
+        let page = PageKey(bookID: try XCTUnwrap(session.book?.id), index: 0)
+        let token = session.ink.attach(page)
+        for n in 1...2 {
+            try Data().write(to: full)
+            session.ink.enqueue(PKDrawing(strokes: [DrawingSample.stroke()]), geometry: DrawingSample.geometry,
+                                revision: UInt64(n * 2), key: page, token: token)
+            await session.flush()
+            XCTAssertTrue(session.saveFailed)
+            XCTAssertNil(session.toast)
+            if n == 1 {
+                session.ink.enqueue(PKDrawing(), geometry: DrawingSample.geometry, revision: 3, key: page, token: token)
+                await session.flush()
+            }
+            try FileManager.default.removeItem(at: full)
+            await session.retry()
+            XCTAssertFalse(session.saveFailed)
+            XCTAssertEqual(session.toast, n == 1 ? nil : "已保存到原页")
+        }
+    }
+
     func testFailedInkSurvivesDetachRetryAndMoreWriting() async throws {
         let disk = ReaderStore(root: root)
         _ = try await disk.saveInk(DrawingSample.make(1), for: key)
@@ -53,7 +184,7 @@ final class ReaderRestorationTests: XCTestCase {
         let ink = InkSession(store: store)
         let token = ink.attach(key)
         var results: [Bool] = []
-        ink.writeResult = { results.append($0) }
+        ink.writeResult = { results.append($0.success) }
         ink.enqueue(PKDrawing(), geometry: DrawingSample.geometry, revision: 4, key: key, token: token)
         await ink.flush()
         XCTAssertEqual(results, [false])

@@ -119,7 +119,7 @@ final class SelectionControllerTests: XCTestCase {
         XCTAssertEqual(original.source.title, neighbor.source.title)
         fingerHold(target, on: reader)
         let delete = try XCTUnwrap(deleteButton(in: reader))
-        XCTAssertEqual(delete.accessibilityLabel, "删除")
+        XCTAssertEqual(delete.accessibilityLabel, "删除整卡")
         delete.sendActions(for: .touchUpInside)
         XCTAssertNil(session.record.cards[id])
         XCTAssertEqual(session.chapterItems, [neighbor])
@@ -127,6 +127,41 @@ final class SelectionControllerTests: XCTestCase {
         session.undoRemoval()
         XCTAssertEqual(session.record.cards[id], original)
         XCTAssertEqual(session.chapterItems.count, 2)
+        await session.flush()
+    }
+
+    func testMenuDistinguishesPlainMarksNotesAndUnansweredChatsWhileVisible() async throws {
+        let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { reader.stop() }
+        let session = reader.session
+        let point = try tip("window moves", in: reader, offset: 2)
+        pencilTap(point, on: reader)
+        let id = try XCTUnwrap(session.chapterItems.first?.id)
+        fingerHold(point, on: reader)
+        let menu = try selectionMenu(in: reader)
+        let buttons = menu.subviews.compactMap { $0 as? UIButton }
+        let mark = try XCTUnwrap(buttons.first { $0.accessibilityIdentifier == "selection.mark" })
+        let explain = try XCTUnwrap(buttons.first { $0.accessibilityIdentifier == "selection.explain" })
+        XCTAssertEqual(try deleteButton(in: reader)?.configuration?.title, "删除标记")
+        XCTAssertEqual(mark.menu?.children.last?.title, "取消标记")
+        XCTAssertEqual(explain.accessibilityLabel, "解释")
+        session.record.cards.update(id) { $0.note = "备注" }
+        reader.selection.refresh()
+        XCTAssertEqual(try deleteButton(in: reader)?.configuration?.title, "删除整卡")
+        XCTAssertEqual(mark.menu?.children.last?.title, "仅去掉高亮")
+        XCTAssertEqual(explain.configuration?.title, "解释")
+        session.record.cards.update(id) {
+            $0.conversation.append(.assistant, text: LocalExplanation.missingExcerpt, quote: nil)
+        }
+        reader.selection.refresh()
+        XCTAssertEqual(explain.configuration?.title, "继续对话")
+        XCTAssertEqual(explain.accessibilityLabel, "继续对话")
+        XCTAssertEqual(mark.accessibilityValue, "黄色")
+        XCTAssertFalse(mark.menu?.children.contains { $0.title == "极光紫" } ?? true)
+        session.record.cards.update(id) { $0.conversation.append(.assistant, text: "示例", quote: nil) }
+        reader.selection.refresh()
+        XCTAssertEqual(mark.accessibilityValue, "极光紫")
+        XCTAssertEqual(explain.configuration?.title, "继续对话")
         await session.flush()
     }
 

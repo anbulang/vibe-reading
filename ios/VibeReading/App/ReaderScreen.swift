@@ -73,6 +73,7 @@ struct ReaderScreen: View {
                 if let toast = session.toast {
                     Text(toast).font(.callout).padding(12).background(.regularMaterial, in: Capsule())
                         .allowsHitTesting(false)
+                        .accessibilityIdentifier("reader.notice")
                 }
             }
             .padding(.top, 64)

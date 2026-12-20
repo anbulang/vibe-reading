@@ -173,7 +173,7 @@ struct CardList: View {
             } label: {
                 HStack {
                     Image(systemName: card.chat == nil ? "sparkles" : "bubble.left.and.text.bubble.right")
-                    Text(card.chat == nil ? "解释" : "继续对话")
+                    Text(card.menuState.conversationTitle)
                     Spacer()
                     if !card.conversation.draft.isEmpty { Text("有草稿").foregroundStyle(.secondary) }
                     Image(systemName: "chevron.right").font(.caption)

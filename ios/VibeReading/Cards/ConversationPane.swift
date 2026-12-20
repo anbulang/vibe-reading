@@ -116,10 +116,16 @@ struct ConversationPane: View {
 
     private func bubble(_ message: CardConversation.Message) -> some View {
         let reader = message.role == .reader
+        let missing = !reader && message.text == LocalExplanation.missingExcerpt
+        let kept = card.displayHighlight != nil && !session.saveFailed
+        let text = missing ? (kept ? "本段暂无示例，标记已保留" : "本段暂无示例") : message.text
         return HStack(alignment: .top, spacing: 9) {
             if reader { Spacer(minLength: 28) }
-            else { Image(systemName: "sparkles").foregroundStyle(accent).padding(.top, 9).accessibilityHidden(true) }
-            Text(message.text).lineSpacing(4).textSelection(.enabled)
+            else {
+                Image(systemName: LocalExplanation.providesContent(message.text) ? "sparkles" : "info.circle")
+                    .foregroundStyle(accent).padding(.top, 9).accessibilityHidden(true)
+            }
+            Text(text).lineSpacing(4).textSelection(.enabled)
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .background(reader ? Color.accentColor.opacity(0.14) : Color(uiColor: .systemBackground),
                             in: .rect(cornerRadius: 16))

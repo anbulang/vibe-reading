@@ -1,5 +1,48 @@
 import SwiftUI
 
+/// 只记录两种提示是否展示过。测试书库默认只保存在内存，不影响个人书库。
+private struct FirstSaveTips {
+    enum Tip: String {
+        case card = "vr.tip.savedCard", ink = "vr.tip.savedInk"
+        var text: String { self == .card ? "已存入本章卡片" : "已保存到原页" }
+    }
+    private let defaults: UserDefaults?
+    private var shown: Set<Tip> = []
+    var newCards: Set<UUID> = []
+    var inkPages: Set<PageKey> = []
+
+    init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        for tip in [Tip.card, .ink] where defaults?.bool(forKey: tip.rawValue) == true {
+            shown.insert(tip)
+        }
+    }
+
+    mutating func noteCard(_ id: UUID) {
+        if !shown.contains(.card) { newCards.insert(id) }
+    }
+
+    mutating func noteInk(_ result: InkSession.WriteResult) {
+        guard !shown.contains(.ink) else { return }
+        if result.hasInk { inkPages.insert(result.key) }
+        else { inkPages.remove(result.key) }
+    }
+
+    mutating func next(in cards: ChapterCards) -> String? {
+        let tip: Tip
+        if newCards.contains(where: { cards[$0]?.displayHighlight != nil }) {
+            tip = .card
+            newCards.removeAll()
+        } else if !inkPages.isEmpty {
+            tip = .ink
+            inkPages.removeAll()
+        } else { return nil }
+        shown.insert(tip)
+        defaults?.set(true, forKey: tip.rawValue)
+        return tip.text
+    }
+}
+
 @MainActor @Observable
 final class ReaderSession {
     let library: BookLibrary
@@ -70,10 +113,12 @@ final class ReaderSession {
     func apply(_ action: CardAction, to anchor: TextAnchor, refining previous: UUID? = nil) -> UUID? {
         guard !readOnly, !busy, tools.mode == .select, anchor.valid,
               let book, book.id == anchor.page.bookID, anchor.page.index < book.pageCount else { return nil }
-        let newSelection = previous == nil && removals.last != nil &&
-            !record.cards.items.contains { $0.source.text?.key == anchor.key }
+        let count = record.cards.items.count
         let id = record.cards.upsert(anchor, action: action, refining: previous)
-        if newSelection { removals.trackRedraw(id, for: anchor.key) }
+        if previous == nil, record.cards.items.count > count {
+            saveTips.noteCard(id)
+            if removals.last != nil { removals.trackRedraw(id, for: anchor.key) }
+        }
         removals.forgetHighlight(on: id)
         if let previous, previous != id { clearMissingListPosition(previous) }
         switch action {
@@ -91,6 +136,7 @@ final class ReaderSession {
 
     func clearMissingListPosition(_ id: UUID) {
         guard record.cards[id] == nil else { return }
+        saveTips.newCards.remove(id)
         if record.listPosition?.top == id { record.listPosition = nil }
         if focusedCardID == id { focus(on: nil) }
     }
@@ -107,7 +153,11 @@ final class ReaderSession {
     var busy = false
     var readOnly = false
     var message: String?
-    var saveFailed = false
+    var saveFailed = false {
+        didSet {
+            if saveFailed, toast == FirstSaveTips.Tip.card.text || toast == FirstSaveTips.Tip.ink.text { toast = nil }
+        }
+    }
     var saving = false
     var inkSaving = false
     var canReportSaved: Bool {
@@ -120,17 +170,32 @@ final class ReaderSession {
     @ObservationIgnored private var recordWriter: Task<Void, Never>?
     @ObservationIgnored private var queued: (String,ReaderRecord)?
     @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var saveTips: FirstSaveTips
 
-    init(root: URL = BookLibrary.defaultRoot, writer: @escaping ReaderStore.Write = AtomicFiles.write,
+    init(root: URL = BookLibrary.defaultRoot, tipDefaults: UserDefaults? = nil,
+         writer: @escaping ReaderStore.Write = AtomicFiles.write,
          explanation: any ExplanationProviding = LocalExplanation()) {
+        saveTips = FirstSaveTips(defaults: tipDefaults ?? (root == BookLibrary.defaultRoot ? .standard : nil))
         self.explanation = explanation
         library = BookLibrary(root: root)
         store = ReaderStore(root: root, write: writer)
         ink = InkSession(store:store)
-        ink.writeProgress = { [weak self] in self?.inkSaving = $0 }
-        ink.writeResult = { [weak self] success in
-            if !success { self?.saveFailed = true }
+        ink.writeProgress = { [weak self] writing in
+            self?.inkSaving = writing
+            if !writing { self?.showFirstSaveTip() }
         }
+        ink.writeResult = { [weak self] result in
+            guard let self else { return }
+            if !result.success { saveFailed = true }
+            if result.key.bookID == book?.id { saveTips.noteInk(result) }
+        }
+    }
+
+    private func showFirstSaveTip() {
+        // 等待两条写入队列排空。失败时保留候选，重试或擦除后再核对。
+        guard !saveFailed, !saving, !inkSaving, !busy, !readOnly, toast == nil,
+              let text = saveTips.next(in: record.cards) else { return }
+        notice(text)
     }
 
     func notice(_ text: String) {
@@ -138,7 +203,10 @@ final class ReaderSession {
         toast = text
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { self?.toast = nil }
+            if !Task.isCancelled {
+                self?.toast = nil
+                self?.showFirstSaveTip()
+            }
         }
     }
 
@@ -178,6 +246,10 @@ final class ReaderSession {
         }
         delay?.cancel()
         dirty = false
+        saveTips.newCards.removeAll()
+        saveTips.inkPages.removeAll()
+        toastTask?.cancel()
+        toast = nil
         removals.clear()
         panelMarkY = nil
         focus(on: nil)
@@ -237,6 +309,7 @@ final class ReaderSession {
             }
             recordWriter = nil
             if !dirty { saving = false }
+            showFirstSaveTip()
         }
     }
 
@@ -255,6 +328,7 @@ final class ReaderSession {
         do {
             try await store.retryPending()
             saveFailed = await store.hasPending
+            showFirstSaveTip()
         } catch is ReaderStore.VersionConflict {
             saveFailed = true
             message = "磁盘上已有其他版本，本次修改未写入。请先另行保留修改，再重新启动阅读器以读取磁盘版本。"

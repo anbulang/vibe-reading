@@ -42,7 +42,9 @@ struct DebugFixture {
                 throw LibraryError.damaged
             }
             session.showsSidebar = true
-            session.apply(.mark(.yellow), to: anchor)
+            // 预置卡来自样书，首次保存提示留给测试里的真实选文。
+            _ = session.record.cards.upsert(anchor, action: .mark(.yellow))
+            session.changed(immediate: true)
             if ProcessInfo.processInfo.arguments.contains("-vr-prior-highlights"),
                let original = session.chapterItems.first {
                 // 首卡在原列表顶部。随后在章首和章末加入长短不一的真实选段，原首卡不再位于零偏移。
