@@ -4,6 +4,47 @@ import XCTest
 
 @MainActor
 final class LibraryManagementSessionTests: LibraryTestCase {
+    func testLibraryImportPreservesOpenConversationAndDraft() async throws {
+        let session = ReaderSession(root: root)
+        let reader = try await testReader(in: folder, pages: 5, session: session)
+        defer { reader.stop() }
+        let current = try XCTUnwrap(session.book)
+        let currentID = current.id
+        let document = try XCTUnwrap(reader.pdf.document)
+        let id = try XCTUnwrap(session.apply(.mark(.blue), to: CardSample.anchor(page: 0, book: currentID)))
+        session.openExplanation(cardID: id)
+        session.setDraft("继续问这一段", cardID: id)
+        let new = try sample("待阅读", pages: 4)
+        let result = await session.library.importPDFs([current.url, new, new])
+        XCTAssertEqual(result.imported.map(\.fileName), ["待阅读.pdf"])
+        XCTAssertEqual(result.skipped.count, 2)
+        XCTAssertEqual(session.book?.id, currentID)
+        XCTAssertTrue(reader.pdf.document === document)
+        XCTAssertEqual(session.activeCardID, id)
+        XCTAssertEqual(session.record.cards[id]?.conversation.draft, "继续问这一段")
+        await session.flush()
+        let resumed = ReaderSession(root: root)
+        await resumed.restore()
+        XCTAssertEqual(resumed.book?.id, currentID)
+        XCTAssertEqual(resumed.record.cards[id]?.conversation.draft, "继续问这一段")
+        let after = try await resumed.library.catalog()
+        XCTAssertEqual(after, result.catalog)
+    }
+
+    func testFirstLibraryImportDoesNotOpenABookOnRelaunch() async throws {
+        let session = ReaderSession(root: root)
+        let file = try sample("新资料", pages: 3)
+        let result = await session.library.importPDFs([file])
+        XCTAssertEqual(result.imported.count, 1)
+        XCTAssertNil(session.book)
+        let resumed = ReaderSession(root: root)
+        await resumed.restore()
+        XCTAssertNil(resumed.book)
+        let id = try XCTUnwrap(result.importedIDs.first)
+        try await resumed.open(.shelf(id))
+        XCTAssertEqual(resumed.book?.title, "新资料")
+    }
+
     func testBatchDeleteOthersPreservesLiveDocumentDraftAndResumeTarget() async throws {
         let session = ReaderSession(root: root)
         try await session.open(.file(sample("甲", pages: 2)))

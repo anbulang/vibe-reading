@@ -53,9 +53,9 @@
 
 **接口**　用第 2 步的结果驱动进度和结果界面，保存完成后刷新现有书库，不调用切书操作。
 
-- [ ] 先写 `testLibraryImportPreservesOpenConversationAndDraft` 和书库界面回归，核对 `XCTAssertEqual(session.book?.id, currentID)`、`XCTAssertTrue(app.staticTexts["library.import.summary"].exists)`、重复与失败原因、空库与重启。检查现有应用无新入口。
-- [ ] 书库文件选择器开启多选。进度页可停止，结果页能逐项查看，空选择和选择器取消不提示错误。保留阅读页与欢迎页直接打开功能。样书只在显式调试参数和隔离目录下启用。
-- [ ] 更新文档，执行验证命令，核对测试包符号和 Release 内容、临时副本叠加手写与图标编译、链接和 Git 状态。更新交接，按路径提交。
+- [x] 先写 `testLibraryImportPreservesOpenConversationAndDraft` 和书库界面回归，核对 `XCTAssertEqual(session.book?.id, currentID)`、`XCTAssertTrue(app.staticTexts["library.import.summary"].exists)`、重复与失败原因、空库与重启。检查现有应用无新入口。
+- [x] 书库文件选择器开启多选。进度页可停止，结果页能逐项查看，空选择和选择器取消不提示错误。保留阅读页与欢迎页直接打开功能。样书只在显式调试参数和隔离目录下启用。
+- [x] 更新文档，执行验证命令，核对测试包符号和 Release 内容、临时副本叠加手写与图标编译、链接和 Git 状态。更新交接，按路径提交。
 - [ ] 完成一次独立审查，复现和修正重要发现，运行回归。
 - [ ] 真机另行验证，iPad 继续留给手写走查。
 

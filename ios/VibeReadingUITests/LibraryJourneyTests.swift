@@ -4,6 +4,85 @@ import XCTest
 final class LibraryJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    private func importBooks(_ app: XCUIApplication, expecting summary: String) {
+        tap(app.buttons["library.import"])
+        let counts = app.staticTexts["library.import.summary"]
+        XCTAssertTrue(counts.waitForExistence(timeout: 10))
+        XCTAssertEqual(counts.label, summary)
+    }
+
+    func testLibraryImportShowsReasonsAndDoesNotReplaceCurrentConversation() {
+        let app = launch(extra: ["-vr-import-mixed"])
+        tap(app.buttons["card.open"])
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+        showLibrary(app)
+        importBooks(app, expecting: "导入 2 本 · 跳过 2 份 · 失败 1 份")
+        let items = app.descendants(matching: .any)
+        for (index, file, detail) in [(3, "无效.pdf", "无法读取"), (0, "滑动窗口.pdf", "书库已有"),
+                                      (2, "教材副本.pdf", "本次导入")] {
+            let item = items["library.import.entry.\(index)"]
+            XCTAssertTrue(item.waitForExistence(timeout: 6))
+            XCTAssertTrue(item.label.contains(file))
+            XCTAssertTrue(item.label.contains(detail))
+        }
+        tap(app.buttons["library.import.done"])
+        XCTAssertTrue(row(app, "教材", containing: "第 1 页").exists)
+        XCTAssertTrue(row(app, "讲义", containing: "第 1 页").exists)
+        importBooks(app, expecting: "导入 0 本 · 跳过 4 份 · 失败 1 份")
+        XCTAssertFalse(app.buttons["library.import.select"].exists)
+        tap(app.buttons["library.import.done"])
+        tap(row(app, "滑动窗口", containing: "正在读"))
+        waitForReader(app)
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+    }
+
+    func testLibraryImportSelectsOnlyNewBooksForGroupingAcrossFilters() {
+        let app = launch(extra: ["-vr-import-mixed"])
+        showLibrary(app)
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("missing")
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        importBooks(app, expecting: "导入 2 本 · 跳过 2 份 · 失败 1 份")
+        tap(app.buttons["library.import.select"])
+        let first = row(app, "教材", containing: "第 1 页")
+        let second = row(app, "讲义", containing: "第 1 页")
+        let old = row(app, "滑动窗口", containing: "正在读")
+        XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(second.isSelected)
+        XCTAssertFalse(old.isSelected)
+        tap(app.buttons["library.batch.groups"])
+        newGroup("imported", in: app)
+        tap(app.buttons["groups.save"])
+        XCTAssertTrue(app.buttons["library.select"].waitForExistence(timeout: 6))
+        XCTAssertTrue(first.label.contains("imported"))
+        XCTAssertTrue(second.label.contains("imported"))
+        XCTAssertFalse(old.label.contains("imported"))
+    }
+
+    func testLibraryImportSingleAndRepeatKeepWelcomePageAndFilters() {
+        let app = launch(extra: ["-vr-empty-library", "-vr-import-single"])
+        tap(app.buttons["library.open"])
+        importBooks(app, expecting: "导入 1 本 · 跳过 0 份 · 失败 0 份")
+        tap(app.buttons["library.import.done"])
+        XCTAssertTrue(row(app, "教材", containing: "第 1 页").exists)
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("missing")
+        importBooks(app, expecting: "导入 0 本 · 跳过 1 份 · 失败 0 份")
+        XCTAssertFalse(app.buttons["library.import.select"].exists)
+        tap(app.buttons["library.import.done"])
+        XCTAssertTrue(app.buttons["library.close"].waitForExistence(timeout: 6))
+        XCTAssertEqual(search.value as? String, "missing")
+        tap(app.buttons["library.close"])
+        XCTAssertTrue(app.buttons["book.open"].waitForExistence(timeout: 6))
+        app.terminate()
+        let resumed = launch(resume: true)
+        XCTAssertTrue(resumed.buttons["book.open"].waitForExistence(timeout: 6))
+        tap(resumed.buttons["library.open"])
+        XCTAssertTrue(row(resumed, "教材", containing: "第 1 页").exists)
+    }
+
     func testBatchDeleteRequiresReviewAndCancelRetainsSelection() {
         let app = launch()
         showLibrary(app)

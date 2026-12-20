@@ -27,6 +27,7 @@ struct LibraryView: View {
     @State private var shelf = Shelf.loading
     @State private var reload = 0
     @State private var importing = false
+    @State private var importRequest: LibraryImportRequest?
     @State private var activity: String?
     @State private var failure: Failure?
     @State private var renaming: Target?
@@ -65,10 +66,13 @@ struct LibraryView: View {
                         }
                     }
                 }
+                .navigationDestination(item: $importRequest) { request in
+                    LibraryImportView(request: request, library: session.library, update: display, select: selectImported)
+                }
         }
         .task(id: reload) { await load() }
         .disabled(activity != nil)
-        .interactiveDismissDisabled(activity != nil || selection?.ids.isEmpty == false)
+        .interactiveDismissDisabled(activity != nil || importRequest != nil || selection?.ids.isEmpty == false)
         .sheet(item: $editingGroups) { route in
             if case .loaded(let catalog) = shelf {
                 LibraryGroupEditor(route: route, catalog: catalog, library: session.library, sort: sort) { updated in
@@ -90,15 +94,8 @@ struct LibraryView: View {
                     .background(.regularMaterial, in: .rect(cornerRadius: 18))
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
-            switch result {
-            case .success(let url): open(.file(url))
-            case .failure(let error):
-                if (error as? CocoaError)?.code != .userCancelled {
-                    failure = Failure(message: LibraryError.openingMessage(error))
-                }
-            }
-        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf],
+                      allowsMultipleSelection: true, onCompletion: receiveFiles)
         .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                presenting: renaming) { target in
             TextField("书名", text: $draftTitle)
@@ -250,9 +247,49 @@ struct LibraryView: View {
     }
 
     private var importButton: some View {
-        Button("导入 PDF", systemImage: "plus") { importing = true }
+        Button("导入 PDF", systemImage: "plus", action: chooseFiles)
             .labelStyle(.titleAndIcon)
+            .accessibilityHint("可选择多份 PDF。重复的书会自动跳过")
             .accessibilityIdentifier("library.import")
+    }
+
+    private func chooseFiles() {
+        guard !importing, importRequest == nil else { return }
+        #if DEBUG
+        do {
+            if let files = try DebugFixture.importFiles(for: session.library.root) {
+                receiveFiles(.success(files))
+                return
+            }
+        } catch {
+            receiveFiles(.failure(error))
+            return
+        }
+        #endif
+        importing = true
+    }
+
+    private func receiveFiles(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let files):
+            guard !files.isEmpty, importRequest == nil else { return }
+            importRequest = LibraryImportRequest(files: files)
+        case .failure(let error):
+            guard !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled else { return }
+            failure = Failure(title: "未能选择文件", message: "请检查文件是否可用，再选择要导入的 PDF。")
+        }
+    }
+
+    private func selectImported(_ ids: Set<String>) {
+        guard case .loaded(let catalog) = shelf else { return }
+        let added = sort.ordered(catalog.books.filter { ids.contains($0.id) })
+        guard let first = added.first else { return }
+        var picked = LibrarySelection()
+        picked.toggleAll(in: added)
+        query = ""
+        scope = .all
+        selection = picked
+        visibleBook = first.id
     }
 
     private func actions(for target: Target) -> some View {
