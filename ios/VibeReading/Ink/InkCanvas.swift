@@ -69,6 +69,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     private(set) var displayGeometry: PageGeometry?
     private var lastDrawing: PKDrawing?
     private var revision: UInt64 = 0
+    private var lastNotifiedRevision: UInt64 = 0
     private var loading = true
     private var changedAfterBegin = false
     private(set) var usingTool = false
@@ -92,6 +93,8 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         super.init(frame: .zero)
         backgroundColor = .clear
         clipsToBounds = true
+        // PDF 纸面不随界面变暗。只固定墨迹层，避免 PencilKit 把黑笔换成白笔。
+        canvas.overrideUserInterfaceStyle = .light
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.isScrollEnabled = false
@@ -192,11 +195,15 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     @objc private func drawingMoved() {
         let recognizer = canvas.drawingGestureRecognizer
-        if recognizer.state == .cancelled || (recognizer.state == .failed && usingTool) {
+        trackDrawing(recognizer.state, at: recognizer.location(in: self))
+    }
+
+    func trackDrawing(_ state: UIGestureRecognizer.State, at point: CGPoint) {
+        if state == .cancelled || (state == .failed && usingTool) {
             cancelPencil()
             return
         }
-        if recognizer.state == .changed, !bounds.contains(recognizer.location(in: self)), !outOfBounds {
+        if state == .changed || state == .ended, !bounds.contains(point), !outOfBounds {
             outOfBounds = true
             provider?.session.notice("换页请重新落笔")
         }
@@ -205,6 +212,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         usingTool = true
         awaitingInk = true
+        lastNotifiedRevision = revision
         changedAfterBegin = false
         confirmedLift = false
         outOfBounds = false
@@ -246,8 +254,11 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !loading else { return }
-        changedAfterBegin = true
         capture()
+        // 同一份估计笔压的重复通知不能释放离屏画布。抬笔先采集的新图仍需接受首次通知。
+        guard revision != lastNotifiedRevision else { return }
+        lastNotifiedRevision = revision
+        changedAfterBegin = true
         if !usingTool { awaitingInk = false }
         provider?.finishIfDetached(self)
     }

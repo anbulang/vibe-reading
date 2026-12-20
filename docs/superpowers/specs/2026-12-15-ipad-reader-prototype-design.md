@@ -101,7 +101,7 @@
 | `.showColorPalette`、`.showInkAttributes`、`.showContextualPalette` | 打开对应的颜色、笔触或工具面板。只在当前工具有适用选项时显示，再双击收起。无选区不展示标记或解释 |
 | `.ignore`、`.runSystemShortcut`、未知值 | App 无额外操作，系统快捷指令交给系统 |
 
-按 [Apple 双击处理说明](https://developer.apple.com/documentation/applepencil/handling-double-taps-from-apple-pencil)和[交互指南](https://developer.apple.com/design/human-interface-guidelines/apple-pencil-and-scribble)保留屏幕操作。可选悬停仅在收到 Pencil 悬停事件且允许 `prefersHoverToolPreview` 时预览笔尖范围，移开即消失。悬停不能选择、写入或触发解释。
+按 [Apple 双击处理说明](https://developer.apple.com/documentation/applepencil/handling-double-taps-from-apple-pencil)和[交互指南](https://developer.apple.com/design/human-interface-guidelines/apple-pencil-and-scribble)保留屏幕操作。根据 [2026-12-20 实笔反馈](2026-12-20-writing-gestures-design.md)，阅读器不在书写区绘制悬停圆圈，不改系统偏好。悬停不能选择、写入或触发解释。
 
 #### 压感、倾斜与数据保真
 

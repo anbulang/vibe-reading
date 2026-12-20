@@ -5,6 +5,22 @@ import PencilKit
 
 @MainActor
 final class ReaderControllerTests: XCTestCase {
+    func testWritingKeepsOnePencilInteractionWithoutHoverPreview() {
+        let reader = ReaderController(session: ReaderSession(root: URL.temporaryDirectory.appending(path: UUID().uuidString)))
+        reader.loadViewIfNeeded()
+        reader.session.tools.choose(.pencil)
+        reader.refreshTools()
+        reader.refreshTools()
+        let pencilOnly = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        let previews = reader.pdf.gestureRecognizers?.filter {
+            $0 is UIHoverGestureRecognizer && $0.allowedTouchTypes == pencilOnly
+        }
+        XCTAssertEqual(previews?.count, 0, "落笔前不在纸面上加笔尖悬停圆点")
+        XCTAssertEqual(reader.view.interactions.filter { $0 is UIPencilInteraction }.count, 1)
+        reader.stop()
+        XCTAssertFalse(reader.view.interactions.contains { $0 is UIPencilInteraction })
+    }
+
     func testChapterJumpUsesDisplayedUpperLeftOfRotatedCropAtZoom() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let reader = try await testReader(in: root, pages: 5)
@@ -69,12 +85,31 @@ final class ReaderControllerTests: XCTestCase {
         for manager in [currentUndo, neighborUndo] {
             manager.groupsByEvent = false
             manager.beginUndoGrouping()
-            manager.registerUndo(withTarget: self) { _ in }
+            // 两页各放一个有重做操作的标记，只检查控制器选择哪一页的撤销栈。
+            manager.registerUndo(withTarget: manager) { stack in
+                stack.registerUndo(withTarget: stack) { _ in }
+            }
             manager.endUndoGrouping()
         }
         reader.session.page = 0
         provider.undo(redo: false)
         XCTAssertFalse(currentUndo.canUndo)
+        XCTAssertTrue(currentUndo.canRedo)
+        XCTAssertTrue(neighborUndo.canUndo)
+        XCTAssertFalse(neighborUndo.canRedo)
+        reader.session.page = 1
+        provider.undo(redo: true)
+        XCTAssertTrue(currentUndo.canRedo, "邻页没有可重做的操作时，不能取另一页的笔画")
+        reader.session.page = 0
+        a.canvas.tool = PKInkingTool(.pen, color: .green)
+        a.canvasViewDidBeginUsingTool(a.canvas)
+        a.canvasViewDidEndUsingTool(a.canvas)
+        XCTAssertTrue(a.awaitingInk)
+        provider.undo(redo: true)
+        XCTAssertTrue(currentUndo.canRedo, "等待末笔保存时不应改动撤销栈")
+        a.cancelPencil()
+        provider.undo(redo: true)
+        XCTAssertFalse(currentUndo.canRedo)
         XCTAssertTrue(neighborUndo.canUndo)
     }
 

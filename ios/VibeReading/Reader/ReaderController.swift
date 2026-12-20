@@ -13,6 +13,7 @@ final class ReaderController: UIViewController {
     private var positionTimer: Timer?
     private var pendingLayout = false
     private let pencil = PencilInteractionController()
+    private lazy var writingTouchGuard = WritingTouchGuard(session: session)
     lazy var overlays = PageOverlayProvider(session: session, pdf: pdf)
 
     init(session: ReaderSession) {
@@ -41,6 +42,7 @@ final class ReaderController: UIViewController {
         ])
         selection.attach(to: self)
         pencil.attach(to: self)
+        pdf.addGestureRecognizer(writingTouchGuard)
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
                                               name: .PDFViewPageChanged, object: pdf)
     }
@@ -50,6 +52,7 @@ final class ReaderController: UIViewController {
         captureState()
         positionTimer?.invalidate()
         pencil.detach()
+        pdf.removeGestureRecognizer(writingTouchGuard)
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -57,6 +60,7 @@ final class ReaderController: UIViewController {
         selection.refresh()
         let writing = session.tools.mode == .write
         if pdf.isInMarkupMode != writing { pdf.isInMarkupMode = writing }
+        if writingTouchGuard.isEnabled != writing { writingTouchGuard.isEnabled = writing }
         overlays.updateTools()
     }
 

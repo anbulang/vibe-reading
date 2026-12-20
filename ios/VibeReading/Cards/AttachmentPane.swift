@@ -156,11 +156,21 @@ struct InkPreview: View {
         .accessibilityLabel("第 \(copy.page.index + 1) 页手写副本")
         .task(id: copy.drawingData) {
             image = nil
-            guard let drawing = try? PKDrawing(data: copy.drawingData), !drawing.bounds.isEmpty else { return }
-            let box = drawing.bounds.insetBy(dx: -6, dy: -6)
-            let scale = min(4, 880 / max(box.width, box.height))
-            image = drawing.image(from: box, scale: scale)
+            guard let drawing = try? PKDrawing(data: copy.drawingData) else { return }
+            image = Self.thumbnail(of: drawing)
         }
+    }
+
+    static func thumbnail(of drawing: PKDrawing) -> UIImage? {
+        guard !drawing.bounds.isEmpty else { return nil }
+        let box = drawing.bounds.insetBy(dx: -6, dy: -6)
+        let scale = min(4, 880 / max(box.width, box.height))
+        // 白底副本与 PDF 画布使用相同的墨色，不改变卡片其余部分的外观。
+        var thumbnail: UIImage?
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            thumbnail = drawing.image(from: box, scale: scale)
+        }
+        return thumbnail
     }
 }
 

@@ -6,6 +6,15 @@ import PDFKit
 struct DebugFixture {
     let root: URL
     let fresh: Bool
+
+    // 连续快速滑动会把原来的文字送出视口。只在自制等高页上用阅读位置核对跨页位移。
+    static func scrollMarker(_ session: ReaderSession) -> String {
+        guard current?.fresh == true, ProcessInfo.processInfo.arguments.contains("-vr-scroll-marker"),
+              let position = session.record.position else { return "" }
+        let distance = CGFloat(position.pageIndex + 1) * 792 - position.pagePoint.y
+        return "sample.scroll.\(Int(distance.rounded()))"
+    }
+
     static let current: DebugFixture? = {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-vr-fixture"), args.indices.contains(index + 1) else { return nil }

@@ -26,12 +26,14 @@ struct InkPalette: View {
     @State private var resting = CGSize.zero
     @GestureState private var dragging = CGSize.zero
     @State private var barSize = CGSize.zero
+    @ScaledMetric private var menuItemHeight: CGFloat = 48
 
     var body: some View {
         GeometryReader { proxy in
+            let offset = clampedOffset(in: proxy.size, translation: dragging)
             ViewThatFits {
-                row(compact: false)
-                row(compact: true)
+                row(compact: false, in: proxy.size)
+                row(compact: true, in: proxy.size)
             }
             .padding(.horizontal, 7)
             .frame(height: 52)
@@ -39,19 +41,26 @@ struct InkPalette: View {
             .overlay(Capsule().stroke(Color.secondary.opacity(0.16)))
             .shadow(color: .black.opacity(0.09), radius: 8, y: 3)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
-            .position(center(in: proxy.size))
-            .padding(.top, 10)
+            .position(x: proxy.size.width / 2 + offset.width, y: barSize.height / 2 + offset.height)
         }
+        .padding(.top, 10)
+        // 给两种笔留出一行，另计内边距、弹层箭头和屏幕底部的安全距离。
+        .padding(.bottom, max(48, menuItemHeight) + 80)
     }
 
-    private func center(in size: CGSize) -> CGPoint {
-        let x = size.width / 2 + resting.width + dragging.width
-        let y = barSize.height / 2 + resting.height + dragging.height
-        return CGPoint(x: min(max(barSize.width / 2, x),size.width - barSize.width / 2),
-                       y: min(max(barSize.height / 2, y),size.height - barSize.height / 2 - 16))
+    private func clampedOffset(in size: CGSize, translation: CGSize) -> CGSize {
+        let x = max(0, (size.width - barSize.width) / 2)
+        let y = max(0, size.height - barSize.height)
+        // 先限制起点，再叠加拖动量。贴边或侧栏改变宽度后，往回拖也能立即跟手。
+        func move(_ origin: CGFloat, _ delta: CGFloat, within range: ClosedRange<CGFloat>) -> CGFloat {
+            func clamp(_ value: CGFloat) -> CGFloat { min(max(range.lowerBound, value), range.upperBound) }
+            return clamp(clamp(origin) + delta)
+        }
+        return CGSize(width: move(resting.width, translation.width, within: -x...x),
+                      height: move(resting.height, translation.height, within: 0...y))
     }
 
-    private func row(compact: Bool) -> some View {
+    private func row(compact: Bool, in size: CGSize) -> some View {
         HStack(spacing: 0) {
             Image(systemName: Self.gripSymbol)
                 .font(.caption).foregroundStyle(.secondary)
@@ -59,14 +68,17 @@ struct InkPalette: View {
                 .accessibilityLabel("移动工具栏")
                 .gesture(DragGesture(coordinateSpace: .global)
                     .updating($dragging) { value, state, _ in state = value.translation }
-                    .onEnded { value in
-                        resting.width += value.translation.width
-                        resting.height += value.translation.height
-                    })
+                    .onEnded { value in resting = clampedOffset(in: size, translation: value.translation) })
             button(session.tools.lastInk == .pencil ? "pencil" : "pencil.tip", "画笔", session.tools.isInking) {
                 if session.tools.current == .lasso { session.cancelAttachment() }
                 if session.tools.isInking { session.tools.panel = .ink }
                 else { session.tools.choose(session.tools.lastInk) }
+            }
+            .popover(isPresented: Binding(
+                get: { session.tools.panel == .ink },
+                set: { if !$0 && session.tools.panel == .ink { session.tools.panel = nil } }
+            ), attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                ToolPanel(session: session, panel: .ink)
             }
             if compact {
                 Button { session.tools.panel = .color } label: {
@@ -152,5 +164,7 @@ struct ToolPanel: View {
                 .frame(minWidth: 52,minHeight: 48)
                 .foregroundStyle(session.tools.current == tool ? Color.accentColor : Color.primary)
         }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(session.tools.current == tool ? .isSelected : [])
     }
 }

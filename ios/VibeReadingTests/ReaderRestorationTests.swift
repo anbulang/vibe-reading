@@ -127,6 +127,10 @@ final class ReaderRestorationTests: XCTestCase {
         await session.flush()
         XCTAssertFalse(session.canReportSaved)
         XCTAssertTrue(layer.awaitingInk)
+        // 离屏后再收到同一份估计压力的通知，仍需保留本笔，等真实压力到达。
+        layer.canvasViewDrawingDidChange(canvas)
+        XCTAssertTrue(layer.awaitingInk)
+        XCTAssertFalse(session.canReportSaved)
         canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke()])
         layer.canvasViewDrawingDidChange(canvas)
         await session.flush()
@@ -136,6 +140,85 @@ final class ReaderRestorationTests: XCTestCase {
         XCTAssertEqual(final.strokes.first?.path[2].force ?? 0, 0.87, accuracy: 0.001)
         let newLayer = try await readyLayer(in: reader, page: page)
         XCTAssertEqual(newLayer.canvas.drawing.strokes.first?.path[2].force ?? 0, 0.87, accuracy: 0.001)
+    }
+
+    func testUnchangedCallbackAfterPageExitCannotDiscardTheLateStroke() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let page = try XCTUnwrap(reader.pdf.document?.page(at: 0))
+        let layer = try await readyLayer(in: reader, page: page)
+        let canvas = layer.canvas
+        canvas.delegate = nil
+        canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke(y: 82)])
+        layer.canvasViewDrawingDidChange(canvas)
+        await session.flush()
+        XCTAssertTrue(session.canReportSaved)
+        layer.canvasViewDidBeginUsingTool(canvas)
+        layer.pencilLifted(expectingUpdates: true)
+        layer.canvasViewDidEndUsingTool(canvas)
+        reader.overlays.pdfView(reader.pdf, willEndDisplayingOverlayView: layer, for: page)
+
+        // 画布离屏后先收到旧图的重复通知，内容仍然只有上一笔。
+        layer.canvasViewDrawingDidChange(canvas)
+        XCTAssertTrue(layer.awaitingInk)
+        XCTAssertTrue(session.inkSaving)
+        XCTAssertFalse(session.canReportSaved)
+        canvas.drawing = PKDrawing(strokes: canvas.drawing.strokes + [DrawingSample.stroke(y: 164)])
+        layer.canvasViewDrawingDidChange(canvas)
+        await session.ink.flush()
+        XCTAssertFalse(layer.awaitingInk)
+        XCTAssertFalse(session.inkSaving)
+        let disk = ReaderStore(root: root.appending(path: "Books"))
+        let stored = try await disk.loadInk(layer.key)
+        let drawing = try PKDrawing(data: XCTUnwrap(stored).drawingData)
+        XCTAssertEqual(drawing.strokes.map { $0.path[0].location.y }, [82, 164])
+    }
+
+    func testEmptyChangeWhileWritingCannotConfirmAnUnsavedStroke() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let page = try XCTUnwrap(reader.pdf.document?.page(at: 0))
+        let layer = try await readyLayer(in: reader, page: page)
+        let canvas = layer.canvas
+        canvas.delegate = nil
+        layer.canvasViewDidBeginUsingTool(canvas)
+        layer.canvasViewDrawingDidChange(canvas)
+        layer.pencilLifted(expectingUpdates: false)
+        layer.canvasViewDidEndUsingTool(canvas)
+        XCTAssertTrue(layer.awaitingInk)
+        XCTAssertFalse(session.canReportSaved)
+        canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke()])
+        layer.canvasViewDrawingDidChange(canvas)
+        await session.ink.flush()
+        XCTAssertFalse(layer.awaitingInk)
+        XCTAssertTrue(session.canReportSaved)
+    }
+
+    func testEndCaptureBeforeFirstChangeCallbackStillFinishesSaving() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let page = try XCTUnwrap(reader.pdf.document?.page(at: 0))
+        let layer = try await readyLayer(in: reader, page: page)
+        let canvas = layer.canvas
+        canvas.delegate = nil
+        layer.canvasViewDidBeginUsingTool(canvas)
+        canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke()])
+        layer.pencilLifted(expectingUpdates: true)
+        layer.canvasViewDidEndUsingTool(canvas)
+        reader.overlays.pdfView(reader.pdf, willEndDisplayingOverlayView: layer, for: page)
+        await session.ink.flush()
+        XCTAssertTrue(layer.awaitingInk)
+        // 抬笔时已写过本次新图，稍后的正式通知无需再改一次 drawing。
+        layer.canvasViewDrawingDidChange(canvas)
+        await session.ink.flush()
+        XCTAssertFalse(layer.awaitingInk)
+        XCTAssertTrue(session.canReportSaved)
+        let stored = try await session.store.loadInk(layer.key)
+        XCTAssertEqual(stored?.revision, 1)
+        XCTAssertEqual(try PKDrawing(data: XCTUnwrap(stored).drawingData).strokes.count, 1)
     }
 
     func testSavedWaitsForFirstChangeAfterLiftButNotForEmptyErase() async throws {
