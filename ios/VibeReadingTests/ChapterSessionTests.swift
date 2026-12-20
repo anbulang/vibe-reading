@@ -172,4 +172,77 @@ final class ChapterSessionTests: XCTestCase {
         XCTAssertEqual(session.activeCardID, id)
         XCTAssertEqual(session.record.cards[id]?.conversation.draft, "回头再问")
     }
+
+    func testCrossBoundaryLassoShowsCommittedCardWithoutMovingPDF() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(session.book)
+        let page = try XCTUnwrap(reader.pdf.document?.page(at: 0))
+        var draft = ChapterDraft(book: book)
+        try draft.apply(.split(title: "第二页", firstPage: 2), at: 0)
+        try await session.saveChapters(draft)
+        let key = PageKey(bookID: book.id, index: 1)
+        let drawing = PKDrawing(strokes: [DrawingSample.stroke()])
+        session.tools.choose(.pen)
+        let frame = reader.pdf.convert(page.bounds(for: .cropBox), from: page)
+
+        for operation in 0...2 {
+            // 上一页仍是 PDFKit 当前页，笔落在下方可见的下一页。
+            session.page = 0
+            session.beginLasso()
+            session.finishLoop(drawing: drawing, polygon: LassoSample.square, page: key, geometry: LassoSample.geometry)
+            let copy = try XCTUnwrap(session.attachmentPreview)
+            XCTAssertTrue(session.chapterItems.isEmpty)
+            if operation == 0 {
+                try await session.commitAttachment(.create(copy))
+            } else {
+                let card = try XCTUnwrap(session.cards(inChapterAt: key).first)
+                if operation == 1 {
+                    try await session.commitAttachment(.append(card.id, copy))
+                } else {
+                    let target = try XCTUnwrap(card.attachments.first?.id)
+                    try await session.commitAttachment(.replace(card.id, target, copy))
+                }
+                XCTAssertEqual(session.chapterItems.first?.id, card.id)
+            }
+            XCTAssertEqual(session.page, 1)
+            XCTAssertEqual(session.chapter?.title, "第二页")
+            XCTAssertEqual(session.chapterItems.first?.attachments.count, operation == 0 ? 1 : 2)
+            XCTAssertTrue(session.showsSidebar)
+            XCTAssertEqual(reader.pdf.convert(page.bounds(for: .cropBox), from: page), frame)
+        }
+    }
+
+    func testFailedCrossBoundaryAttachmentKeepsOriginalChapterAndPreview() async throws {
+        let session = ReaderSession(root: root.appending(path: "Books"), writer: { data, url in
+            if url.lastPathComponent == "reader.json",
+               try !JSONDecoder().decode(ReaderRecord.self, from: data).cards.items.isEmpty {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try AtomicFiles.write(data, to: url)
+        })
+        let reader = try await testReader(in: root, session: session)
+        defer { reader.stop() }
+        let book = try XCTUnwrap(session.book)
+        var draft = ChapterDraft(book: book)
+        try draft.apply(.split(title: "第二页", firstPage: 2), at: 0)
+        try await session.saveChapters(draft)
+        let key = PageKey(bookID: book.id, index: 1)
+        session.tools.choose(.pen)
+        session.beginLasso()
+        session.finishLoop(drawing: PKDrawing(strokes: [DrawingSample.stroke()]), polygon: LassoSample.square,
+                           page: key, geometry: LassoSample.geometry)
+        let preview = try XCTUnwrap(session.attachmentPreview)
+        do {
+            try await session.commitAttachment(.create(preview))
+            XCTFail("磁盘满时不能发布新卡或切换章节")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteOutOfSpace)
+        }
+        XCTAssertTrue(session.record.cards.items.isEmpty)
+        XCTAssertEqual(session.page, 0)
+        XCTAssertFalse(session.showsSidebar)
+        XCTAssertEqual(session.attachmentPreview, preview)
+    }
 }

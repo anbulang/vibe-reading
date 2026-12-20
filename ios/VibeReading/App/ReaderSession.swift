@@ -33,11 +33,11 @@ final class ReaderSession {
     }
 
     func focusMark(_ id: UUID, existing: Bool, markY: CGFloat? = nil) {
-        guard let card = record.cards[id], card.source.page.bookID == book?.id,
+        guard let book, let card = record.cards[id], card.source.page.bookID == book.id,
               card.displayHighlight != nil else { return }
         if existing {
             if activeCardID != nil, activeCardID != id { closeConversation() }
-            if chapter?.pages.contains(card.source.page.index) != true { page = card.source.page.index }
+            page = book.pageForCardList(current: page, source: card.source.page.index)
             panelMarkY = markY
             showsSidebar = true
             syncPreferences()
@@ -76,9 +76,7 @@ final class ReaderSession {
         if newSelection { removals.trackRedraw(id, for: anchor.key) }
         removals.forgetHighlight(on: id)
         if let previous, previous != id { clearMissingListPosition(previous) }
-        if let source = book.chapter(containing: anchor.page.index), source.id != chapter?.id {
-            page = anchor.page.index
-        }
+        page = book.pageForCardList(current: page, source: anchor.page.index)
         switch action {
         case .mark:
             // 选中就能继续阅读，保留侧栏开合、正在看的对话和正文宽度。
@@ -304,8 +302,9 @@ final class ReaderSession {
     }
 
     func commitAttachment(_ change: AttachmentChange) async throws {
-        guard let book, !attachmentSaving, !busy, !readOnly, change.attachment == attachmentPreview,
-              change.attachment.page.bookID == book.id else { throw LibraryError.damaged }
+        let inkPage = change.attachment.page
+        guard let book, !attachmentSaving, !chapterSaving, !busy, !readOnly, change.attachment == attachmentPreview,
+              inkPage.bookID == book.id, book.chapter(containing: inkPage.index) != nil else { throw LibraryError.damaged }
         attachmentSaving = true
         var succeeded = false
         defer {
@@ -319,6 +318,14 @@ final class ReaderSession {
         holdingRecord = true
         var next = record
         next.cards = try AttachmentEditor.applying(change, to: record.cards)
+        let source: Int
+        switch change {
+        case .create:
+            source = inkPage.index
+        case .append(let id, _), .replace(let id, _, _):
+            guard let card = next.cards[id] else { throw LibraryError.damaged }
+            source = card.source.page.index
+        }
         next.revision += 1
         next.showsSidebar = true
         try await store.commitPreview(next, for: book.id)
@@ -331,6 +338,7 @@ final class ReaderSession {
         record.revision = next.revision
         record.showsSidebar = true
         activeCardID = nil
+        page = book.pageForCardList(current: page, source: source, interaction: inkPage.index)
         showsSidebar = true
         succeeded = true
     }

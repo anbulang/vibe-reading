@@ -22,6 +22,13 @@ final class ChapterManagementTests: XCTestCase {
         XCTAssertTrue(app.buttons["chapters.row.1"].waitForExistence(timeout: 4))
     }
 
+    private func save(_ app: XCUIApplication) {
+        tap(app.buttons["chapters.save"])
+        // 写入期间进度条会替换保存按钮，必须等整个管理页退出后才能重启应用。
+        XCTAssertTrue(app.buttons["chapters.cancel"].waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["book.chapters"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+    }
+
     private func previewSplit(_ app: XCUIApplication) {
         tap(app.buttons["chapters.row.1"])
         tap(app.segmentedControls.buttons["拆分"])
@@ -51,8 +58,7 @@ final class ChapterManagementTests: XCTestCase {
         manage(app)
         XCTAssertFalse(app.buttons["chapters.row.2"].exists)
         previewSplit(app)
-        tap(app.buttons["chapters.save"])
-        XCTAssertTrue(app.buttons["chapters.save"].waitForNonExistence(timeout: 4))
+        save(app)
         XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
         app.terminate()
 
@@ -61,7 +67,7 @@ final class ChapterManagementTests: XCTestCase {
         XCTAssertTrue(next.buttons["chapters.row.2"].label.contains("Part B"))
         tap(next.buttons["chapters.reset"])
         XCTAssertTrue(next.buttons["chapters.row.2"].waitForNonExistence(timeout: 3))
-        tap(next.buttons["chapters.save"])
+        save(next)
         manage(next)
         XCTAssertFalse(next.buttons["chapters.row.2"].exists)
         XCTAssertFalse(next.buttons["chapters.save"].isEnabled)
@@ -99,7 +105,7 @@ final class ChapterManagementTests: XCTestCase {
         XCTAssertTrue(app.buttons["chapters.row.4"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["chapters.row.1"].label.contains("第 1–3 页"))
         XCTAssertTrue(app.buttons["chapters.row.4"].label.contains("Revised"))
-        tap(app.buttons["chapters.save"])
+        save(app)
         tap(app.buttons["book.chapters"])
         let destination = app.buttons["chapters.jump.4"]
         XCTAssertTrue(destination.waitForExistence(timeout: 4))

@@ -31,6 +31,13 @@ struct Book: Sendable, Identifiable {
         }
         return lower < chapters.count ? chapters[lower] : nil
     }
+
+    /// 同时看见两页时，侧栏跟随目标卡所在章。尽量沿用当前页或实际落笔页，不滚动 PDF。
+    func pageForCardList(current: Int, source: Int, interaction: Int? = nil) -> Int {
+        guard let target = chapter(containing: source), !target.pages.contains(current) else { return current }
+        if let interaction, target.pages.contains(interaction) { return interaction }
+        return source
+    }
 }
 
 enum LibraryError: LocalizedError {
