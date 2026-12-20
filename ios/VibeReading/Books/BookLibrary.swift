@@ -5,8 +5,18 @@ struct Book: Sendable, Identifiable {
     let id: String
     let url: URL
     let title: String
-    let chapters: [Chapter]
+    let automaticChapters: [Chapter]
     let pageCount: Int
+    var chapters: [Chapter]
+
+    init(id: String, url: URL, title: String, chapters: [Chapter], pageCount: Int) {
+        self.id = id
+        self.url = url
+        self.title = title
+        self.automaticChapters = chapters
+        self.chapters = chapters
+        self.pageCount = pageCount
+    }
 }
 
 enum LibraryError: LocalizedError {
