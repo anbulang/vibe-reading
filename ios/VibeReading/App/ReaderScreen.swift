@@ -38,6 +38,7 @@ struct ReaderScreen: View {
     @State private var session = ReaderSession()
     #endif
     @State private var choosingBook = false
+    @State private var managingChapters: Book?
 
     var body: some View {
         Group {
@@ -100,6 +101,9 @@ struct ReaderScreen: View {
                 if (error as? CocoaError)?.code != .userCancelled { session.message = "文件暂时无法读取，请再试一次。" }
             }
         }
+        .sheet(item: $managingChapters) { book in
+            ChapterManager(session: session, book: book)
+        }
         .alert("阅读提示", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
             Button("知道了", role: .cancel) { session.message = nil }
         } message: { Text(session.message ?? "") }
@@ -138,6 +142,12 @@ struct ReaderScreen: View {
         HStack(spacing: 14) {
             Menu {
                 Button("打开其他 PDF", systemImage: "folder") { choosingBook = true }
+                Button("管理章节", systemImage: "list.bullet.rectangle") {
+                    session.controller?.selection.cancel()
+                    managingChapters = book
+                }
+                .accessibilityIdentifier("chapters.manage")
+                .disabled(!session.canManageChapters)
                 Section(book.title) {
                     ForEach(book.chapters) { chapter in
                         Button {
@@ -147,6 +157,7 @@ struct ReaderScreen: View {
                                 Label(chapter.title, systemImage: "checkmark")
                             } else { Text(chapter.title) }
                         }
+                        .accessibilityIdentifier("chapters.jump.\(chapter.id + 1)")
                     }
                 }
             } label: {

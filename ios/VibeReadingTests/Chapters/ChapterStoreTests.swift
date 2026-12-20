@@ -101,6 +101,30 @@ final class ChapterStoreTests: XCTestCase {
         XCTAssertFalse(restored.chapters.contains(where: \.needsReview))
     }
 
+    func testChapterMembershipUsesTheNewBoundaryImmediatelyAndAfterReopening() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample(pages: 80, outline: false))
+        var draft = ChapterDraft(book: book)
+        try draft.apply(.split(title: "第二章", firstPage: 25), at: 0)
+        try draft.apply(.split(title: "第三章", firstPage: 64), at: 1)
+        let first = try await library.saveChapters(draft, for: book)
+        XCTAssertEqual(first.chapter(containing: 48)?.pages, 24..<63)
+        var adjustment = ChapterDraft(book: first)
+        try adjustment.apply(.split(title: "实例", firstPage: 49), at: 1)
+        let saved = try await library.saveChapters(adjustment, for: first)
+        let restored = try await reopen()
+        for current in [saved, restored] {
+            XCTAssertEqual(current.chapter(containing: 47)?.pages, 24..<48)
+            XCTAssertEqual(current.chapter(containing: 48)?.pages, 48..<63)
+            XCTAssertEqual(current.chapter(containing: 62)?.title, "实例")
+            XCTAssertEqual(current.chapter(containing: 63)?.title, "第三章")
+            XCTAssertNil(current.chapter(containing: -1))
+            XCTAssertNil(current.chapter(containing: 80))
+            XCTAssertEqual(ChapterDraft(book: current).cardCounts(on: [24, 47, 48, 48, 62, 63]),
+                           [0, 2, 3, 1])
+        }
+    }
+
     func testRejectsStaleAndCrossBookDraftsEvenAfterReset() async throws {
         let library = BookLibrary(root: root)
         let first = try sample()

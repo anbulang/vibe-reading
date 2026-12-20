@@ -6,7 +6,7 @@ enum ChapterStoreError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .outdated: "书籍或目录已变化，请重新打开这本书再调整。"
-        case .unreadable: "无法读取已保存的分章，已保留原记录。暂时使用自动目录。"
+        case .unreadable: "无法读取已保存的分章，已保留原记录。"
         }
     }
 }

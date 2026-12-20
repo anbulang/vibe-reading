@@ -54,7 +54,13 @@ final class ReaderSession {
     var toolBeforeLasso: ToolState?
     @ObservationIgnored private var holdingRecord = false
     var chapterItems: [ReadingCard] {
-        guard let book, let chapter else { return [] }
+        guard let book else { return [] }
+        return cards(inChapterAt: PageKey(bookID: book.id, index: page))
+    }
+
+    func cards(inChapterAt source: PageKey) -> [ReadingCard] {
+        guard let book, source.bookID == book.id,
+              let chapter = book.chapter(containing: source.index) else { return [] }
         return record.cards.items.filter {
             $0.source.page.bookID == book.id && chapter.pages.contains($0.source.page.index)
         }
@@ -70,7 +76,7 @@ final class ReaderSession {
         if newSelection { removals.trackRedraw(id, for: anchor.key) }
         removals.forgetHighlight(on: id)
         if let previous, previous != id { clearMissingListPosition(previous) }
-        if let source = book.chapters.first(where: { $0.pages.contains(anchor.page.index) }), source.id != chapter?.id {
+        if let source = book.chapter(containing: anchor.page.index), source.id != chapter?.id {
             page = anchor.page.index
         }
         switch action {
@@ -97,8 +103,13 @@ final class ReaderSession {
     var showsSidebar = false {
         didSet { if !showsSidebar { panelMarkY = nil } }
     }
+    private(set) var chapterSaving = false
     var canNavigate: Bool {
-        !busy && !attachmentSaving && tools.activity != .drawing && tools.activity != .lasso
+        !busy && !attachmentSaving && !chapterSaving && tools.activity != .drawing && tools.activity != .lasso
+    }
+    var canManageChapters: Bool {
+        canNavigate && !readOnly && book?.chapterLoadFailed == false && attachmentPreview == nil &&
+            (tools.activity == .idle || tools.activity == .editing)
     }
     var toast: String?
     var busy = false
@@ -109,9 +120,9 @@ final class ReaderSession {
     var inkSaving = false
     var canReportSaved: Bool {
         book != nil && record.revision > 0 && !busy && !readOnly && !saving && !saveFailed &&
-        !inkSaving && !attachmentSaving && tools.activity != .drawing
+        !inkSaving && !attachmentSaving && !chapterSaving && tools.activity != .drawing
     }
-    var chapter: Chapter? { book?.chapters.first { $0.pages.contains(page) } }
+    var chapter: Chapter? { book?.chapter(containing: page) }
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var delay: Task<Void, Never>?
     @ObservationIgnored private var recordWriter: Task<Void, Never>?
@@ -163,7 +174,10 @@ final class ReaderSession {
     }
 
     private func activate(_ next: Book) async {
-        guard book?.id != next.id else { return }
+        if book?.id == next.id {
+            publishChapters(of: next)
+            return
+        }
         let incoming: ReaderRecord
         do {
             incoming = try await store.loadRecord(next.id) ?? ReaderRecord()
@@ -187,7 +201,41 @@ final class ReaderSession {
         if incoming.mode == .write { tools.choose(incoming.inkTool) }
         page = min(next.pageCount - 1, incoming.position?.pageIndex ?? 0)
         showsSidebar = incoming.showsSidebar
-        book = next
+        publishChapters(of: next)
+    }
+
+    // 只替换同一本书的目录。保留 PDF 视口、卡片集合和等待落盘的会话，避免重走换书流程。
+    func saveChapters(_ draft: ChapterDraft) async throws {
+        guard let current = book, canManageChapters else { throw ChapterStoreError.outdated }
+        chapterSaving = true
+        defer { chapterSaving = false }
+        let updated = try await library.saveChapters(draft, for: current)
+        publishChapters(of: updated)
+    }
+
+    private func publishChapters(of updated: Book) {
+        let previousPages = chapter?.pages
+        let sameBook = book?.id == updated.id
+        book = updated
+        if updated.chapterLoadFailed {
+            let warning = ChapterStoreError.unreadable.localizedDescription + "暂时使用自动目录。"
+            message = readOnly ? "阅读记录暂时无法恢复，本书只读。\n" + warning : warning
+        }
+        let newPages = chapter?.pages
+        guard sameBook, previousPages != newPages else { return }
+
+        func moved(_ id: UUID?) -> Bool {
+            guard let id, let source = record.cards[id]?.source.page else { return false }
+            return previousPages?.contains(source.index) == true && newPages?.contains(source.index) != true
+        }
+        if moved(activeCardID) {
+            activeCardID = nil
+            if tools.activity == .editing { tools.activity = .idle }
+        }
+        if moved(focusedCardID) {
+            panelMarkY = nil
+            focus(on: nil)
+        }
     }
 
     func savePosition(_ position: ReadingPosition) {

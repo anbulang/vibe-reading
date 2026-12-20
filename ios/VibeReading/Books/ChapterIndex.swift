@@ -5,7 +5,7 @@ struct OutlineEntry: Codable, Sendable {
     let start: Int
 }
 
-struct Chapter: Identifiable, Equatable, Sendable {
+struct Chapter: Identifiable, Hashable, Sendable {
     let title: String
     let pages: Range<Int>
     var needsReview = false

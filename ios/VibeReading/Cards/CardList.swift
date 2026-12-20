@@ -66,7 +66,7 @@ struct CardList: View {
                     .scrollTargetLayout()
                     .padding(.horizontal, 16).padding(.bottom, 36)
                 }
-                .id(session.chapter?.id)
+                .id(session.chapter?.pages)
                 .scrollPosition($position)
                 .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0.01) { ids in
                     firstVisible = cards.first { ids.contains($0.id) }?.id

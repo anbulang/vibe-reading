@@ -49,14 +49,16 @@
 
 ### Task 3 · 阅读会话与界面
 
-**文件**　`ios/VibeReading/App/ReaderSession.swift`、`ios/VibeReading/App/ReaderScreen.swift`、`ios/VibeReading/App/ChapterManager.swift`、`ios/VibeReading/Cards/CardList.swift`、`ios/VibeReading/Cards/AttachmentPane.swift`、`ios/VibeReadingTests/ChapterSessionTests.swift`、`ios/VibeReadingUITests/ChapterManagementTests.swift`。
+**文件**　`ios/VibeReading/App/ReaderSession.swift`、`ios/VibeReading/App/ReaderScreen.swift`、`ios/VibeReading/App/ChapterManager.swift`、`ios/VibeReading/App/ChapterEditor.swift`、`ios/VibeReading/Books/ChapterForm.swift`、`ios/VibeReading/Cards/CardList.swift`、`ios/VibeReading/Cards/AttachmentPane.swift`。
 
-**接口**　`ReaderSession.saveChapters(_:)` 在保存成功后发布新目录。`ChapterManager` 通过「目录与文件 → 管理章节」打开，子页操作返回列表预览。
+**测试**　`ios/VibeReadingTests/Chapters/ChapterFormTests.swift`、`ios/VibeReadingTests/Chapters/ChapterStoreTests.swift`、`ios/VibeReadingTests/ChapterSessionTests.swift`、`ios/VibeReadingUITests/ChapterManagementTests.swift`。原有的 `ChapterIndexTests.swift` 移到 `ios/VibeReadingTests/Chapters/`，让 Mac 和 iPad 共用自动分章用例。
 
-- [ ] 先写跨章后卡片、草稿、附件、视口不变的会话测试及隔离样书的取消、预览、保存、重开界面测试。断言 `XCTAssertEqual(session.record.cards, before)`。
-- [ ] 生成工程并编译测试包，记录旧版接口缺失。按下方命令只做构建。
-- [ ] 实现管理入口、草稿表单、章节计数、错误和取消处理。目录变化后重新筛选位置与焦点，不重新打开 PDF。
-- [ ] 重新生成工程，执行 Mac 逻辑测试、iPad 测试包与 Release 构建。核对 `git diff --check` 和文档链接。更新现行规格、README 与 PROJECT_STATUS。
+**接口**　`ReaderSession.saveChapters(_:)` 在保存成功后发布新目录。`ChapterManager` 通过「目录与文件 → 管理章节」打开，子页操作返回列表预览。`ChapterForm` 校验页码并计算预览，`Book.chapter(containing:)` 统一查找页面所属章节。
+
+- [x] 先写跨章后卡片、草稿、附件、视口不变的会话测试及隔离样书的取消、预览、保存、重开界面测试。断言 `XCTAssertEqual(session.record.cards, before)`。
+- [x] 生成工程并编译测试包，记录旧版接口缺失。按下方命令只做构建。
+- [x] 实现管理入口、草稿表单、章节计数、错误和取消处理。目录变化后重新筛选位置与焦点，不重新打开 PDF。
+- [x] 重新生成工程，执行 Mac 逻辑测试、iPad 测试包与 Release 构建。核对 `git diff --check` 和文档链接。更新现行规格、README 与 PROJECT_STATUS。
 - [ ] 真机空闲且另获许可后，用隔离样书执行会话与界面测试，再检查阅读位置、长目录和手写归属。单列结果，编译不计为通过。
 
 ## 验证命令
@@ -74,3 +76,9 @@ git diff --check
 ```
 
 两次构建分别应显示 `TEST BUILD SUCCEEDED` 与 `BUILD SUCCEEDED`。后续真机按[本地运行](../../../README.md#本地运行)执行，先与手写工作树整合，确认签名和在用版本。
+
+## 真机走查（未执行）
+
+1. 先用隔离样书执行 `ChapterSessionTests` 和 `ChapterManagementTests`。横屏拆分、撤销、取消、重开，再保存并恢复自动目录。竖屏合并最后一章，核对预览页码和卡片数。
+2. 打开有长目录的测试 PDF，放大书页，在章节中段打开「管理章节」。确认自动定位当前章，按当前页拆分，点「预览」核对相邻两章，再点「保存」。阅读页仍停在原处，目录跳转使用新起页。
+3. 为一张卡片附上另一页的手写，留一句未发送的追问。修改边界将两页分开。确认卡片只计一次、问答和草稿仍在、手写副本仍能跳到原页。退出重开并恢复自动目录，再核对一次。

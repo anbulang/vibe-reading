@@ -19,6 +19,18 @@ struct Book: Sendable, Identifiable {
         self.chapters = chapters
         self.pageCount = pageCount
     }
+
+    /// 自动目录和经过校验的修订都按页连续排列。阅读、选文和手写选卡共用这个边界。
+    func chapter(containing pageIndex: Int) -> Chapter? {
+        guard pageIndex >= 0, pageIndex < pageCount else { return nil }
+        var lower = 0, upper = chapters.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if chapters[middle].pages.upperBound <= pageIndex { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return lower < chapters.count ? chapters[lower] : nil
+    }
 }
 
 enum LibraryError: LocalizedError {

@@ -34,6 +34,11 @@ struct ChapterDraft {
     var canUndo: Bool { !history.isEmpty }
     var canReset: Bool { chapters != book.automaticChapters }
 
+    func changes(from previous: [Chapter]) -> [Chapter] {
+        let unchanged = Set(previous)
+        return chapters.filter { !unchanged.contains($0) }
+    }
+
     func startPages(at index: Int) -> ClosedRange<Int>? {
         guard chapters.indices.contains(index) else { return nil }
         if index == 0 { return 1...1 }
