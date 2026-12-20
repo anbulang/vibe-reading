@@ -7,6 +7,8 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     var customTitle: Bool?
     var entryID: UUID?
     var sourceVersion: LibrarySourceVersion?
+    var isPinned = false
+    var importedAt: Date?
 
     func newTitle(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -15,7 +17,7 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
         return value
     }
 
-    /// 同名文件可能连页码也相同。短标识只用于列表，切书和重新排序不会改写原书名。
+    /// 同名文件可能连页码也相同。短标识只用于展示，切书和重新排序不会改写原书名。
     static func distinguishingCodes(for books: [ShelfBook]) -> [String: String] {
         var codes: [String: String] = [:]
         for group in Dictionary(grouping: books, by: \.title).values where group.count > 1 {
@@ -57,6 +59,11 @@ extension ShelfBook {
         entryID = try values.decodeIfPresent(UUID.self, forKey: .entryID)
         // 版本只用于加速封面读取。缺失或损坏时重新核验，不能让整份书单失效。
         sourceVersion = try? values.decode(LibrarySourceVersion.self, forKey: .sourceVersion)
+        isPinned = (try? values.decode(Bool.self, forKey: .isPinned)) ?? false
+        if let date = try? values.decode(Date.self, forKey: .importedAt),
+           date > .distantPast, date < .distantFuture {
+            importedAt = date
+        }
     }
 }
 
@@ -174,16 +181,27 @@ extension BookLibrary {
         return try localSource(for: book.id) == book.url
     }
 
+    /// 老书的 PDF 可能保留了原件的日期。用书库自己创建的目录估计首次导入时间。
+    private func legacyImportDate(for id: String) -> Date? {
+        guard Self.validBookID(id),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(id).path),
+              attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
+        return attributes[.creationDate] as? Date
+    }
+
     private func legacyBook(id: String, title: String? = nil) -> ShelfBook {
         let document = (try? localSource(for: id)).flatMap { PDFDocument(url: $0) }
         return ShelfBook(id: id, title: ShelfBook.displayTitle(title, document: document, id: id),
-                         pageCount: document?.pageCount)
+                         pageCount: document?.pageCount, importedAt: legacyImportDate(for: id))
     }
 
     private func indexedBooks(_ index: LibraryIndex) -> [ShelfBook] {
         var seen = Set<String>()
         var books = (index.recent ?? []).filter {
             Self.validBookID($0.id) && !$0.title.isEmpty && seen.insert($0.id).inserted
+        }
+        for offset in books.indices where books[offset].importedAt == nil {
+            books[offset].importedAt = legacyImportDate(for: books[offset].id)
         }
         if let id = index.id, books.first?.id != id {
             books.removeAll { $0.id == id }
@@ -238,19 +256,29 @@ extension BookLibrary {
         return state.books
     }
 
-    func makeCurrent(_ candidate: Book) throws -> Book {
+    func setPinned(_ pinned: Bool, for item: ShelfBook) throws -> [ShelfBook] {
+        var state = try editableShelf(for: item)
+        guard item.isPinned != pinned else { return state.books }
+        state.books[state.offset].isPinned = pinned
+        try saveShelf(state.books, currentID: state.currentID)
+        return state.books
+    }
+
+    func makeCurrent(_ candidate: Book, installedAt: Date? = nil) throws -> Book {
         var book = candidate
         let index = try indexForUpdate()
         var recent = index.map(indexedBooks) ?? []
         // 先用旧书单核对归属，防止损坏记录中的孤立标识在同一 PDF 重导后重新生效。
         let groups = LibraryGroup.retained(index?.groups?.values ?? [], for: recent)
         let previous = recent.first { $0.id == book.id }
+        let importedAt = previous?.importedAt ?? installedAt ?? legacyImportDate(for: book.id)
         if let previous, previous.customTitle == true { book.title = previous.title }
         recent.removeAll { $0.id == book.id }
         // 同一份 PDF 删除后再导入时，旧的操作确认不能作用于新记录。
         recent.insert(ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount,
                                 customTitle: previous?.customTitle, entryID: previous?.entryID ?? UUID(),
-                                sourceVersion: LibrarySourceVersion(book.url)), at: 0)
+                                sourceVersion: LibrarySourceVersion(book.url), isPinned: previous?.isPinned ?? false,
+                                importedAt: importedAt), at: 0)
         try saveShelf(recent, currentID: book.id, groups: groups)
         return book
     }

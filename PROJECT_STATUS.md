@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-20 21:22（Asia/Shanghai）
+最后更新：2026-12-20 21:51（Asia/Shanghai）
 更新者：Codex
 当前分支：`codex/reader-next`（每次接手时重新核对）
 
@@ -18,6 +18,7 @@
 
 ## 已完成
 
+- 2026-12-20 21:51 开始[书库置顶和排序](docs/superpowers/plans/2026-12-20-library-pinning-sorting.md)。完成[置顶和首次导入时间存储](ios/VibeReading/Books/LibraryShelf.swift)。原始书单保持最近阅读顺序，重读、改名和修复副本保留置顶及首次导入时间，旧版用安全的书籍目录创建时间估计。新增 8 项 [Mac 回归](ios/VibeReadingTests/Library/LibraryPinningTests.swift)，全套 108/108 通过。排序与界面待接入。
 - 2026-12-20 21:22 完成[书库封面和视图切换审查](docs/superpowers/plans/2026-12-20-library-covers.md#审查与回归记录)。用合成文件复现并修正错误副本仍提示续读、旧书白页反复读取和排队期间替换路径可能串封面的问题。菜单和进度使用同一份尺寸约束。默认网格，可切换并记住列表。仅在当前工作树提交，未合并、未推送。
 - 2026-12-20 21:10 接入[书库封面与视图切换](ios/VibeReading/App/LibraryResults.swift)。首次默认网格，切换到列表会记住选择。两种布局共用搜索、分组、页码、续读和书籍菜单，首页全白或不可读时以书名占位。同步[现行规格](docs/product/mvp-v0.3.md)和[使用说明](README.md#本机-pdf-书库)。
 - 2026-12-20 21:00 接入[书库封面读取与缓存](ios/VibeReading/Books/LibraryCover.swift)。正常改名、换组复用图像，删书清理对应缓存。旧版和副本变化时先核验内容身份，渲染完成再核对来源。修正单条封面版本信息损坏影响书名、分组与续读的问题。封面 16 项，Mac 全套 92/92 通过，无签名通用 iPad 测试包编译通过。视图切换待接入。

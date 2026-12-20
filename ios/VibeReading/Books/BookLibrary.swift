@@ -175,7 +175,7 @@ actor BookLibrary {
             _ = try fm.replaceItemAt(destination, withItemAt: temp)
         }
         do {
-            return try makeCurrent(book)
+            return try makeCurrent(book, installedAt: installing ? .now : nil)
         } catch {
             // 旧书扫描会发现留在目录里的副本。只撤回这次新放入的文件，保留原有书籍和批注。
             if installing { try? fm.removeItem(at: destination) }
