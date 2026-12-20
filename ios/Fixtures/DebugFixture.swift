@@ -1,5 +1,6 @@
 #if DEBUG
 import PDFKit
+import PencilKit
 
 /// 只有带显式参数的调试进程才会走这里。每次 fresh 都新建独立目录，绝不重置用户书库。
 @MainActor
@@ -27,6 +28,25 @@ struct DebugFixture {
         let root = URL.cachesDirectory.appending(path: "ReaderJourney/\(id.uuidString)/Books", directoryHint: .isDirectory)
         return DebugFixture(root: root, fresh: mode == "fresh")
     }()
+
+    /// 仅在独立样书的显式测试中合成两笔和圈线，后续走正常的预览和保存界面。
+    func sampleLoop(_ session: ReaderSession) {
+        guard fresh, session.library.root == root, ProcessInfo.processInfo.arguments.contains("-vr-loop"),
+              let book = session.book, session.tools.current == .lasso else { return }
+        let strokes = [36.0, 68.0].map { y in
+            let points = [32.0, 52.0, 74.0].enumerated().map { index, x in
+                PKStrokePoint(location: CGPoint(x: x, y: y + Double(index) * 4), timeOffset: Double(index) / 30,
+                              size: .init(width: 3, height: 3), opacity: 1, force: 0.5, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: .init(.pen, color: .systemBlue), path: .init(controlPoints: points, creationDate: .now))
+        }
+        session.attachmentAnchor = CGRect(x: 160, y: 200, width: 90, height: 90)
+        session.finishLoop(drawing: PKDrawing(strokes: strokes),
+                           polygon: [.zero, CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 100), CGPoint(x: 0, y: 100)],
+                           page: PageKey(bookID: book.id, index: session.page),
+                           geometry: PageGeometry(canvasToPage: .identity, crop: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                                  rotation: 0))
+    }
 
     func prepare(_ session: ReaderSession) async {
         guard session.book == nil, session.library.root == root else { return }

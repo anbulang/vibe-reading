@@ -481,6 +481,49 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(app.images["card.explained"].exists)
     }
 
+    func testLassoCopiesOnceToLocatedCardAndOffersAnotherTarget() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-loop"])
+        let card = app.buttons["card.sample"]
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        card.tap()
+        app.buttons["mode.write"].tap()
+        let lasso = app.buttons["ink.lasso"]
+        XCTAssertTrue(lasso.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        lasso.tap()
+        let quick = app.buttons["attachment.quickCopy"]
+        XCTAssertTrue(quick.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(app.staticTexts["已选 2 笔"].exists)
+        XCTAssertTrue(quick.label.hasPrefix("复制到第 1 页 · The targets"))
+        XCTAssertTrue(app.buttons["换一张"].isHittable)
+        XCTAssertEqual(app.buttons["attachment.save"].label, "生成卡片")
+        XCTAssertTrue(app.buttons["attachment.save"].isHittable)
+        capture("quick-copy")
+        quick.tap()
+        XCTAssertTrue(quick.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        let attachments = app.buttons.matching(identifier: "attachment.actions")
+        XCTAssertTrue(attachments.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertEqual(attachments.count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
+        XCTAssertFalse(lasso.isSelected)
+        lasso.tap()
+        let choose = app.buttons["加入已有卡片"]
+        XCTAssertTrue(choose.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertFalse(quick.exists)
+        choose.tap()
+        app.buttons["attachment.target"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["第 1 页 · The targets are shifted by one token."].exists)
+        XCTAssertEqual(app.buttons["attachment.save"].label, "复制到这张卡")
+        app.buttons["attachment.compare"].firstMatch.tap()
+        XCTAssertEqual(app.buttons["attachment.save"].label, "替换这份手写")
+        XCTAssertTrue(app.staticTexts["原附件"].exists)
+        XCTAssertTrue(app.staticTexts["本次圈选"].exists)
+        app.buttons["取消"].tap()
+        XCTAssertTrue(choose.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(attachments.count, 1)
+    }
+
     func testInkChoicesAppearUnderThePenButton() {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch("fresh")

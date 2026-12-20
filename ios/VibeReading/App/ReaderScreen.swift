@@ -82,7 +82,12 @@ struct ReaderScreen: View {
         .onChange(of: phase) { _, value in
             if value != .active { session.saveBeforeSuspension() }
         }
-        .onChange(of: session.tools.current) { session.syncPreferences() }
+        .onChange(of: session.tools.current) {
+            session.syncPreferences()
+            #if DEBUG
+            if session.tools.current == .lasso { DebugFixture.current?.sampleLoop(session) }
+            #endif
+        }
         .onChange(of: session.tools.color) { session.syncPreferences() }
         .onChange(of: session.showsSidebar) { _, open in
             if !open && session.activeCardID != nil { session.closeConversation() }

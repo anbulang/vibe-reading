@@ -188,19 +188,19 @@ final class ReaderController: UIViewController {
         guard session.canNavigate, let card = session.record.cards[id],
               card.source.page.bookID == bookID, pdf.document?.page(at: card.source.page.index) != nil else { return }
         if collapseSidebar { session.showsSidebar = false }
-        go(to: card.source, flash: card.displayHighlight == nil)
-        session.focus(on: id)
+        let reliable = go(to: card.source, flash: card.displayHighlight == nil)
+        session.focus(on: id, origin: reliable ? .cardSource : .reading)
         overlays.updateTools()
     }
 
-    func go(to source: CardSource, flash: Bool = true) {
+    @discardableResult
+    func go(to source: CardSource, flash: Bool = true) -> Bool {
         let key = source.page
         guard bookID == key.bookID, let target = pdf.document?.page(at: key.index),
-              session.canNavigate else { return }
+              session.canNavigate else { return false }
         selection.cancel()
-        if let text = source.text, text.needsReview || !text.matches(target) {
-            session.notice("请核对原文")
-        }
+        let reliable = source.text.map { !$0.needsReview && $0.matches(target) } ?? true
+        if !reliable { session.notice("请核对原文") }
         viewport = nil
         let rect = source.region
         let box = target.bounds(for: .cropBox)
@@ -210,11 +210,13 @@ final class ReaderController: UIViewController {
         pdf.go(to: PDFDestination(page: target, at: CGPoint(x: max(box.minX, min(top.x, box.maxX)),
                                                            y: max(box.minY, min(top.y, box.maxY)))))
         session.page = key.index
-        guard flash else { return }
-        Task { @MainActor [weak self] in
-            await Task.yield()
-            self?.overlays.flash(source)
+        if flash {
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                self?.overlays.flash(source)
+            }
         }
+        return reliable
     }
 
     func adjustSelection(for id: UUID, collapseSidebar: Bool) {

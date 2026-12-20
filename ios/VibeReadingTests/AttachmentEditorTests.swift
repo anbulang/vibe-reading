@@ -7,6 +7,168 @@ import PDFKit
 final class AttachmentEditorTests: XCTestCase {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
 
+    private func mark(_ phrase: String, on index: Int, in reader: ReaderController) throws -> UUID {
+        let doc = try XCTUnwrap(reader.pdf.document)
+        let page = try XCTUnwrap(doc.page(at: index))
+        let word = try XCTUnwrap(doc.findString(phrase, withOptions: []).first { $0.pages.first === page })
+        let anchor = try XCTUnwrap(reader.selection.anchor(from: word, in: doc, bookID: XCTUnwrap(reader.bookID)))
+        return try XCTUnwrap(reader.session.apply(.mark(.yellow), to: anchor))
+    }
+
+    private func preview(on index: Int, in session: ReaderSession) throws -> InkAttachment {
+        let page = PageKey(bookID: try XCTUnwrap(session.book?.id), index: index)
+        session.tools.choose(.pencil)
+        session.beginLasso()
+        let drawing = PKDrawing(strokes: [DrawingSample.stroke(), DrawingSample.stroke(y: 48), DrawingSample.stroke(y: 210)])
+        session.finishLoop(drawing: drawing, polygon: LassoSample.square, page: page, geometry: LassoSample.geometry)
+        return try XCTUnwrap(session.attachmentPreview)
+    }
+
+    func testQuickCopyAcrossPagesUsesLocatedCardAppendsAndRevealsWithoutMovingPDF() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let id = try mark("stride", on: 2, in: reader)
+        let other = try mark("stride", on: 3, in: reader)
+        let original = try InkAttachment.copy(from: PKDrawing(strokes: [DrawingSample.stroke()]),
+                                               indices: IndexSet(integer: 0),
+                                               page: PageKey(bookID: XCTUnwrap(session.book?.id), index: 2),
+                                               geometry: LassoSample.geometry)
+        session.record.cards.update(id) {
+            $0.customTitle = "我的标题"
+            $0.conversation.draft = "保留这个问题"
+            $0.attachments = [original]
+        }
+        reader.locateCard(id, collapseSidebar: true)
+        reader.go(toPage: 3)
+        let copy = try preview(on: 3, in: session)
+        XCTAssertEqual(session.attachmentStrokeCount, 2)
+        let suggestion = try XCTUnwrap(session.quickCopyTarget)
+        XCTAssertEqual(suggestion.id, id)
+        XCTAssertEqual(suggestion.label, "第 3 页 · stride")
+        XCTAssertEqual(session.record.cards[id]?.attachments, [original])
+        try await session.commitAttachment(.append(id, copy), suggestion: suggestion)
+        let card = try XCTUnwrap(session.record.cards[id])
+        XCTAssertEqual(card.attachments.count, 2)
+        XCTAssertEqual(card.attachments.first, original)
+        XCTAssertEqual(card.attachments.last?.page.index, 3)
+        XCTAssertEqual(card.attachments.last?.drawingData, copy.drawingData)
+        XCTAssertNotEqual(card.attachments.last?.id, copy.id)
+        XCTAssertEqual(card.conversation.draft, "保留这个问题")
+        XCTAssertEqual(session.record.cards[other]?.attachments, [])
+        XCTAssertEqual(session.tools.current, .pencil)
+        XCTAssertTrue(session.showsSidebar)
+        XCTAssertEqual(session.page, 3)
+        XCTAssertEqual(session.focusedCardID, id)
+        XCTAssertEqual(session.cardReveal?.id, id)
+        XCTAssertEqual(session.attachmentStrokeCount, 0)
+        let saved = try await session.store.loadRecord(copy.page.bookID)
+        XCTAssertEqual(saved?.cards[id], card)
+        XCTAssertEqual(saved?.listPosition?.top, id)
+        _ = try preview(on: 3, in: session)
+        XCTAssertNil(session.quickCopyTarget, "完成一次复制后不再猜测下次的去向")
+        session.cancelAttachment()
+        await session.flush()
+    }
+
+    func testQuickCopyRejectsAutomaticFocusAmbiguityOtherChaptersAndGoneTargets() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let id = try mark("stride", on: 2, in: reader)
+        reader.go(toPage: 2)
+        session.focusMark(id, existing: false)
+        _ = try preview(on: 2, in: session)
+        XCTAssertNil(session.quickCopyTarget)
+        session.cancelAttachment()
+        reader.locateCard(id, collapseSidebar: false)
+        _ = try preview(on: 1, in: session)
+        XCTAssertNil(session.quickCopyTarget)
+        session.cancelAttachment()
+        reader.go(toPage: 4)
+        reader.go(toPage: 2)
+        _ = try preview(on: 2, in: session)
+        XCTAssertNil(session.quickCopyTarget)
+        session.cancelAttachment()
+        reader.locateCard(id, collapseSidebar: false)
+        let copy = try preview(on: 2, in: session)
+        let target = try XCTUnwrap(session.quickCopyTarget)
+        let duplicate = session.record.cards.upsert(CardSample.anchor(at: 510, page: 2, book: copy.page.bookID),
+                                                     action: .mark(.yellow))
+        XCTAssertNotEqual(id, duplicate)
+        XCTAssertNil(session.quickCopyTarget)
+        do {
+            try await session.commitAttachment(.append(id, copy), suggestion: target)
+            XCTFail("出现同页同文的卡片后，应让读者重新选择")
+        } catch {}
+        XCTAssertTrue(session.record.cards[id]?.attachments.isEmpty == true)
+        XCTAssertEqual(session.attachmentPreview, copy)
+        session.record.cards.remove(duplicate)
+        session.record.cards.remove(id)
+        XCTAssertNil(session.quickCopyTarget)
+        do {
+            try await session.commitAttachment(.append(id, copy), suggestion: target)
+            XCTFail("卡片消失后不能自动另建或选取另一张卡")
+        } catch {}
+        XCTAssertTrue(session.record.cards.items.isEmpty)
+        session.cancelAttachment()
+        await session.flush()
+    }
+
+    func testQuickCopyCannotUsePreviousTargetAfterChangingFocusOrReplaceAnAttachment() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let a = try mark("The targets", on: 0, in: reader)
+        let b = try mark("window moves", on: 0, in: reader)
+        let existing = try LassoSample.attachment(book: XCTUnwrap(session.book?.id))
+        session.record.cards.update(a) { $0.attachments = [existing] }
+        reader.locateCard(a, collapseSidebar: false)
+        let copy = try preview(on: 0, in: session)
+        let target = try XCTUnwrap(session.quickCopyTarget)
+        for change: AttachmentChange in [.replace(a, existing.id, copy), .append(b, copy)] {
+            do { try await session.commitAttachment(change, suggestion: target); XCTFail("快捷操作只能追加到所示卡片") }
+            catch {}
+        }
+        session.focus(on: b)
+        XCTAssertNil(session.quickCopyTarget)
+        do { try await session.commitAttachment(.append(a, copy), suggestion: target); XCTFail("旧按钮不应提交") }
+        catch {}
+        XCTAssertEqual(session.record.cards[a]?.attachments, [existing])
+        try await session.commitAttachment(.append(b, copy))
+        XCTAssertEqual(session.record.cards[b]?.attachments.count, 1)
+        XCTAssertEqual(session.cardReveal?.id, b)
+        await session.flush()
+    }
+
+    func testUnreliableSourceAndMatchingTruncatedLabelsDoNotOfferQuickCopy() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(session.book?.id)
+        let unknown = try XCTUnwrap(session.apply(.mark(.yellow), to: CardSample.anchor(page: 0, book: book)))
+        reader.locateCard(unknown, collapseSidebar: false)
+        _ = try preview(on: 0, in: session)
+        XCTAssertNil(session.quickCopyTarget, "找不到对应原文时不能提议此卡")
+        session.cancelAttachment()
+        session.tools.choose(.select)
+        let source = try mark("The targets are shifted by one token.", on: 0, in: reader)
+        reader.locateCard(source, collapseSidebar: false)
+        let copy = try preview(on: 0, in: session)
+        let target = try XCTUnwrap(session.quickCopyTarget)
+        let other = CardSample.anchor(at: 440, page: 0, text: "The targets are shifted by two tokens.", book: book)
+        let second = session.record.cards.upsert(other, action: .mark(.pink))
+        XCTAssertNil(session.quickCopyTarget)
+        session.record.cards.remove(second)
+        session.attachmentPreview = try LassoSample.attachment(book: "another")
+        XCTAssertNil(session.quickCopyTarget)
+        do { try await session.commitAttachment(.append(source, copy), suggestion: target); XCTFail("不能提交旧预览") }
+        catch {}
+        XCTAssertTrue(session.record.cards[source]?.attachments.isEmpty == true)
+        session.cancelAttachment()
+        await session.flush()
+    }
+
     func testLiveLayerLassoUsesOriginalCanvasCoordinates() async throws {
         let reader = try await testReader(in: root)
         defer { reader.stop() }
@@ -31,6 +193,17 @@ final class AttachmentEditorTests: XCTestCase {
         let overlay = try XCTUnwrap(layer.subviews.compactMap { $0 as? LassoOverlay }.first)
         XCTAssertFalse(overlay.isHidden)
         XCTAssertFalse(layer.canvas.isDrawingEnabled)
+        let empty = UUID()
+        overlay.sample(.began(empty, CGPoint(x: 4, y: 4), 0, nil))
+        overlay.sample(.moved(empty, CGPoint(x: 16, y: 4), 5, nil))
+        overlay.sample(.moved(empty, CGPoint(x: 16, y: 16), 10, nil))
+        overlay.sample(.ended(empty, CGPoint(x: 4, y: 4)))
+        XCTAssertNil(session.attachmentPreview)
+        XCTAssertEqual(session.tools.current, .lasso)
+        XCTAssertEqual(session.tools.activity, .idle)
+        XCTAssertFalse(layer.canvas.isDrawingEnabled)
+        XCTAssertFalse(overlay.isHidden)
+        XCTAssertTrue(overlay.layer.sublayers?.compactMap { $0 as? CAShapeLayer }.allSatisfy { $0.path == nil } == true)
         // 模拟原画布投影到缩放后的显示层，套索输入仍按屏幕上显示的坐标给出。
         layer.canvas.transform = layer.canvas.transform.scaledBy(x: 1.7, y: 1.7)
         let id = UUID()
@@ -39,6 +212,7 @@ final class AttachmentEditorTests: XCTestCase {
         for point in points.dropFirst() { overlay.sample(.moved(id,point,10,nil)) }
         overlay.sample(.ended(id,points[0]))
         let selected = try XCTUnwrap(session.attachmentPreview)
+        XCTAssertNil(session.toast)
         XCTAssertEqual(try PKDrawing(data: selected.drawingData).strokes.count,1)
         XCTAssertEqual(layer.canvas.drawing, before)
         session.cancelAttachment()
@@ -104,6 +278,47 @@ final class AttachmentEditorTests: XCTestCase {
         XCTAssertThrowsError(try AttachmentEditor.applying(.append(a, LassoSample.attachment(book: "wrong")),to: cards))
     }
 
+    func testPartialStrokeAllowsAnotherLoopAndManualCancelRestoresPen() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let page = PageKey(bookID: try XCTUnwrap(session.book?.id), index: 0)
+        session.tools.choose(.pen)
+        session.tools.color = .green
+        session.beginLasso()
+        let drawing = PKDrawing(strokes: [DrawingSample.stroke(x: 70)])
+        session.tools.activity = .lasso
+        session.finishLoop(drawing: drawing, polygon: LassoSample.square, page: page, geometry: LassoSample.geometry)
+        XCTAssertNil(session.attachmentPreview)
+        XCTAssertEqual(session.tools.current, .lasso)
+        XCTAssertEqual(session.tools.activity, .idle)
+        XCTAssertTrue(session.toast?.contains("完整笔画") == true)
+        session.beginLasso()
+        XCTAssertEqual(session.tools.current, .pen)
+        XCTAssertEqual(session.tools.color, .green)
+        XCTAssertNil(session.toast)
+        XCTAssertTrue(session.record.cards.items.isEmpty)
+    }
+
+    func testManualAttachValidatesChapterAndKeepsPreviewOnInvalidDestination() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(session.book?.id)
+        let other = try XCTUnwrap(session.apply(.mark(.blue), to: CardSample.anchor(page: 2, book: book)))
+        let copy = try LassoSample.attachment(book: book)
+        session.attachmentPreview = copy
+        do {
+            try await session.commitAttachment(.append(other, copy))
+            XCTFail("不能把当前章的手写挂到另一章")
+        } catch {}
+        XCTAssertEqual(session.record.cards[other]?.attachments, [])
+        XCTAssertEqual(session.attachmentPreview, copy)
+        XCTAssertNil(session.cardReveal)
+        session.cancelAttachment()
+        await session.flush()
+    }
+
     func testNewHandwrittenCardSurvivesSourceEraseAndRelaunch() async throws {
         let reader = try await testReader(in: root)
         defer { reader.stop() }
@@ -114,6 +329,9 @@ final class AttachmentEditorTests: XCTestCase {
         try await session.commitAttachment(.create(original))
         XCTAssertNil(session.attachmentPreview)
         let card = try XCTUnwrap(session.record.cards.items.first)
+        XCTAssertEqual(session.focusedCardID, card.id)
+        XCTAssertEqual(session.cardReveal?.id, card.id)
+        XCTAssertEqual(session.record.listPosition?.top, card.id)
         XCTAssertNil(card.source.text)
         XCTAssertEqual(card.source.page, original.page)
         XCTAssertEqual(card.source.region, original.region)
@@ -147,11 +365,14 @@ final class AttachmentEditorTests: XCTestCase {
         XCTAssertEqual(previous.items.count, 2)
         let card = try XCTUnwrap(previous.items.first)
         let target = try XCTUnwrap(card.attachments.first?.id)
+        session.focus(on: nil)
         let ink = try LassoSample.attachment(80,book: book)
         session.attachmentPreview = ink
         try Data().write(to: flag)
         do { try await session.commitAttachment(.replace(card.id, target, ink)); XCTFail("必须报告失败") } catch {}
         XCTAssertEqual(session.record.cards,previous)
+        XCTAssertNil(session.focusedCardID)
+        XCTAssertNil(session.cardReveal)
         XCTAssertEqual(session.attachmentPreview?.id,ink.id)
         let afterFailure = try await session.store.loadRecord(book)
         XCTAssertEqual(afterFailure?.cards,previous)
@@ -162,6 +383,8 @@ final class AttachmentEditorTests: XCTestCase {
         XCTAssertEqual(afterRetry?.cards,previous)
         session.attachmentPreview = ink
         try await session.commitAttachment(.replace(card.id,target,ink))
+        XCTAssertEqual(session.focusedCardID, card.id)
+        XCTAssertEqual(session.cardReveal?.id, card.id)
         XCTAssertEqual(session.record.cards[card.id]?.attachments.first?.drawingData,ink.drawingData)
     }
 }

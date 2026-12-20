@@ -68,10 +68,13 @@ final class ReaderSession {
         init(id: UUID) { self.id = id }
     }
     private(set) var focusedCardID: UUID?
+    enum FocusOrigin { case reading, cardSource, savedInk }
+    private(set) var focusOrigin = FocusOrigin.reading
     var cardReveal: CardReveal?
 
-    func focus(on id: UUID?, reveal: Bool = false) {
+    func focus(on id: UUID?, reveal: Bool = false, origin: FocusOrigin = .reading) {
         focusedCardID = id
+        focusOrigin = origin
         cardReveal = reveal ? id.map { CardReveal(id: $0) } : nil
     }
 
@@ -91,13 +94,15 @@ final class ReaderSession {
     }
 
     var attachmentPreview: InkAttachment?
+    var attachmentStrokeCount = 0
     var attachmentAnchor = CGRect.zero
     var attachmentSaving = false
     var toolBeforeLasso: ToolState?
     @ObservationIgnored private var holdingRecord = false
     // 两章交界时可以点到邻章的高亮。侧栏跟随选中的卡，页码仍由 PDFView 决定。
     var cardChapter: Chapter? {
-        guard tools.mode == .select, let focusedCardID, let card = record.cards[focusedCardID],
+        guard tools.mode == .select || focusOrigin == .savedInk,
+              let focusedCardID, let card = record.cards[focusedCardID],
               let book, card.source.page.bookID == book.id else { return chapter }
         return book.chapters.first { $0.pages.contains(card.source.page.index) } ?? chapter
     }
@@ -113,6 +118,7 @@ final class ReaderSession {
     func apply(_ action: CardAction, to anchor: TextAnchor, refining previous: UUID? = nil) -> UUID? {
         guard !readOnly, !busy, tools.mode == .select, anchor.valid,
               let book, book.id == anchor.page.bookID, anchor.page.index < book.pageCount else { return nil }
+        focusOrigin = .reading
         let count = record.cards.items.count
         let id = record.cards.upsert(anchor, action: action, refining: previous)
         if previous == nil, record.cards.items.count > count {
@@ -335,9 +341,11 @@ final class ReaderSession {
         } catch { saveFailed = true }
     }
 
-    func commitAttachment(_ change: AttachmentChange) async throws {
+    func commitAttachment(_ change: AttachmentChange, suggestion: AttachmentTarget? = nil) async throws {
         guard let book, !attachmentSaving, !busy, !readOnly, change.attachment == attachmentPreview,
-              change.attachment.page.bookID == book.id else { throw LibraryError.damaged }
+              change.attachment.page.bookID == book.id,
+              let chapter = book.chapters.first(where: { $0.pages.contains(change.attachment.page.index) })
+        else { throw LibraryError.damaged }
         attachmentSaving = true
         var succeeded = false
         defer {
@@ -347,12 +355,27 @@ final class ReaderSession {
             if dirty { enqueueRecord() }
         }
         await flush()
-        guard !saveFailed, self.book?.id == book.id else { throw LibraryError.damaged }
+        guard !saveFailed, self.book?.id == book.id, change.attachment == attachmentPreview else { throw LibraryError.damaged }
+        // 刷新原页记录期间可能发生翻页或目标失效，不能沿用预览时的判断。
+        if let suggestion {
+            guard case .append(let id, _) = change, id == suggestion.id,
+                  suggestion == quickCopyTarget else { throw LibraryError.damaged }
+        }
+        let destination: UUID
+        switch change {
+        case .create:
+            destination = UUID()
+        case .append(let id, _), .replace(let id, _, _):
+            guard let card = record.cards[id], card.source.page.bookID == book.id,
+                  chapter.pages.contains(card.source.page.index) else { throw LibraryError.damaged }
+            destination = id
+        }
         holdingRecord = true
         var next = record
-        next.cards = try AttachmentEditor.applying(change, to: record.cards)
+        next.cards = try AttachmentEditor.applying(change, to: record.cards, newCardID: destination)
         next.revision += 1
         next.showsSidebar = true
+        next.listPosition = CardListPosition(top: destination, offset: 0)
         try await store.commitPreview(next, for: book.id)
 
         // 等待文件替换时，前一张卡可能收到回答。保留最新会话和实际视口，只发布这次笔迹变动。
@@ -362,8 +385,10 @@ final class ReaderSession {
         record.cards = next.cards
         record.revision = next.revision
         record.showsSidebar = true
+        record.listPosition = next.listPosition
         activeCardID = nil
         showsSidebar = true
+        focus(on: destination, reveal: true, origin: .savedInk)
         succeeded = true
     }
 

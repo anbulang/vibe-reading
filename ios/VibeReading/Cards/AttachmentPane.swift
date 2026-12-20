@@ -11,7 +11,9 @@ struct AttachmentPane: View {
 
     private var cards: [ReadingCard] {
         guard let chapter = session.book?.chapters.first(where: { $0.pages.contains(copy.page.index) }) else { return [] }
-        return session.record.cards.items.filter { chapter.pages.contains($0.source.page.index) }
+        return session.record.cards.items.filter {
+            $0.source.page.bookID == copy.page.bookID && chapter.pages.contains($0.source.page.index)
+        }
     }
     private var target: ReadingCard? { cards.first { $0.id == cardID } }
     private var previous: InkAttachment? { target?.attachments.first { $0.id == replaceID } }
@@ -24,7 +26,7 @@ struct AttachmentPane: View {
                         Image(systemName: "chevron.left").frame(width: 38, height: 44)
                     }.accessibilityLabel("返回")
                 }
-                Text(previous != nil ? "对比手写" : choosing ? "加入已有卡片" : "已圈选手写")
+                Text(previous != nil ? "对比手写" : choosing ? "加入已有卡片" : "已选 \(session.attachmentStrokeCount) 笔")
                     .font(.headline)
                 Spacer()
                 Button("取消") { session.cancelAttachment() }.frame(minHeight: 44)
@@ -42,20 +44,32 @@ struct AttachmentPane: View {
             if session.attachmentSaving {
                 ProgressView("正在保存…").frame(maxWidth: .infinity, minHeight: 44)
             } else if let target {
-                Text(target.customTitle ?? target.source.title).font(.subheadline).lineLimit(2)
+                destination(target)
                 if let previous {
-                    save("更新到卡片", .replace(target.id, previous.id, copy))
+                    save("替换这份手写", .replace(target.id, previous.id, copy))
+                        .buttonStyle(.borderedProminent)
                 } else {
-                    save(target.attachments.isEmpty ? "加入这张卡片" : "追加手写附件", .append(target.id, copy))
+                    save("复制到这张卡", .append(target.id, copy))
+                        .buttonStyle(.borderedProminent)
                     if !target.attachments.isEmpty { replacements(for: target) }
                 }
             } else if choosing {
                 targets
             } else {
+                let suggestion = session.quickCopyTarget
+                if let suggestion {
+                    save("复制到" + suggestion.label, .append(suggestion.id, copy), suggestion: suggestion)
+                        .buttonStyle(.borderedProminent)
+                }
                 HStack(spacing: 10) {
-                    save("生成卡片", .create(copy))
+                    if suggestion == nil {
+                        save("生成卡片", .create(copy)).buttonStyle(.borderedProminent)
+                    } else {
+                        save("生成卡片", .create(copy)).buttonStyle(.bordered)
+                    }
                     Button { choosing = true; failed = false } label: {
-                        Text("加入已有卡片").frame(maxWidth: .infinity, minHeight: 34)
+                        Text(suggestion == nil ? "加入已有卡片" : "换一张")
+                            .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.bordered)
                     .disabled(cards.isEmpty)
@@ -69,26 +83,45 @@ struct AttachmentPane: View {
         .presentationCompactAdaptation(.popover)
     }
 
+    private func destination(_ card: ReadingCard) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let title = card.customTitle { Text(title).font(.headline).lineLimit(1) }
+            Text("第 \(card.source.page.index + 1) 页 · \(card.source.title)")
+                .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+            if let ordinal = occurrence(of: card) {
+                Text("本页相似摘录第 \(ordinal) 处").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func occurrence(of card: ReadingCard) -> Int? {
+        guard let text = card.source.text else { return nil }
+        let label = AttachmentTarget(card).label
+        let matches = cards.filter { $0.source.page == text.page && AttachmentTarget($0).label == label }
+        guard matches.count > 1, let index = matches.firstIndex(where: { $0.id == card.id }) else { return nil }
+        return index + 1
+    }
+
     private var targets: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(cards) { card in
                     Divider()
                     Button {
+                        if card.id != session.focusedCardID { session.focus(on: nil) }
                         cardID = card.id
+                        failed = false
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text("第 \(card.source.page.index + 1) 页").font(.caption).foregroundStyle(.secondary)
-                                if let title = card.customTitle { Text(title).font(.headline).lineLimit(1) }
-                                Text(card.source.title).lineLimit(2).multilineTextAlignment(.leading)
+                                destination(card)
                                 if let first = card.attachments.first { InkPreview(copy: first, height: 40) }
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 10).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).accessibilityIdentifier("attachment.target")
                 }
             }
         }
@@ -109,6 +142,7 @@ struct AttachmentPane: View {
                             Label("对比", systemImage: "arrow.left.arrow.right")
                         }.contentShape(Rectangle())
                     }
+                    .accessibilityIdentifier("attachment.compare")
                 }
             }
             .frame(height: min(170, CGFloat(target.attachments.count * 68)))
@@ -122,20 +156,20 @@ struct AttachmentPane: View {
         else { choosing = false }
     }
 
-    private func save(_ label: String, _ change: AttachmentChange) -> some View {
+    private func save(_ label: String, _ change: AttachmentChange, suggestion: AttachmentTarget? = nil) -> some View {
         Button {
             Task {
                 if session.saveFailed { await session.retry() }
                 do {
-                    try await session.commitAttachment(change)
+                    try await session.commitAttachment(change, suggestion: suggestion)
                     session.notice("手写已保存到卡片")
                 } catch { failed = true }
             }
         } label: {
-            Text(failed ? "重试" : label).frame(maxWidth: .infinity, minHeight: 34)
+            Text(label).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 34)
         }
-        .buttonStyle(.borderedProminent)
-        .accessibilityIdentifier("attachment.save")
+        .accessibilityIdentifier(suggestion == nil ? "attachment.save" : "attachment.quickCopy")
     }
 }
 
@@ -184,6 +218,7 @@ struct CardAttachments: View {
             HStack(spacing: 4) {
                 Button {
                     if !wide { session.showsSidebar = false }
+                    session.focus(on: nil)
                     session.controller?.go(to: .ink(ink.page, ink.region))
                 } label: {
                     InkPreview(copy: ink, height: 84)
