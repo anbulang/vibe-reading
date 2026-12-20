@@ -41,13 +41,24 @@ struct Book: Sendable, Identifiable {
 }
 
 enum LibraryError: LocalizedError {
-    case unreadable, protected, damaged
+    case unreadable, protected, damaged, damagedRecord, busy, unsaved
     var errorDescription: String? {
         switch self {
         case .unreadable: "未能打开这份 PDF，请检查文件是否完整。"
         case .protected: "这份 PDF 已加密或限制复制，请选择其他文件。"
         case .damaged: "本地副本无法读取，请重新选择原文件。"
+        case .damagedRecord: "这本书的阅读记录暂时无法恢复。只读打开可查看原文，已有批注和手写记录会保留。"
+        case .busy: "请先完成当前操作，再打开其他书。"
+        case .unsaved: "这本书还有未保存的内容，请回到阅读页重试后再换书。"
         }
+    }
+
+    static func openingMessage(_ error: Error) -> String {
+        if let reason = error as? LibraryError { return reason.localizedDescription }
+        if (error as? CocoaError)?.code == .fileWriteOutOfSpace {
+            return "可用空间不足，请腾出空间后再试。"
+        }
+        return "暂时无法打开这本书，请检查本地文件和可用空间。"
     }
 }
 
@@ -81,26 +92,44 @@ actor BookLibrary {
         let title = url.deletingPathExtension().lastPathComponent
         let folder = root.appendingPathComponent(id)
         let destination = folder.appendingPathComponent("source.pdf")
+        if let type = fileType(folder), type != .typeDirectory { throw LibraryError.damaged }
+        if let type = fileType(destination), type != .typeRegular { throw LibraryError.damaged }
         let book = try inspect(temp, path: destination, id: id, title: title)
         try Task.checkCancellation()
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) {
-            if try digest(destination) != id {
-                _ = try fm.replaceItemAt(destination, withItemAt: temp)
-            }
-        } else {
+        guard fileType(folder) == .typeDirectory else { throw LibraryError.damaged }
+        let installing = !fm.fileExists(atPath: destination.path)
+        if installing {
             try fm.moveItem(at: temp, to: destination)
+        } else if try digest(destination) != id {
+            _ = try fm.replaceItemAt(destination, withItemAt: temp)
         }
-        try Task.checkCancellation()
-        try makeCurrent(book)
+        do {
+            try makeCurrent(book)
+        } catch {
+            // 旧书扫描会发现留在目录里的副本。只撤回这次新放入的文件，保留原有书籍和批注。
+            if installing { try? fm.removeItem(at: destination) }
+            throw error
+        }
         return book
     }
 
     func current() async throws -> Book? {
         guard let ref = try currentReference() else { return nil }
-        let file = try localSource(for: ref.id)
-        guard try digest(file) == ref.id else { throw LibraryError.damaged }
-        return try inspect(file, path: file, id: ref.id, title: ref.title)
+        return try existingBook(id: ref.id, title: ref.title)
+    }
+
+    func open(id: String) throws -> Book {
+        try Task.checkCancellation()
+        let book = try existingBook(id: id, title: knownTitle(for: id) ?? "")
+        try makeCurrent(book)
+        return book
+    }
+
+    private func existingBook(id: String, title: String) throws -> Book {
+        let file = try localSource(for: id)
+        guard try digest(file) == id else { throw LibraryError.damaged }
+        return try inspect(file, path: file, id: id, title: title)
     }
 
     private func inspect(_ file: URL, path: URL, id: String, title: String) throws -> Book {

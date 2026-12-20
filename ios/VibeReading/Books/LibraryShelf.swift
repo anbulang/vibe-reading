@@ -67,6 +67,12 @@ extension BookLibrary {
         return (index.id, index.title)
     }
 
+    func knownTitle(for id: String) throws -> String? {
+        guard let data = try AtomicFiles.read(currentURL), let index = try? decodeIndex(data) else { return nil }
+        if index.id == id { return index.title }
+        return index.recent?.first { $0.id == id }?.title
+    }
+
     func isCurrent(_ book: Book) throws -> Bool {
         guard try currentReference()?.id == book.id else { return false }
         return try localSource(for: book.id) == book.url

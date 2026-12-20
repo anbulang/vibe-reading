@@ -42,10 +42,10 @@
 
 **接口**　`BookLibrary.open(id:) throws -> Book` 校验已导入的本地副本后更新当前书。阅读会话由 `ReaderSession.open(_:)` 统一处理导入和打开书库条目，复用保存、恢复和只读保护。
 
-- [ ] 写 `testOpenFailureKeepsCurrentAndRecents`，断言 `XCTAssertEqual(try Data(contentsOf: marker), before)`，覆盖改写副本、缺文件、无效标识、取消和模拟写满。另测来回切书后的分章与进度。
-- [ ] 写会话测试，检查换书、未保存阻止、点当前书、跨书手写与卡片隔离。先跑 `swift test --package-path ios --filter LibraryOpenTests` 并编译测试包，确认缺少新接口。
-- [ ] 实现统一的换书流程。成功后更新最近阅读，失败时保留当前书的选择、阅读状态和磁盘指针。
-- [ ] 复跑 `swift test --package-path ios` 并无签名编译 Debug 测试包。更新交接，提交换书实现与测试。
+- [x] 写 `testOpenFailureKeepsCurrentAndRecents`，断言 `XCTAssertEqual(try Data(contentsOf: marker), before)`，覆盖改写副本、缺文件、无效标识、取消和模拟写满。另测来回切书后的分章与进度。
+- [x] 写会话测试，检查换书、未保存阻止、点当前书、跨书手写与卡片隔离。先跑 `swift test --package-path ios --filter LibraryOpenTests` 并编译测试包，确认缺少新接口。
+- [x] 实现统一的换书流程。成功后更新最近阅读，失败时保留当前书的选择、阅读状态和磁盘指针。
+- [x] 复跑 `swift test --package-path ios` 并无签名编译 Debug 测试包。更新交接，提交换书实现与测试。
 
 ### Task 3 · 书库界面及交付
 

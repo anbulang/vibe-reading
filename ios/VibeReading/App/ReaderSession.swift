@@ -154,21 +154,50 @@ final class ReaderSession {
         defer { busy = false }
         do {
             if let restored = try await library.current() { await activate(restored) }
-        } catch { message = "上次的书未能打开，请重新选择 PDF。" }
+        } catch is CancellationError { }
+        catch { message = "上次的书未能打开。可以从书库选择其他书，或重新导入原 PDF。" }
     }
 
     func load(_ file: URL?) async {
         guard let file, canNavigate else { return }
+        do { try await open(.file(file)) }
+        catch is CancellationError { }
+        catch { message = LibraryError.openingMessage(error) }
+    }
+
+    enum BookChoice {
+        case file(URL)
+        case shelf(String, allowReadOnly: Bool = false)
+    }
+
+    func open(_ choice: BookChoice) async throws {
+        guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
+        if case .shelf(let id, _) = choice, book?.id == id { return }
+        try Task.checkCancellation()
         if tools.current == .lasso { cancelAttachment() }
         controller?.selection.cancel()
         controller?.captureState()
         busy = true
         defer { busy = false }
         await flush()
-        guard !saveFailed else { message = "这本书还有未保存的内容，请重试后再换书。"; return }
-        do { await activate(try await library.importPDF(from: file)) }
-        catch is CancellationError { }
-        catch { message = (error as? LibraryError)?.errorDescription ?? "无法读取文件，请检查下载状态或访问权限。" }
+        guard !saveFailed else { throw LibraryError.unsaved }
+        switch choice {
+        case .file(let url):
+            await activate(try await library.importPDF(from: url))
+        case .shelf(let id, let allowReadOnly):
+            // 先校验库内路径和批注。读者取消只读打开时，磁盘指针和当前会话都还在原书。
+            _ = try await library.localSource(for: id)
+            let incoming = await savedRecord(for: id)
+            guard incoming != nil || allowReadOnly else { throw LibraryError.damagedRecord }
+            let next = try await library.open(id: id)
+            publishBook(next, incoming: incoming)
+        }
+    }
+
+    // 首次打开没有记录，按空白书处理。已有记录无法解码时只允许读原文。
+    private func savedRecord(for id: String) async -> ReaderRecord? {
+        do { return try await store.loadRecord(id) ?? ReaderRecord() }
+        catch { return nil }
     }
 
     private func activate(_ next: Book) async {
@@ -176,15 +205,16 @@ final class ReaderSession {
             publishChapters(of: next)
             return
         }
-        let incoming: ReaderRecord
-        do {
-            incoming = try await store.loadRecord(next.id) ?? ReaderRecord()
-            readOnly = false
-        } catch {
-            incoming = ReaderRecord()
-            readOnly = true
+        let incoming = await savedRecord(for: next.id)
+        if incoming == nil {
             message = "阅读记录暂时无法恢复，已保留原文件。本书以只读方式打开。"
         }
+        publishBook(next, incoming: incoming)
+    }
+
+    private func publishBook(_ next: Book, incoming: ReaderRecord?) {
+        readOnly = incoming == nil
+        let incoming = incoming ?? ReaderRecord()
         delay?.cancel()
         dirty = false
         removals.clear()
