@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-20 21:51（Asia/Shanghai）
+最后更新：2026-12-20 21:53（Asia/Shanghai）
 更新者：Codex
 当前分支：`codex/reader-next`（每次接手时重新核对）
 
@@ -18,6 +18,7 @@
 
 ## 已完成
 
+- 2026-12-20 21:53 完成[书名、最近阅读与导入时间排序](ios/VibeReading/Books/LibrarySort.swift)。按机主选择，匹配结果中置顶书和普通书各自采用同一排序。书名按数字自然比较，时间未知排在各自区段末尾。排序偏好与布局偏好、个人书库与样书互相隔离。新增 6 项测试，Mac 全套 114/114 通过。菜单、标记和界面验证待接入。
 - 2026-12-20 21:51 开始[书库置顶和排序](docs/superpowers/plans/2026-12-20-library-pinning-sorting.md)。完成[置顶和首次导入时间存储](ios/VibeReading/Books/LibraryShelf.swift)。原始书单保持最近阅读顺序，重读、改名和修复副本保留置顶及首次导入时间，旧版用安全的书籍目录创建时间估计。新增 8 项 [Mac 回归](ios/VibeReadingTests/Library/LibraryPinningTests.swift)，全套 108/108 通过。排序与界面待接入。
 - 2026-12-20 21:22 完成[书库封面和视图切换审查](docs/superpowers/plans/2026-12-20-library-covers.md#审查与回归记录)。用合成文件复现并修正错误副本仍提示续读、旧书白页反复读取和排队期间替换路径可能串封面的问题。菜单和进度使用同一份尺寸约束。默认网格，可切换并记住列表。仅在当前工作树提交，未合并、未推送。
 - 2026-12-20 21:10 接入[书库封面与视图切换](ios/VibeReading/App/LibraryResults.swift)。首次默认网格，切换到列表会记住选择。两种布局共用搜索、分组、页码、续读和书籍菜单，首页全白或不可读时以书名占位。同步[现行规格](docs/product/mvp-v0.3.md)和[使用说明](README.md#本机-pdf-书库)。

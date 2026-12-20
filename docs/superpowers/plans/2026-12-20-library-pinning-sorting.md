@@ -42,10 +42,10 @@
 
 **接口**　`LibrarySort` 包含 `field`（recent、title、imported）、`reversed` 和 `preferenceKey(for:)`。扩展 `LibraryCatalog.visible(in:matching:sort:) -> [ShelfBook]`，默认最近阅读优先，先用已有搜索与分组，再按第 1 步字段排序。
 
-- [ ] 写 `testPinsFollowEachSortInBothDirections`，核对置顶与普通书各自六种顺序。另测数字、同名与日期并列、未知时间、搜索分组、偏好隔离和不改原书单。
-- [ ] 运行 `swift test --package-path ios --disable-swift-testing --filter LibrarySortTests`，确认缺少排序支持。
-- [ ] 按确认规则实现，书名用本地化自然比较，同名和同一时刻按稳定身份区分，未知时间在各自区段末尾。复用布局偏好的隔离规则。
-- [ ] 复跑 Mac 全套并核对零失败，更新交接并按路径提交。
+- [x] 写 `testPinsFollowEachSortInBothDirections`，核对置顶与普通书各自六种顺序。另测数字、同名与日期并列、未知时间、搜索分组、偏好隔离和不改原书单。
+- [x] 运行 `swift test --package-path ios --disable-swift-testing --filter LibrarySortTests`，确认缺少排序支持。
+- [x] 按确认规则实现，书名用本地化自然比较，同名和同一时刻按稳定身份区分，未知时间在各自区段末尾。复用布局偏好的隔离规则。
+- [x] 复跑 Mac 全套并核对零失败，更新交接并按路径提交。
 
 ### Task 3 · 书库菜单与回归
 

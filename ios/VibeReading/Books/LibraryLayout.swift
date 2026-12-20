@@ -19,7 +19,13 @@ enum LibraryLayout: String, CaseIterable, Sendable {
     }
 
     static func preferenceKey(for root: URL) -> String {
-        let key = "vr.library.layout"
+        LibraryPreference.key("layout", for: root)
+    }
+}
+
+enum LibraryPreference {
+    static func key(_ setting: String, for root: URL) -> String {
+        let key = "vr.library.\(setting)"
         guard root != BookLibrary.defaultRoot else { return key }
         // 隔离样书位于独立的 UUID 目录里，重开同一份样书时仍能恢复选择。
         return "\(key).\(root.deletingLastPathComponent().lastPathComponent).\(root.lastPathComponent)"

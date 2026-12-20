@@ -95,14 +95,17 @@ struct LibraryCatalog: Sendable, Equatable {
         return scope
     }
 
-    func visible(in scope: LibraryScope, matching query: LibrarySearch = LibrarySearch("")) -> [ShelfBook] {
+    func visible(in scope: LibraryScope, matching query: LibrarySearch = LibrarySearch(""),
+                 sort: LibrarySort = LibrarySort()) -> [ShelfBook] {
+        let scoped: [ShelfBook]
         switch scope {
-        case .all: return query.filter(books)
-        case .ungrouped: return query.filter(books.filter { !grouped.contains($0.id) })
+        case .all: scoped = books
+        case .ungrouped: scoped = books.filter { !grouped.contains($0.id) }
         case .group(let id):
             guard let group = groups.first(where: { $0.id == id }) else { return [] }
-            return query.filter(books.filter { group.bookIDs.contains($0.id) })
+            scoped = books.filter { group.bookIDs.contains($0.id) }
         }
+        return sort.ordered(query.filter(scoped))
     }
 
     func applying(_ edit: LibraryGroupEdit) throws -> LibraryCatalog {
