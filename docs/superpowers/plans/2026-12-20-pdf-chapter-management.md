@@ -42,10 +42,10 @@
 
 **接口**　`Book.automaticChapters` 保留书签结果，`Book.chapters` 提供生效目录。`BookLibrary.saveChapters(_:for:)` 校验草稿与磁盘后返回更新的 Book。
 
-- [ ] 先测 `testReopenAndResetKeepSource`，断言 `XCTAssertEqual(try Data(contentsOf: book.url), original)`，另测错误版本、错书、过期和写失败。
-- [ ] 执行 `swift test --package-path ios --filter ChapterStoreTests` 对照旧实现。
-- [ ] 完成独立文件的加载、校验、原子提交与恢复自动。拒绝错误数据，不改变阅读存档或 PDF。
-- [ ] 复跑 `swift test --package-path ios`，核对同内容重导、重开、损坏回退。
+- [x] 先测 `testReopenAndResetKeepSource`，断言 `XCTAssertEqual(try Data(contentsOf: book.url), original)`，另测错误版本、错书、过期和写失败。
+- [x] 执行 `swift test --package-path ios --filter ChapterStoreTests` 对照旧实现。
+- [x] 完成独立文件的加载、校验、原子提交与恢复自动。拒绝错误数据，不改变阅读存档或 PDF。
+- [x] 复跑 `swift test --package-path ios`，核对同内容重导、重开、损坏回退。
 
 ### Task 3 · 阅读会话与界面
 
