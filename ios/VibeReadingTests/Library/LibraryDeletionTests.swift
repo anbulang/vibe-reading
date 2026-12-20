@@ -4,6 +4,28 @@ import XCTest
 final class LibraryDeletionTests: LibraryTestCase {
     private let fm = FileManager.default
 
+    func testRepeatedPurgeFailureDoesNotReportSecondBookAsDeleted() async throws {
+        let library = BookLibrary(root: root)
+        let kept = try await library.importPDF(from: sample("保留", pages: 2))
+        _ = try await library.importPDF(from: sample("清理中", pages: 3))
+        let shelf = try await library.shelf()
+        let blocked: @Sendable (URL) throws -> Void = { _ in throw CocoaError(.fileWriteNoPermission) }
+        let result = try await library.delete(shelf[0], purge: blocked)
+        XCTAssertTrue(result.cleanupPending)
+        let before = try Data(contentsOf: marker)
+        do {
+            _ = try await library.delete(shelf[1], purge: blocked)
+            XCTFail("上次清理受阻时不能移除另一本书")
+        } catch let error as LibraryEditError {
+            XCTAssertTrue(error.localizedDescription.contains("本书尚未删除"))
+            XCTAssertFalse(error.localizedDescription.contains("书目已移除"))
+        }
+        XCTAssertEqual(try Data(contentsOf: marker), before)
+        XCTAssertTrue(fm.fileExists(atPath: kept.url.path))
+        let after = try await BookLibrary(root: root).shelf()
+        XCTAssertEqual(after, [shelf[1]])
+    }
+
     func testCommittedDeletionIsNotUndoneByLostCatalogBeforeCleanupRetry() async throws {
         let library = BookLibrary(root: root)
         let a = try await library.importPDF(from: sample("不应恢复", pages: 4))

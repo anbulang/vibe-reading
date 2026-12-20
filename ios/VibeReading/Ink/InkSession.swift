@@ -33,10 +33,11 @@ final class InkSession {
 
     init(store: ReaderStore? = nil) { self.store = store }
 
-    /// 只冻结被删书的写入。抬笔后正常换书仍允许最后一笔写回原书。
-    func beginRemoval(of bookID: String) throws {
-        guard removingBookID == nil, !workers.keys.contains(where: { $0.bookID == bookID }),
-              !tokens.contains(where: { $0.key.bookID == bookID && unfinished.contains($0.value) })
+    /// 删除当前书会释放整个阅读器，须等前一本书的末笔。普通换书仍允许末笔写回原页。
+    func beginRemoval(of bookID: String, closingReader: Bool) throws {
+        func affected(_ key: PageKey) -> Bool { closingReader || key.bookID == bookID }
+        guard removingBookID == nil, !workers.keys.contains(where: affected),
+              !tokens.contains(where: { affected($0.key) && unfinished.contains($0.value) })
         else { throw LibraryEditError.pendingInk }
         removingBookID = bookID
     }

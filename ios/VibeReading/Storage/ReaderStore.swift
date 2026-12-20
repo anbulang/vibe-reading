@@ -87,7 +87,6 @@ actor ReaderStore {
         if let bytes = try AtomicFiles.read(file, in: root), try decodeRecord(bytes, for: bookID).revision >= candidate.revision {
             throw LibraryError.damaged
         }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try write(JSONEncoder().encode(candidate), file)
     }
 
@@ -124,7 +123,13 @@ actor ReaderStore {
                 return false
             }
         }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // 只有书库能建立书籍目录。删除回滚受阻时保留待重试的快照，不能抢占原书路径。
+        if file.pathExtension == "plist" {
+            let ink = file.deletingLastPathComponent()
+            if try !AtomicFiles.checkType(ink, .typeDirectory) {
+                try FileManager.default.createDirectory(at: ink, withIntermediateDirectories: false)
+            }
+        }
         try write(item.bytes, file)
         pending.removeValue(forKey: file)
         return true

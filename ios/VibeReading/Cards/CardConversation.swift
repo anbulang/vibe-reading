@@ -37,7 +37,7 @@ struct CardConversation: Codable, Equatable, Sendable {
     }
 }
 
-
+#if canImport(UIKit)
 extension ReaderSession {
     var sidebar: Sidebar { activeCardID.map(Sidebar.conversation) ?? .cards }
 
@@ -127,3 +127,4 @@ extension ReaderSession {
         changed(immediate: true)
     }
 }
+#endif

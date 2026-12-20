@@ -232,7 +232,7 @@ final class ReaderSession {
         } else {
             await ink.flush()
         }
-        try ink.beginRemoval(of: confirmed.id)
+        try ink.beginRemoval(of: confirmed.id, closingReader: current)
         var deleted = false
         defer { ink.endRemoval(deleted: deleted) }
         guard try await !store.hasPending(for: confirmed.id) else { throw LibraryError.unsaved }
@@ -372,6 +372,7 @@ final class ReaderSession {
     func retry() async {
         await flush()
         do {
+            try await library.recoverDeletion()
             try await store.retryPending()
             saveFailed = await store.hasPending
         } catch { saveFailed = true }

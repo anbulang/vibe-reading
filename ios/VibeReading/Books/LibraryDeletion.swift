@@ -12,7 +12,7 @@ extension BookLibrary {
     func delete(_ confirmed: ShelfBook,
                 purge: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws -> BookDeletion {
         try Task.checkCancellation()
-        guard try recoverDeletion() else { throw LibraryEditError.cleanupPending }
+        guard try recoverDeletion(purge: purge) else { throw LibraryEditError.previousCleanupPending }
         var state = try editableShelf(for: confirmed)
         state.books.remove(at: state.offset)
         let directory = try checkedFolder(for: confirmed.id)
@@ -50,7 +50,7 @@ extension BookLibrary {
 
     /// 中断时以原子写入的操作标识为准。书单中不留已删书的名称或内容标识。
     @discardableResult
-    func recoverDeletion() throws -> Bool {
+    func recoverDeletion(purge: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws -> Bool {
         guard try AtomicFiles.checkType(root, .typeDirectory),
               try AtomicFiles.checkType(removalRoot, .typeDirectory) else { return true }
         let fm = FileManager.default
@@ -64,7 +64,7 @@ extension BookLibrary {
                   parts[1] == "committed" || Self.validBookID(parts[1]),
                   try AtomicFiles.checkType(staged, .typeDirectory) else { continue }
             if parts[1] == "committed" || token == committed {
-                do { try fm.removeItem(at: markCommitted(staged, token: token)) }
+                do { try purge(try markCommitted(staged, token: token)) }
                 catch { finished = false }
             } else {
                 let original = root.appendingPathComponent(parts[1], isDirectory: true)

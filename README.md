@@ -58,7 +58,7 @@ open ios/VibeReading.xcodeproj
 
 在 Xcode 选择已配对、已开启开发者模式的 iPad，解锁后运行 `VibeReading`。首次启动若提示开发者未受信任，请在 iPad 的「设置 → 通用 → VPN 与设备管理」核对自己的开发账号和应用名称后再确认。开发签名过期后使用同一团队与应用标识重新构建安装，保留原应用和数据。
 
-分章和书库逻辑可在 Mac 独立测试。该[测试包](ios/Package.swift)直接编译应用的目录和存储代码，用自制 PDF 验证分章、书单、进度、换书、重命名、整书删除及故障恢复。运行后分别核对两组 XCTest 结果。
+分章和书库逻辑可在 Mac 独立测试。该[测试包](ios/Package.swift)直接编译应用的目录、存档和笔迹队列代码，用自制 PDF 验证分章、书单、进度、换书、重命名、整书删除及故障恢复。运行后分别核对两组 XCTest 结果。笔尖手感、手掌误触和画布回调时序需在真机验收。
 
 ```sh
 swift test --package-path ios --disable-swift-testing

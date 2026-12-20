@@ -7,6 +7,9 @@ import PencilKit
 final class ReaderRestorationTests: XCTestCase {
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let key = PageKey(bookID:"book",index:48)
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root.appending(path: key.bookID), withIntermediateDirectories: true)
+    }
     override func tearDown() { try? FileManager.default.removeItem(at:root) }
 
     func testFailedInkSurvivesDetachRetryAndMoreWriting() async throws {
@@ -189,6 +192,14 @@ final class ReaderRestorationTests: XCTestCase {
         await session.flush()
         XCTAssertFalse(session.canReportSaved)
 
+        let shelf = try await session.library.shelf()
+        let target = try XCTUnwrap(shelf.first)
+        XCTAssertEqual(target.id, book.id)
+        do { _ = try await session.deleteBook(target); XCTFail("前一本的末笔仍需要阅读控制器") }
+        catch LibraryEditError.pendingInk { }
+        XCTAssertEqual(session.book?.id, book.id)
+        XCTAssertTrue(session.controller === reader)
+
         old.canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke(y: 99)])
         old.canvasViewDrawingDidChange(old.canvas)
         await session.flush()
@@ -199,6 +210,10 @@ final class ReaderRestorationTests: XCTestCase {
         XCTAssertNil(current)
         XCTAssertEqual(try PKDrawing(data: XCTUnwrap(saved).drawingData).strokes.first?.path[0].location.y, 99)
         XCTAssertEqual(session.book?.id, book.id)
+        _ = try await session.deleteBook(target)
+        XCTAssertNil(session.book)
+        let stillSaved = try await disk.loadInk(old.key)
+        XCTAssertEqual(stillSaved?.drawingData, saved?.drawingData)
     }
 
     func testCancelledPencilAfterEndReleasesDetachedPage() async throws {
