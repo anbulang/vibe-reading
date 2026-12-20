@@ -12,15 +12,26 @@ struct LibraryView: View {
     }
 
     private struct Failure {
+        var title = "无法打开"
         let message: String
         var readOnlyChoice: BookChoice?
+    }
+
+    private struct Target {
+        let book: ShelfBook
+        let code: String?
+
+        var name: String { "《\(book.title)》" + (code.map { " · \($0)" } ?? "") }
     }
 
     @State private var shelf = Shelf.loading
     @State private var reload = 0
     @State private var importing = false
-    @State private var opening = false
+    @State private var activity: String?
     @State private var failure: Failure?
+    @State private var renaming: Target?
+    @State private var draftTitle = ""
+    @State private var deleting: Target?
 
     var body: some View {
         NavigationStack {
@@ -40,11 +51,11 @@ struct LibraryView: View {
                 }
         }
         .task(id: reload) { await load() }
-        .disabled(opening)
-        .interactiveDismissDisabled(opening)
+        .disabled(activity != nil)
+        .interactiveDismissDisabled(activity != nil)
         .overlay {
-            if opening {
-                ProgressView("正在打开…")
+            if let activity {
+                ProgressView(activity)
                     .padding(24)
                     .background(.regularMaterial, in: .rect(cornerRadius: 18))
             }
@@ -58,7 +69,27 @@ struct LibraryView: View {
                 }
             }
         }
-        .alert(failure?.readOnlyChoice == nil ? "无法打开" : "阅读记录无法恢复",
+        .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+               presenting: renaming) { target in
+            TextField("书名", text: $draftTitle)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("library.title")
+            Button("取消", role: .cancel) { }
+            Button("保存") { rename(target.book, to: draftTitle) }
+                .disabled(target.book.newTitle(draftTitle) == nil)
+        } message: { target in
+            Text("只更改\(target.name)在本机的显示名称。")
+        }
+        .alert("删除\(deleting?.name ?? "书籍")？",
+               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { target in
+            Button("取消", role: .cancel) { }
+            Button("删除", role: .destructive) { delete(target.book) }
+        } message: { target in
+            let current = session.book?.id == target.book.id ? "这是正在读的书。\n" : ""
+            Text("\(current)将删除本机 PDF 副本、阅读进度、手动分章、卡片、对话、草稿和手写。原始 PDF 不受影响。\n此操作无法撤销。")
+        }
+        .alert(failure?.title ?? "无法打开",
                isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
                presenting: failure) { issue in
             if let choice = issue.readOnlyChoice {
@@ -96,8 +127,11 @@ struct LibraryView: View {
             List {
                 Section {
                     ForEach(books) { book in
-                        LibraryBookButton(book: book, code: codes[book.id], session: session) {
-                            open(.shelf(book.id))
+                        HStack(spacing: 10) {
+                            LibraryBookButton(book: book, code: codes[book.id], session: session) {
+                                open(.shelf(book.id))
+                            }
+                            actions(for: Target(book: book, code: codes[book.id]))
                         }
                     }
                 } header: {
@@ -118,6 +152,24 @@ struct LibraryView: View {
             .accessibilityIdentifier("library.import")
     }
 
+    private func actions(for target: Target) -> some View {
+        Menu {
+            Button("重命名", systemImage: "pencil") {
+                draftTitle = target.book.title
+                renaming = target
+            }
+            Button("删除", systemImage: "trash", role: .destructive) { deleting = target }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title2)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("管理\(target.name)")
+        .accessibilityIdentifier("library.actions.\(target.book.id)")
+    }
+
     private func load() async {
         shelf = .loading
         do {
@@ -132,18 +184,58 @@ struct LibraryView: View {
     }
 
     private func open(_ choice: BookChoice, allowReadOnly: Bool = false) {
-        guard !opening else { return }
-        opening = true
+        guard activity == nil else { return }
+        activity = "正在打开…"
         Task {
             do {
                 try await session.open(choice, allowReadOnly: allowReadOnly)
                 dismiss()
             } catch {
-                opening = false
+                activity = nil
                 guard !(error is CancellationError) else { return }
                 var issue = Failure(message: LibraryError.openingMessage(error))
-                if case LibraryError.damagedRecord = error { issue.readOnlyChoice = choice }
+                if case LibraryError.damagedRecord = error {
+                    issue.title = "阅读记录无法恢复"
+                    issue.readOnlyChoice = choice
+                }
                 failure = issue
+            }
+        }
+    }
+
+    private func rename(_ book: ShelfBook, to title: String) {
+        edit(progress: "正在保存…", failureTitle: "未能重命名") {
+            shelf = .loaded(try await session.renameBook(book, to: title))
+        }
+    }
+
+    private func delete(_ book: ShelfBook) {
+        edit(progress: "正在删除…", failureTitle: "未能删除") {
+            let result = try await session.deleteBook(book)
+            shelf = .loaded(result.books)
+            if result.cleanupPending {
+                failure = Failure(title: "清理尚未完成", message: LibraryEditError.cleanupPending.localizedDescription)
+            }
+        }
+    }
+
+    private func edit(progress: String, failureTitle: String, operation: @escaping @MainActor () async throws -> Void) {
+        guard activity == nil else { return }
+        activity = progress
+        Task {
+            defer { activity = nil }
+            do { try await operation() }
+            catch is CancellationError { }
+            catch {
+                let message: String
+                if let reason = error as? LibraryEditError {
+                    message = reason.localizedDescription
+                } else if let reason = error as? LibraryError, reason == .busy || reason == .unsaved {
+                    message = reason.localizedDescription
+                } else {
+                    message = "书库未能更新，请检查本机可用空间和文件后再试。"
+                }
+                failure = Failure(title: failureTitle, message: message)
             }
         }
     }
@@ -200,8 +292,6 @@ private struct LibraryBookRow: View {
                 }
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
         }
         .padding(.vertical, 7)
         .contentShape(Rectangle())

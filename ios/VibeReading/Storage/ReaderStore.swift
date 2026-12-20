@@ -14,6 +14,11 @@ actor ReaderStore {
     private var pending: [URL: Pending] = [:]
     var hasPending: Bool { !pending.isEmpty }
 
+    func hasPending(for bookID: String) throws -> Bool {
+        let directory = try AtomicFiles.folder(bookID, root: root)
+        return pending.keys.contains { $0.pathComponents.starts(with: directory.pathComponents) }
+    }
+
     init(root: URL, write: @escaping Write = AtomicFiles.write) {
         self.root = root
         self.write = write

@@ -4,6 +4,85 @@ import XCTest
 final class LibraryJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    private func choose(_ action: String, on row: XCUIElement, in app: XCUIApplication) {
+        let menuID = row.identifier.replacingOccurrences(of: "library.book.", with: "library.actions.")
+        tap(app.buttons[menuID])
+        tap(app.buttons[action])
+    }
+
+    func testRenamePrefillsAndValidatesThenSurvivesRestart() {
+        let app = launch()
+        showLibrary(app)
+        let first = row(app, "滑动窗口", containing: "正在读")
+        let identity = first.identifier
+        choose("重命名", on: first, in: app)
+        let alert = app.alerts["重命名"]
+        let field = alert.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        XCTAssertEqual(field.value as? String, "滑动窗口")
+        XCTAssertFalse(alert.buttons["保存"].isEnabled)
+        tap(alert.buttons["取消"])
+        choose("重命名", on: first, in: app)
+        tap(field)
+        field.typeText(XCUIKeyboardKey.delete.rawValue + "A")
+        tap(alert.buttons["保存"])
+        let changed = row(app, "A", containing: "正在读")
+        XCTAssertEqual(changed.identifier, identity)
+        let label = changed.label
+        tap(changed)
+        waitForReader(app)
+        XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 6))
+        app.terminate()
+        let restarted = launch(resume: true)
+        showLibrary(restarted)
+        XCTAssertEqual(row(restarted, "A", containing: "正在读").label, label)
+    }
+
+    func testDeleteWarningCancelThenConfirmKeepsOpenConversation() {
+        let app = launch()
+        tap(app.buttons["card.open"])
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+        showLibrary(app)
+        let other = row(app, "第二本样书", containing: "第 3 页")
+        choose("删除", on: other, in: app)
+        let alert = app.alerts["删除《第二本样书》？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 6))
+        let warning = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "无法撤销")).firstMatch
+        XCTAssertTrue(warning.exists)
+        for item in ["本机 PDF 副本", "阅读进度", "手动分章", "卡片", "对话", "草稿", "手写", "原始 PDF 不受影响"] {
+            XCTAssertTrue(warning.label.contains(item), item)
+        }
+        tap(alert.buttons["取消"])
+        XCTAssertTrue(other.exists)
+        choose("删除", on: other, in: app)
+        tap(alert.buttons["删除"])
+        XCTAssertTrue(other.waitForNonExistence(timeout: 6))
+        tap(row(app, "滑动窗口", containing: "正在读"))
+        waitForReader(app)
+        XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
+    }
+
+    func testDeleteCurrentStaysInLibraryThenLastBookLeavesEmptyLibrary() {
+        let app = launch()
+        showLibrary(app)
+        let first = row(app, "滑动窗口", containing: "正在读")
+        choose("删除", on: first, in: app)
+        tap(app.alerts["删除《滑动窗口》？"].buttons["删除"])
+        XCTAssertTrue(first.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(row(app, "第二本样书", containing: "第 3 页").label.contains("正在读"))
+        tap(app.buttons["library.close"])
+        XCTAssertTrue(app.buttons["book.open"].waitForExistence(timeout: 6))
+        app.terminate()
+
+        let restarted = launch(resume: true)
+        XCTAssertTrue(restarted.buttons["book.open"].waitForExistence(timeout: 6))
+        tap(restarted.buttons["library.open"])
+        choose("删除", on: row(restarted, "第二本样书", containing: "第 3 页"), in: restarted)
+        tap(restarted.alerts["删除《第二本样书》？"].buttons["删除"])
+        XCTAssertTrue(restarted.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
+        XCTAssertTrue(restarted.buttons["library.import"].isHittable)
+    }
+
     private func launch(resume: Bool = false, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = XCUIApplication()

@@ -55,6 +55,15 @@ final class PageOverlayProvider: NSObject, @preconcurrency PDFPageOverlayViewPro
     func capture() { active.values.forEach { $0.capture() } }
     func relayout() { active.values.forEach { $0.setNeedsLayout() } }
 
+    func discardOverlays(for id: String) {
+        if bookID == id { bookID = nil }
+        for (key, layer) in active where key.bookID == id {
+            layer.provider = nil
+            active.removeValue(forKey: key)
+            detached.remove(key)
+        }
+    }
+
     func flash(_ source: CardSource) {
         guard let layer = active[source.page], let geometry = layer.displayGeometry else { return }
         let frame = source.region.applying(geometry.canvasToPage.inverted()).insetBy(dx: -5, dy: -5)

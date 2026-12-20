@@ -200,9 +200,68 @@ final class ReaderSession {
         }
     }
 
+    func renameBook(_ item: ShelfBook, to title: String) async throws -> [ShelfBook] {
+        guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
+        busy = true
+        defer { busy = false }
+        let books = try await library.rename(item, to: title)
+        if book?.id == item.id, let renamed = books.first(where: { $0.id == item.id }) {
+            book?.title = renamed.title
+        }
+        return books
+    }
+
+    func deleteBook(_ confirmed: ShelfBook) async throws -> BookDeletion {
+        guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
+        let current = book?.id == confirmed.id
+        if current { controller?.captureState() }
+        busy = true
+        defer {
+            busy = false
+            if current {
+                holdingRecord = false
+                if dirty { enqueueRecord() }
+            }
+        }
+        if current {
+            await flush()
+            // 等待笔迹时可能收到回答。排空已开始的保存，后续变更只在删除失败时写回。
+            holdingRecord = true
+            await recordWriter?.value
+            guard !saveFailed else { throw LibraryError.unsaved }
+        } else {
+            await ink.flush()
+        }
+        try ink.beginRemoval(of: confirmed.id)
+        var deleted = false
+        defer { ink.endRemoval(deleted: deleted) }
+        guard try await !store.hasPending(for: confirmed.id) else { throw LibraryError.unsaved }
+        let result = try await library.delete(confirmed)
+        deleted = true
+        controller?.overlays.discardOverlays(for: confirmed.id)
+        if current {
+            controller?.selection.cancel()
+            controller = nil
+            book = nil
+            resetReadingState(ReaderRecord())
+            readOnly = false
+            saving = false
+            toolBeforeLasso = nil
+            pendingReadOnlyImport = nil
+            message = nil
+            toastTask?.cancel()
+            toast = nil
+        }
+        return result
+    }
+
     private func publishBook(_ next: Book, incoming: ReaderRecord?) {
         readOnly = incoming == nil
-        let incoming = incoming ?? ReaderRecord()
+        resetReadingState(incoming ?? ReaderRecord())
+        publishChapters(of: next)
+    }
+
+    private func resetReadingState(_ incoming: ReaderRecord) {
         delay?.cancel()
         dirty = false
         removals.clear()
@@ -217,7 +276,6 @@ final class ReaderSession {
         if incoming.mode == .write { tools.choose(incoming.inkTool) }
         page = incoming.position?.pageIndex ?? 0
         showsSidebar = incoming.showsSidebar
-        publishChapters(of: next)
     }
 
     // 只替换同一本书的目录。保留 PDF 视口、卡片集合和等待落盘的会话，避免重走换书流程。

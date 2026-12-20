@@ -52,7 +52,8 @@ struct ReaderScreen: View {
     @State private var sheet: Sheet?
 
     var body: some View {
-        Group {
+        // 删当前书时阅读页切换到欢迎页，保持同一个书库呈现节点和启动任务。
+        ZStack {
             if let book = session.book {
                 VStack(spacing: 0) {
                     header(book)

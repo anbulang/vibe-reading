@@ -49,14 +49,14 @@
 
 ### Task 3 · 会话保护与书库操作
 
-**文件**　修改 `ios/VibeReading/App/ReaderSession.swift`、`ios/VibeReading/App/ReaderScreen.swift`、`ios/VibeReading/App/LibraryView.swift`、`ios/VibeReading/Ink/InkSession.swift`。新增 `ios/VibeReadingTests/LibraryManagementSessionTests.swift`，扩展 `ios/VibeReadingUITests/LibraryJourneyTests.swift`。同步 README、现行规格、设计和交接。
+**文件**　修改 `ios/VibeReading/App/ReaderSession.swift`、`ios/VibeReading/App/ReaderScreen.swift`、`ios/VibeReading/App/LibraryView.swift`、`ios/VibeReading/Ink/InkSession.swift`、`ios/VibeReading/Reader/PageOverlayProvider.swift` 和 `ios/VibeReading/Storage/ReaderStore.swift`。调整 `Books/BookLibrary.swift`、`Books/LibraryShelf.swift` 的提示。新增 `ios/VibeReadingTests/LibraryManagementSessionTests.swift`，扩展 `ios/VibeReadingUITests/LibraryJourneyTests.swift`。同步 README、现行规格、设计和交接。
 
 **接口**　`ReaderSession.renameBook(_:to:)` 和 `deleteBook(_:)` 调用前两步接口，界面按结果更新原列表。未确认的目标只保存在界面状态中。
 
-- [ ] 写 iPad 会话和界面用例覆盖改名保留对话、同名、取消与确认、当前书、最后一本、保存失败、迟到墨迹和重启。先构建测试包确认接口缺失，仅编译。
-- [ ] 实现删除前保存与旧回调隔离，改名只更新当前书名，删除后维持书库展示。
-- [ ] 接入每行「⋯」与弹窗，保持点行续读，失败可见且能重试。更新说明与规格。
-- [ ] 执行下列验证并检查发布包、文档链接及临时副本兼容编译，更新交接并提交。
+- [x] 写 iPad 会话和界面用例覆盖改名保留对话、同名、取消与确认、当前书、最后一本、保存失败、迟到墨迹和重启。先构建测试包确认接口缺失，仅编译。
+- [x] 实现删除前保存与旧回调隔离，改名只更新当前书名，删除后维持书库展示。
+- [x] 接入每行「⋯」与弹窗，保持点行续读，失败可见且能重试。更新说明与规格。
+- [x] 执行下列验证并检查发布包、文档链接及临时副本兼容编译，更新交接并提交。
 - [ ] 进行一次独立代码审查，修正重要问题并回归。
 - [ ] 真机走查待机主结束手写走查并授权后再做。
 

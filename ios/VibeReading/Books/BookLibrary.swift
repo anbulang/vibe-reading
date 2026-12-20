@@ -74,8 +74,8 @@ enum LibraryError: LocalizedError {
         case .protected: "这份 PDF 已加密或限制复制，请选择其他文件。"
         case .damaged: "本地副本无法读取，请重新选择原文件。"
         case .damagedRecord: "这本书的阅读记录暂时无法恢复。只读打开可查看原文，已有批注和手写记录会保留。"
-        case .busy: "请先完成当前操作，再打开其他书。"
-        case .unsaved: "这本书还有未保存的内容，请回到阅读页重试后再换书。"
+        case .busy: "请先完成当前操作，再试一次。"
+        case .unsaved: "这本书还有未保存的内容，请回到阅读页重试保存后再操作。"
         }
     }
 

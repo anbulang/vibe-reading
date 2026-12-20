@@ -53,12 +53,13 @@ enum ShelfProgress: Equatable, Sendable {
 }
 
 enum LibraryEditError: LocalizedError {
-    case invalidTitle, stale, cleanupPending, recoveryFailed
+    case invalidTitle, stale, pendingInk, cleanupPending, recoveryFailed
 
     var errorDescription: String? {
         switch self {
         case .invalidTitle: "请输入与原名不同的单行书名。"
         case .stale: "这本书已发生变化，请重新打开书库再试。"
+        case .pendingInk: "这本书的最后一笔还在保存，请稍后再删除。"
         case .cleanupPending: "书目已移除，部分本机文件尚未清理。请稍后重新打开书库以继续清理。"
         case .recoveryFailed: "未能还原书籍目录，文件仍在本机。请重新打开书库后再试。"
         }
