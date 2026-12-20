@@ -37,8 +37,19 @@ struct ReaderScreen: View {
     #else
     @State private var session = ReaderSession()
     #endif
+    private enum Sheet: Identifiable {
+        case library
+        case chapters(Book)
+
+        var id: String {
+            switch self {
+            case .library: "library"
+            case .chapters(let book): book.id
+            }
+        }
+    }
     @State private var choosingBook = false
-    @State private var managingChapters: Book?
+    @State private var sheet: Sheet?
 
     var body: some View {
         Group {
@@ -101,10 +112,14 @@ struct ReaderScreen: View {
                 if (error as? CocoaError)?.code != .userCancelled { session.message = "文件暂时无法读取，请再试一次。" }
             }
         }
-        .sheet(item: $managingChapters) { book in
-            ChapterManager(session: session, book: book)
+        .sheet(item: $sheet) { destination in
+            switch destination {
+            case .library: LibraryView(session: session)
+            case .chapters(let book): ChapterManager(session: session, book: book)
+            }
         }
-        .alert("阅读提示", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
+        .alert("阅读提示", isPresented: Binding(get: { sheet == nil && session.message != nil },
+                                            set: { if !$0 { session.message = nil } })) {
             Button("知道了", role: .cancel) { session.message = nil }
         } message: { Text(session.message ?? "") }
     }
@@ -123,9 +138,20 @@ struct ReaderScreen: View {
             .controlSize(.large)
             .padding(.top, 12)
             .accessibilityIdentifier("book.open")
+            libraryButton
+                .buttonStyle(.bordered)
+                .controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemBackground))
+    }
+
+    private var libraryButton: some View {
+        Button("书库", systemImage: "books.vertical") {
+            session.controller?.selection.cancel()
+            sheet = .library
+        }
+        .accessibilityIdentifier("library.open")
     }
 
     private func header(_ book: Book) -> some View {
@@ -141,10 +167,11 @@ struct ReaderScreen: View {
     private func bar(_ book: Book, compact: Bool) -> some View {
         HStack(spacing: 14) {
             Menu {
+                libraryButton
                 Button("打开其他 PDF", systemImage: "folder") { choosingBook = true }
                 Button("管理章节", systemImage: "list.bullet.rectangle") {
                     session.controller?.selection.cancel()
-                    managingChapters = book
+                    sheet = .chapters(book)
                 }
                 .accessibilityIdentifier("chapters.manage")
                 .disabled(!session.canManageChapters)
@@ -240,6 +267,7 @@ struct ReaderScreen: View {
                     .padding(.trailing, panel.wide && session.showsSidebar ? panel.width : 0)
                 if session.showsSidebar {
                     CardList(session: session, wide: panel.wide)
+                        .id(book.id)
                         .frame(width: panel.width, height: panel.height)
                         .background(Color(uiColor: .secondarySystemBackground))
                         .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5) }

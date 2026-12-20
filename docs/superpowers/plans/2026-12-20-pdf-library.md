@@ -49,14 +49,15 @@
 
 ### Task 3 · 书库界面及交付
 
-**文件**　修改 `ios/VibeReading/App/ReaderScreen.swift`、`ios/Fixtures/DebugFixture.swift`、`README.md`、`docs/product/mvp-v0.3.md`、`PROJECT_STATUS.md`，新增 `ios/VibeReading/App/LibraryView.swift` 和 `ios/VibeReadingUITests/LibraryJourneyTests.swift`。
+**文件**　修改 `ios/VibeReading/App/ReaderScreen.swift`、`ios/Fixtures/DebugFixture.swift`、`ios/VibeReading/Books/LibraryShelf.swift`、`ios/VibeReadingTests/Library/LibraryShelfTests.swift`、`ios/VibeReadingTests/Library/LibraryOpenTests.swift`、`README.md`、`docs/product/mvp-v0.3.md`、`PROJECT_STATUS.md`，新增 `ios/VibeReading/App/LibraryView.swift` 和 `ios/VibeReadingUITests/LibraryJourneyTests.swift`。
 
 **接口**　`LibraryView(session:)` 展示本地书目，复用上两步的进度与换书接口。Debug 测试使用独立的临时样本目录。
 
-- [ ] 写界面用例，验证「书库」入口、当前页码、切书、重开、失败保留、空状态与导入入口。用 `XCTAssertTrue(app.buttons["library.open"].waitForExistence(timeout: 6))` 检查入口。
-- [ ] 接入书库、最近阅读和导入。当前书可直接返回。操作中防止重复打开，失败信息在当前界面可见。
-- [ ] 更新规格、使用说明及真机走查步骤。执行下列全部命令，复查文档链接及发布包内容。
-- [ ] 更新交接并提交本步文件。完成独立代码审查和必要的回归。
+- [x] 写界面用例，验证「书库」入口、当前页码、切书、重开、失败保留、空状态与导入入口。用 `XCTAssertTrue(app.buttons["library.open"].waitForExistence(timeout: 6))` 检查入口。
+- [x] 接入书库、最近阅读和导入。当前书可直接返回。操作中防止重复打开，失败信息在当前界面可见。
+- [x] 更新规格、使用说明及真机走查步骤。执行下列全部命令，复查文档链接及发布包内容。
+- [x] 更新交接并提交本步文件。
+- [ ] 完成独立代码审查和必要的回归。
 - [ ] 真机走查待设备空闲且机主允许后再做。单独验证会话、界面、手写和失败重试。
 
 ## 验证命令
@@ -74,3 +75,12 @@ git diff --check
 ```
 
 Mac 逻辑测试须为零失败。两次构建应显示 `TEST BUILD SUCCEEDED` 和 `BUILD SUCCEEDED`，不计为真机运行。
+
+## 真机走查（未执行）
+
+待机主结束手写走查并同意使用设备后，再运行 `LibrarySessionTests` 和 `LibraryJourneyTests`。调试参数只用隔离目录，手动导入另用自制样书。
+
+1. 用 `-vr-fixture fresh -vr-empty-library` 从欢迎页进空书库。取消「导入 PDF」应留在书库。导入两本同名但不同内容的文件，确认列表可区分，改名重导相同内容只更新原条目。
+2. 用 `-vr-fixture fresh -vr-library` 查看「滑动窗口」和「第二本样书」。当前书跟随阅读器页码，另一册从第 3 页继续。切换并用 `-vr-fixture resume` 重启，核对最近阅读顺序和位置。
+3. 逐书调整缩放、目录、卡片与草稿，在相同页码写不同笔迹。来回切换检查各自记录。点「正在读」应留在原对话。另用两书样例追加 `-vr-prior-highlights`，核对两本书的首章范围相同时，长列表仍能回到原卡。
+4. 分别在两书样例后加 `-vr-missing-copy`、`-vr-damaged-record`。核对缺副本时保留当前书，记录损坏时可取消或只读打开。当前书保存失败时先重试，再切换。检查横竖屏、大字号和连续点击，记录实际耗时与失败提示。

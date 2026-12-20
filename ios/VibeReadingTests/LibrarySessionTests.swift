@@ -30,6 +30,7 @@ final class LibrarySessionTests: XCTestCase {
         XCTAssertFalse(session.readOnly)
         XCTAssertEqual(try Data(contentsOf: badRecord), bytes)
     }
+
     private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
     private var root: URL { folder.appending(path: "Books") }
 

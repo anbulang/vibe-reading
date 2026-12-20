@@ -42,6 +42,52 @@ class LibraryTestCase: XCTestCase {
 }
 
 final class LibraryShelfTests: LibraryTestCase {
+    func testOnlyDuplicateTitlesGetStableLabelsEvenWhenPageCountsMatch() async throws {
+        let library = BookLibrary(root: root)
+        let a = try await library.importPDF(from: sample("读本", pages: 3, title: "第一版"))
+        let b = try await library.importPDF(from: sample("读本", pages: 3, title: "第二版"))
+        let c = try await library.importPDF(from: sample("笔记", pages: 4))
+        let books = try await library.shelf()
+        let labels = ShelfBook.displayTitles(for: books)
+        XCTAssertEqual(labels[c.id], "笔记")
+        XCTAssertTrue(try XCTUnwrap(labels[a.id]).hasPrefix("读本 · "))
+        XCTAssertNotEqual(labels[a.id], labels[b.id])
+        let reopened = try await library.open(id: a.id)
+        XCTAssertEqual(reopened.title, "读本")
+        let reordered = try await library.shelf()
+        XCTAssertEqual(ShelfBook.displayTitles(for: reordered), labels)
+    }
+
+    func testLegacyBookOrderUsesLastRecordThenSourceDateAfterKnownBooks() async throws {
+        let library = BookLibrary(root: root)
+        let a = try await library.importPDF(from: sample("甲", pages: 3))
+        let b = try await library.importPDF(from: sample("乙", pages: 5))
+        let c = try await library.importPDF(from: sample("丙", pages: 7))
+        let current = try await library.importPDF(from: sample("丁", pages: 9))
+        let legacy = try JSONSerialization.data(withJSONObject: ["id": current.id, "title": current.title])
+        try legacy.write(to: marker, options: .atomic)
+        try writeRecord(for: a, pageIndex: 1)
+        try writeRecord(for: b, pageIndex: 4)
+        for (n, url) in [recordURL(b), c.url, recordURL(a)].enumerated() {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(n + 1) * 1_000)],
+                                                  ofItemAtPath: url.path)
+        }
+        let books = try await BookLibrary(root: root).shelf()
+        XCTAssertEqual(books.map(\.id), [current.id, a.id, c.id, b.id])
+        XCTAssertEqual(try Data(contentsOf: marker), legacy)
+    }
+
+    func testRowLabelsShowActualPagesAndNeverInventUnavailableProgress() {
+        let book = ShelfBook(id: "book", title: "示例", pageCount: 4)
+        XCTAssertEqual(book.pageLabel(for: .page(3)), "第 3 页 / 共 4 页")
+        XCTAssertEqual(book.pageLabel(for: .page(0)), "进度未知 · 共 4 页")
+        XCTAssertEqual(book.pageLabel(for: .page(5)), "进度未知 · 共 4 页")
+        XCTAssertEqual(book.pageLabel(for: .unknown), "进度未知 · 共 4 页")
+        XCTAssertEqual(book.pageLabel(for: .unavailable), "副本不可用")
+        let missing = ShelfBook(id: "missing", title: "找不到的书", pageCount: nil)
+        XCTAssertEqual(missing.pageLabel(for: .page(1)), "副本不可用")
+    }
+
     func testRecentsSurviveRestartAndRenamedImport() async throws {
         let library = BookLibrary(root: root)
         let first = try await library.importPDF(from: sample("第一本", pages: 5))

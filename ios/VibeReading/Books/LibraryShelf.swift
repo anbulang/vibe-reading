@@ -5,6 +5,25 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     let title: String
     let pageCount: Int?
 
+    /// 同名文件可能连页码也相同。短标识只用于列表，切书和重新排序不会改写原书名。
+    static func displayTitles(for books: [ShelfBook]) -> [String: String] {
+        var titles: [String: String] = [:]
+        for (title, group) in Dictionary(grouping: books, by: \.title) {
+            for book in group {
+                titles[book.id] = group.count == 1 ? title : "\(title) · \(book.id.prefix(6).uppercased())"
+            }
+        }
+        return titles
+    }
+
+    func pageLabel(for progress: ShelfProgress) -> String {
+        guard let pageCount, pageCount > 0, progress != .unavailable else { return "副本不可用" }
+        if case .page(let number) = progress, (1...pageCount).contains(number) {
+            return "第 \(number) 页 / 共 \(pageCount) 页"
+        }
+        return "进度未知 · 共 \(pageCount) 页"
+    }
+
     static func displayTitle(_ known: String?, document: PDFDocument?, id: String) -> String {
         let embedded = document?.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
         for value in [known, embedded] {

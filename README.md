@@ -8,7 +8,7 @@
 
 [标黄与极光紫对比](docs/design/2026-12-16/ipad-reader-p1/aurora.png) · [选文菜单](docs/design/2026-12-16/ipad-reader-p1/selection.png) · [早期静态稿](docs/design/2026-12-15/ipad-reader-p1/README.md) · [Apple Pencil 操作图](docs/design/2026-12-15/ipad-reader-p1/Vibe-Reading-Apple-Pencil-Guide.pdf) · [技术选型](docs/superpowers/specs/2026-12-15-ipad-reader-prototype-design.md) · [开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md) · [真机走查](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)
 
-从「文件」打开一份可复制文字的本地 PDF。标题菜单可切换章节和文件。能识别的一级书签用作分章依据，缺少有效书签时保留整本连续阅读。
+从「文件」打开一份可复制文字的本地 PDF。阅读页左上角的「目录与文件」菜单可以进入书库、切换章节或打开其他 PDF。能识别的一级书签用作分章依据，缺少有效书签时保留整本连续阅读。
 
 - **选文**　用笔点词或拖选，也可用手指长按。拖选时首尾默认选整词，松开即标黄并保存，侧栏保持原样。用两端拖柄可精调到字符。点「标记 🟡」可换色或取消标记。点「解释」在原卡打开本地模拟对话，草稿和历史留在卡内。
 - **极光紫**　拿到解释后，默认高亮变为浅紫渐变，旁边有紫色星光。自己选过的颜色保留。紫色只表示有解释可回看，理解程度由读者自己判断。
@@ -19,6 +19,14 @@
 - **保存**　原文件不变，应用内副本、页笔迹、卡片及阅读位置存于本机。看到「未保存，重试」请先重试，确认成功后再换书。遇到损坏的卡片或手写附件时保留原记录，以只读方式打开。删除 App 可能丢失本地记录。
 
 停笔或轻加压后滑向按钮、压感、倾斜、笔身双击和手掌防误触待兼容设备实测。真实 AI、EPUB、网页导入、脑图和「输出」列在后续阶段。
+
+## 本机 PDF 书库
+
+在「目录与文件 → 书库」查看最近阅读的书。标有「正在读」的书显示当前页，点它直接回到阅读现场。其他书显示上次保存的页码。点书续读时，会一起恢复该书的目录、缩放、卡片、对话记录和手写。启动时自动续读上一本，未打开书时也可从欢迎页进入书库。
+
+点「导入 PDF」添加书籍。同一份 PDF 改名后重新导入，会更新书名并沿用进度。同名但内容不同的文件各自保留，列表用短标识区分。旧版没存下的书名会用 PDF 标题或「本地 PDF」加短标识代替。
+
+换书失败会留在原书。看到「副本不可用」可重新导入原 PDF。若阅读记录无法恢复，可取消或选「只读打开」，保留原有记录。书库存放在这台 iPad 上，删除 App 可能丢失书籍和笔记。详见[书库设计](docs/superpowers/specs/2026-12-20-pdf-library-design.md)和[验证计划](docs/superpowers/plans/2026-12-20-pdf-library.md)。
 
 ## PDF 章节管理
 
@@ -37,16 +45,16 @@ xcodegen generate --spec ios/project.yml
 open ios/VibeReading.xcodeproj
 ```
 
-默认进入本地书库。调试时可在启动参数中添加 `-vr-fixture fresh`，用隔离目录新建三章五页的样例与一张高亮卡。改为 `-vr-fixture resume` 可重开同一份样例。若需检查长列表在横竖屏切换后能否找回原卡，在 `-vr-fixture fresh` 后追加 `-vr-prior-highlights`。移除参数即可回到普通书库。调试样例不会进入 Release。
+调试时可在启动参数中添加 `-vr-fixture fresh`，用隔离目录新建三章五页的样例与一张高亮卡。追加 `-vr-library` 可测试两本书来回切换，追加 `-vr-empty-library` 可测试空书库。若需检查长列表在横竖屏切换后能否找回原卡，追加 `-vr-prior-highlights`。改用 `-vr-fixture resume` 可续读上次的隔离样例。移除参数即可回到普通书库。调试样例不会进入 Release。
 
 真机调试使用 [Debug.xcconfig](ios/Debug.xcconfig) 自动签名。选用自己的开发团队时，在本机的 `ios/Signing.local.xcconfig` 写入 `DEVELOPMENT_TEAM[sdk=iphoneos*] = 你的团队标识`。这个文件由 Git 忽略，重新生成工程后仍然生效。模拟器和 Release 不依赖该团队配置。
 
 在 Xcode 选择已配对、已开启开发者模式的 iPad，解锁后运行 `VibeReading`。首次启动若提示开发者未受信任，请在 iPad 的「设置 → 通用 → VPN 与设备管理」核对自己的开发账号和应用名称后再确认。开发签名过期后使用同一团队与应用标识重新构建安装，保留原应用和数据。
 
-本次分章逻辑可在 Mac 独立运行。该[测试包](ios/Package.swift)直接编译应用的目录和存储代码，用自制 PDF 验证边界、预览、撤销、存档及故障恢复。
+分章和书库逻辑可在 Mac 独立测试。该[测试包](ios/Package.swift)直接编译应用的目录和存储代码，用自制 PDF 验证分章、书单、进度、换书及故障恢复。运行后分别核对两组 XCTest 结果。
 
 ```sh
-swift test --package-path ios
+swift test --package-path ios --disable-swift-testing
 ```
 
 应用会话、界面和书写仍只用 iPad 真机测试。将 Xcode 中该 iPad 的标识符（UDID）设为本地环境变量 `VR_IPAD_UDID`，然后从仓库根目录运行全套测试。设备不可用时保留未验证项，不切换到模拟器。
