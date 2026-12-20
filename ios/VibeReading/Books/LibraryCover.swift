@@ -82,7 +82,7 @@ struct LibrarySourceVersion: Codable, Sendable, Equatable {
     }
 
     /// 排队期间目录或副本可能变化。从书库根目录开始拒绝链接，并核对实际打开的文件。
-    fileprivate func open(_ file: URL) -> FileHandle? {
+    func open(_ file: URL) -> FileHandle? {
         let folder = file.deletingLastPathComponent()
         let root = folder.deletingLastPathComponent()
         let directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

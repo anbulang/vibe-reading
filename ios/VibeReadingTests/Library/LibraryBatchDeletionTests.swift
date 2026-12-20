@@ -94,6 +94,48 @@ final class LibraryBatchDeletionTests: LibraryTestCase {
         }
     }
 
+    func testBatchRejectsSwappedDirectoriesBeforeMovingAnyBook() async throws {
+        let library = BookLibrary(root: root)
+        let a = try await library.importPDF(from: sample("选中的甲", pages: 3))
+        let b = try await library.importPDF(from: sample("未选的乙", pages: 4))
+        let c = try await library.importPDF(from: sample("选中的丙", pages: 5))
+        let books = try await library.shelf()
+        let index = try Data(contentsOf: marker)
+        let paths = [a, b, c].map { $0.url.deletingLastPathComponent() }
+        for (offset, book) in [a, b, c].enumerated() { try writeRecord(for: book, pageIndex: offset) }
+        let temp = folder.appending(path: "交换")
+        try fm.moveItem(at: paths[0], to: temp)
+        try fm.moveItem(at: paths[1], to: paths[0])
+        try fm.moveItem(at: temp, to: paths[1])
+        let files = [a, b, c].flatMap { [$0.url, recordURL($0)] }
+        let before = try files.map { try Data(contentsOf: $0) }
+        do {
+            _ = try await library.delete([books[0], books[2]])
+            XCTFail("最后一本的目录含未选书，整批都不能移动")
+        } catch let error as LibraryEditError {
+            XCTAssertTrue(error.localizedDescription.contains(a.title))
+            XCTAssertTrue(error.localizedDescription.contains("没有删除"))
+        }
+        XCTAssertFalse(fm.fileExists(atPath: staging.path))
+        XCTAssertEqual(try Data(contentsOf: marker), index)
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, before)
+    }
+
+    func testBatchAcceptsIdenticalReplacementAndUnversionedLegacyCopy() async throws {
+        let library = BookLibrary(root: root)
+        let a = try await library.importPDF(from: sample("旧版", pages: 3))
+        let b = try await library.importPDF(from: sample("同一份内容", pages: 4))
+        var books = try await library.shelf()
+        books[1].sourceVersion = nil
+        try await library.saveShelf(books, currentID: b.id)
+        try Data(contentsOf: b.url).write(to: b.url, options: .atomic)
+        XCTAssertNotEqual(LibrarySourceVersion(b.url), books[0].sourceVersion)
+        let result = try await library.delete(books)
+        XCTAssertTrue(result.books.isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: a.url.path))
+        XCTAssertFalse(fm.fileExists(atPath: b.url.path))
+    }
+
     func testBatchCannotFollowALinkEvenOnTheLastBook() async throws {
         let library = BookLibrary(root: root)
         let b = try await library.importPDF(from: sample("链接", pages: 3))
@@ -209,6 +251,46 @@ final class LibraryBatchDeletionTests: LibraryTestCase {
         XCTAssertEqual(visible, [books[0]])
         XCTAssertFalse(fm.fileExists(atPath: batch.path))
         XCTAssertTrue(try fm.contentsOfDirectory(atPath: staging.path).isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: a.url.path))
+        XCTAssertFalse(fm.fileExists(atPath: b.url.path))
+    }
+
+    func testUnrelatedDamagedRowCannotUndoCommittedBatchBeforeCleanup() async throws {
+        let library = BookLibrary(root: root)
+        let a = try await library.importPDF(from: sample("已删除甲", pages: 3))
+        let b = try await library.importPDF(from: sample("已删除乙", pages: 4))
+        let kept = try await library.importPDF(from: sample("保留", pages: 5))
+        let notes = try writeRecord(for: kept, pageIndex: 1)
+        let books = try await library.shelf()
+        let token = UUID()
+        let batch = try stage([a, b], token: token)
+        try await library.saveShelf([books[0]], currentID: kept.id, removal: token)
+        var index = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as? [String: Any])
+        var recent = try XCTUnwrap(index["recent"] as? [[String: Any]])
+        recent[0]["pageCount"] = "无法读取"
+        index["recent"] = recent
+        try JSONSerialization.data(withJSONObject: index).write(to: marker, options: .atomic)
+
+        let recovered = try await BookLibrary(root: root).shelf()
+        XCTAssertEqual(recovered.map(\.id), [kept.id])
+        XCTAssertFalse(fm.fileExists(atPath: batch.path))
+        XCTAssertFalse(fm.fileExists(atPath: a.url.path))
+        XCTAssertFalse(fm.fileExists(atPath: b.url.path))
+        XCTAssertEqual(try Data(contentsOf: recordURL(kept)), notes)
+    }
+
+    func testRewritingAnUnreadableIndexPreservesItsRemovalToken() async throws {
+        let library = BookLibrary(root: root)
+        let a = try await library.importPDF(from: sample("已删除甲", pages: 3))
+        let b = try await library.importPDF(from: sample("已删除乙", pages: 4))
+        let token = UUID()
+        _ = try stage([a, b], token: token)
+        let damaged: [String: Any] = ["lastRemoval": token.uuidString, "recent": ["坏书目"]]
+        try JSONSerialization.data(withJSONObject: damaged).write(to: marker, options: .atomic)
+        // 暂存目录尚未能改名，修复书单也不能抹掉已经提交过的删除操作。
+        try await library.saveShelf([], currentID: nil)
+        let after = try await BookLibrary(root: root).shelf()
+        XCTAssertTrue(after.isEmpty)
         XCTAssertFalse(fm.fileExists(atPath: a.url.path))
         XCTAssertFalse(fm.fileExists(atPath: b.url.path))
     }

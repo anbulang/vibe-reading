@@ -59,7 +59,7 @@ extension ShelfBook {
         pageCount = try values.decodeIfPresent(Int.self, forKey: .pageCount)
         customTitle = try values.decodeIfPresent(Bool.self, forKey: .customTitle)
         entryID = try values.decodeIfPresent(UUID.self, forKey: .entryID)
-        // 版本只用于加速封面读取。缺失或损坏时重新核验，不能让整份书单失效。
+        // 封面读取和删除共用已核实的版本。缺失或损坏时重新核验，不能让整份书单失效。
         sourceVersion = try? values.decode(LibrarySourceVersion.self, forKey: .sourceVersion)
         isPinned = (try? values.decode(Bool.self, forKey: .isPinned)) ?? false
         if let date = try? values.decode(Date.self, forKey: .importedAt),
@@ -79,11 +79,13 @@ enum ShelfProgress: Equatable, Sendable {
 
 enum LibraryEditError: LocalizedError {
     case invalidTitle, stale, pendingInk, cleanupPending, previousCleanupPending, recoveryFailed
+    case mismatchedSource(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidTitle: "请输入与原名不同的单行书名。"
         case .stale: "这本书已发生变化，请重新打开书库再试。"
+        case .mismatchedSource(let title): "《\(title)》的本机 PDF 副本与书目不符。本次没有删除任何书，请先核对副本。"
         case .pendingInk: "还有笔迹正在保存，请稍后再删除。"
         case .cleanupPending: "书目已移除，部分本机文件尚未清理。请稍后重新打开书库以继续清理。"
         case .previousCleanupPending: "上次删除的文件仍在等待清理，本书尚未删除。请稍后重新打开书库再试。"
@@ -233,16 +235,20 @@ extension BookLibrary {
     }
 
     func lastRemovalToken() throws -> UUID? {
-        try storedIndex()?.lastRemoval
+        // 删除提交标识独立于其他书目的解码，避免在提交后、暂存目录改名前中断时误还原。
+        struct RemovalMarker: Decodable { let lastRemoval: UUID? }
+        guard let data = try AtomicFiles.read(currentURL, in: root) else { return nil }
+        return try? JSONDecoder().decode(RemovalMarker.self, from: data).lastRemoval
     }
 
     func saveShelf(_ books: [ShelfBook], currentID: String?, removal: UUID? = nil,
                    groups: [LibraryGroup]? = nil) throws {
         let active = currentID.flatMap { id in books.first { $0.id == id } }
         let previous = try storedIndex()
+        let previousRemoval = previous == nil ? try lastRemovalToken() : previous?.lastRemoval
         let retained = groups ?? LibraryGroup.retained(previous?.groups?.values ?? [], for: books)
         let index = LibraryIndex(id: active?.id, title: active?.title, recent: books,
-                                 lastRemoval: removal ?? previous?.lastRemoval,
+                                 lastRemoval: removal ?? previousRemoval,
                                  groups: retained.isEmpty ? nil : StoredGroups(retained))
         let data = try JSONEncoder().encode(index)
         try Task.checkCancellation()

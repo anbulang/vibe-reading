@@ -26,7 +26,7 @@ extension BookLibrary {
             let directory = try checkedFolder(for: item.id)
             // 书目可以缺副本或目录，但不能通过链接移走书库外的文件。
             guard try AtomicFiles.checkType(directory, .typeDirectory) else { continue }
-            try AtomicFiles.checkType(directory.appendingPathComponent("source.pdf"), .typeRegular)
+            try verifySource(of: item, in: directory)
             try AtomicFiles.checkType(directory.appendingPathComponent("chapters.json"), .typeRegular)
             folders.append(directory)
         }
@@ -58,6 +58,19 @@ extension BookLibrary {
             catch { return BookDeletion(books: state.books, cleanupPending: true) }
         }
         return BookDeletion(books: state.books, cleanupPending: false)
+    }
+
+    /// 缺失的副本允许清理残留记录。若副本已被替换，先确认没有混入其他书的文件。
+    private func verifySource(of item: ShelfBook, in directory: URL) throws {
+        let file = directory.appendingPathComponent("source.pdf")
+        guard try AtomicFiles.checkType(file, .typeRegular) else { return }
+        guard let version = LibrarySourceVersion(file) else { throw LibraryError.damaged }
+        if version == item.sourceVersion { return }
+        guard let handle = version.open(file) else { throw LibraryError.damaged }
+        defer { try? handle.close() }
+        guard try Self.digest(handle) == item.id, LibrarySourceVersion(file) == version else {
+            throw LibraryEditError.mismatchedSource(item.title)
+        }
     }
 
     /// 清理前先标记整批已提交。即使稍后书单损坏，也不会把清理了一半的文件恢复到书库。
