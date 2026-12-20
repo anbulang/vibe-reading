@@ -47,6 +47,18 @@ final class CardConversationTests: XCTestCase {
         XCTAssertTrue(scroll.messagesAdded([answer]))
     }
 
+    func testReplyAtStartOfAnUpwardDragDoesNotInterruptGesture() {
+        var scroll = ConversationScroll()
+        let answer = CardConversation.Message(role: .assistant, text: "新的说明")
+        XCTAssertFalse(scroll.messagesAdded([answer], scrolling: true))
+        XCTAssertTrue(scroll.showsNewReply)
+        scroll.positionChanged(nearEnd: false, userMoved: true)
+        XCTAssertFalse(scroll.followsLatest)
+        scroll.positionChanged(nearEnd: true, userMoved: true)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertTrue(scroll.messagesAdded([answer]))
+    }
+
     func testReaderSendRestoresFollowingEvenWhenLocalReplyIsBatched() {
         let own = CardConversation.Message(role: .reader, text: "步长是 2 呢？")
         let answer = CardConversation.Message(role: .assistant, text: "向前移动两个位置")

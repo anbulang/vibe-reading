@@ -12,13 +12,14 @@ struct ConversationScroll {
         else if userMoved { followsLatest = false }
     }
 
-    mutating func messagesAdded(_ messages: ArraySlice<CardConversation.Message>) -> Bool {
+    mutating func messagesAdded(_ messages: ArraySlice<CardConversation.Message>, scrolling: Bool = false) -> Bool {
         guard !messages.isEmpty else { return false }
-        // 本地回答可能与问题在同一帧到达。
-        if followsLatest || messages.contains(where: { $0.role == .reader }) {
+        // 刚开始上翻时，滚动阶段比底部距离先变化。本地回答也可能与问题同帧到达。
+        if (followsLatest && !scrolling) || messages.contains(where: { $0.role == .reader }) {
             returnToLatest()
             return true
         }
+        followsLatest = false
         showsNewReply = true
         return false
     }

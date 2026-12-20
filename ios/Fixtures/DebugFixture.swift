@@ -24,18 +24,20 @@ struct DebugFixture {
         return "sample.scroll.\(Int(distance.rounded()))"
     }
 
-    static let current: DebugFixture? = {
-        let args = ProcessInfo.processInfo.arguments
+    static let current = open(arguments: ProcessInfo.processInfo.arguments, defaults: .standard)
+
+    static func open(arguments args: [String], defaults: UserDefaults) -> DebugFixture? {
         guard let index = args.firstIndex(of: "-vr-fixture"), args.indices.contains(index + 1) else { return nil }
         let mode = args[index + 1]
         guard mode == "fresh" || mode == "resume" else { return nil }
-        let key = "vr.fixture.currentID"
-        let recent = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:))
+        // 自动化频繁新建和重开样书，不能覆盖机主实笔走查的上次打开记录。
+        let key = args.contains("-vr-automation") ? "vr.fixture.automationID" : "vr.fixture.currentID"
+        let recent = defaults.string(forKey: key).flatMap(UUID.init(uuidString:))
         let id = mode == "fresh" ? UUID() : (recent ?? UUID())
-        if mode == "fresh" { UserDefaults.standard.set(id.uuidString, forKey: key) }
+        if mode == "fresh" { defaults.set(id.uuidString, forKey: key) }
         let root = URL.cachesDirectory.appending(path: "ReaderJourney/\(id.uuidString)/Books", directoryHint: .isDirectory)
         return DebugFixture(root: root, fresh: mode == "fresh")
-    }()
+    }
 
     /// 仅在独立样书的显式测试中合成两笔和圈线，后续走正常的预览和保存界面。
     func sampleLoop(_ session: ReaderSession) {

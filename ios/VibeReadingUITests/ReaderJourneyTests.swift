@@ -6,7 +6,7 @@ final class ReaderJourneyTests: XCTestCase {
 
     private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-vr-fixture", mode, "-AppleLanguages", "(zh-Hans)"] + extra
+        app.launchArguments = ["-vr-fixture", mode, "-vr-automation", "-AppleLanguages", "(zh-Hans)"] + extra
         app.launch()
         return app
     }

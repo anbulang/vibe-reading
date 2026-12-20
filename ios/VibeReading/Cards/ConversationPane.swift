@@ -106,7 +106,7 @@ struct ConversationPane: View {
         }
         .onChange(of: chat.messages.count) { previous, count in
             guard count > previous else { return }
-            if follow.messagesAdded(chat.messages[previous...]) { scroll.scrollTo(edge: .bottom) }
+            if follow.messagesAdded(chat.messages[previous...], scrolling: scrolling) { scroll.scrollTo(edge: .bottom) }
         }
         .overlay(alignment: .bottom) {
             if follow.showsNewReply {

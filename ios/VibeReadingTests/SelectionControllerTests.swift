@@ -165,6 +165,30 @@ final class SelectionControllerTests: XCTestCase {
         await session.flush()
     }
 
+    func testCompactMenuKeepsConversationAndDeleteWithinSeparateTapAreas() throws {
+        var card = ReadingCard(id: UUID(), source: .text(CardSample.anchor()), highlight: .yellow)
+        card.conversation.draft = "草稿"
+        let menu = SelectionMenu(frame: .zero)
+        for width: CGFloat in [132, 210, 288] {
+            let frames = MenuFrames(frame: .init(x: 0, y: 0, width: width, height: 50), includesDelete: true)
+            menu.display(frames, state: card.menuState, fallback: .yellow, sliding: false, deleteID: card.id)
+            menu.layoutIfNeeded()
+            for id in ["selection.explain", "selection.delete"] {
+                let button = try XCTUnwrap(menu.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == id })
+                button.layoutIfNeeded()
+                let label = try XCTUnwrap(button.titleLabel)
+                XCTAssertEqual(button.configuration?.title, id == "selection.delete" ? "删除整卡" : "继续对话")
+                XCTAssertGreaterThanOrEqual(button.bounds.width, 44)
+                XCTAssertTrue(menu.bounds.contains(button.frame))
+                let size = label.sizeThatFits(CGSize(width: button.bounds.width, height: .greatestFiniteMagnitude))
+                XCTAssertLessThanOrEqual(size.width, button.bounds.width + 1)
+                XCTAssertLessThanOrEqual(size.height, button.bounds.height + 1)
+                let point = CGPoint(x: button.frame.midX, y: button.frame.midY)
+                XCTAssertEqual(frames.choice(at: point), id == "selection.delete" ? nil : .explain)
+            }
+        }
+    }
+
     func testLongPressMenuSurvivesSidebarResizeAndStaleDeleteDoesNothing() async throws {
         let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString))
         defer { reader.stop() }
