@@ -794,6 +794,9 @@ final class ReaderRestorationTests: XCTestCase {
         reader.view.layoutIfNeeded()
         let pdf = reader.pdf
         let visible = try XCTUnwrap(pdf.document?.page(at: 2))
+        let center = CGPoint(x: pdf.bounds.midX, y: pdf.bounds.midY)
+        XCTAssertTrue(pdf.page(for: center, nearest: false) === visible)
+        try await waitForCurrentPage(visible, in: reader)
         XCTAssertTrue(pdf.currentPage === visible)
         XCTAssertEqual(session.page, 2)
         XCTAssertEqual(session.chapter?.pages, 2..<4)

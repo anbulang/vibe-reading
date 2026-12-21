@@ -246,8 +246,12 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 4))
         title.tap()
         title.typeText("Discard")
+        // 键盘弹出时编辑面板会上移。等表单确认改动并完成布局后，只点一次取消。
+        XCTAssertTrue(app.buttons["card.save"].wait(for: \.isEnabled, toEqual: true, timeout: 4))
         XCTAssertEqual(title.value as? String, "Discard")
-        app.buttons["card.cancel"].tap()
+        let cancel = app.buttons["card.cancel"]
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        cancel.tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["Discard"].exists)
         menu.tap()
@@ -512,9 +516,17 @@ final class ReaderJourneyTests: XCTestCase {
         let draft = app.textFields["chat.draft"]
         draft.tap()
         draft.typeText("draft")
-        XCTAssertTrue(badge.isHittable)
+        // 横屏下键盘和候选栏都会把提示向上推，等输入栏与按钮进入最终可点区域。
+        XCTAssertTrue(app.buttons["chat.send"].wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        XCTAssertEqual(draft.value as? String, "draft")
+        XCTAssertTrue(badge.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertLessThanOrEqual(draft.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        XCTAssertLessThanOrEqual(badge.frame.maxY, draft.frame.minY)
         XCTAssertTrue(app.buttons["chat.source"].isHittable)
+        capture("history-with-draft")
         badge.tap()
+        XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
         let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
         XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertFalse(badge.exists)
