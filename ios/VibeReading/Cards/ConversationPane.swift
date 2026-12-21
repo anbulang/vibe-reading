@@ -22,40 +22,7 @@ struct ConversationPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Button {
-                    editing = false
-                    session.closeConversation()
-                } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Label("本章卡片", systemImage: "chevron.left")
-                        Image(systemName: "chevron.left")
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("本章卡片")
-                .accessibilityIdentifier("chat.back")
-                Spacer(minLength: 0)
-                #if DEBUG
-                if let fixture = DebugFixture.current, fixture.hasDelayedReply, chat.pendingID != nil {
-                    Button("回复") { fixture.deliverReply(session, card: card) }
-                        .accessibilityIdentifier("sample.reply")
-                }
-                #endif
-                // 复用顶栏空位，键盘收放时不占用或遮住历史消息的可视区域。
-                if follow.showsNewReply { newReplyButton }
-                Text("模拟解释").font(.caption.weight(.medium))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(accent.opacity(0.1), in: Capsule())
-                    .accessibilityIdentifier("chat.local")
-                CardActions(session: session, card: card, wide: wide, inConversation: true) {
-                    editing = false
-                    edit()
-                }
-            }
-            .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 62)
+            header(showsNewReply: follow.showsNewReply)
             history
             composer
         }
@@ -66,6 +33,48 @@ struct ConversationPane: View {
             if focused && follow.followsLatest { scroll.scrollTo(edge: .bottom) }
         }
         .onDisappear { if session.tools.activity == .editing { session.tools.activity = .idle } }
+    }
+
+    func header(showsNewReply: Bool) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                editing = false
+                session.closeConversation()
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("本章卡片", systemImage: "chevron.left")
+                    Image(systemName: "chevron.left")
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("本章卡片")
+            .accessibilityIdentifier("chat.back")
+            Spacer(minLength: 0)
+            #if DEBUG
+            if let fixture = DebugFixture.current, fixture.hasDelayedReply, chat.pendingID != nil {
+                Button("回复") { fixture.deliverReply(session, card: card) }
+                    .accessibilityIdentifier("sample.reply")
+            }
+            #endif
+            // 复用顶栏空位，键盘收放时不占用或遮住历史消息的可视区域。
+            if showsNewReply { newReplyButton }
+            ViewThatFits(in: .horizontal) {
+                Text("模拟解释")
+                Text("模拟")
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
+            .background(accent.opacity(0.1), in: Capsule())
+            .accessibilityLabel("模拟解释")
+            .accessibilityIdentifier("chat.local")
+            .layoutPriority(2)
+            CardActions(session: session, card: card, wide: wide, inConversation: true) {
+                editing = false
+                edit()
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 62)
     }
 
     private func nearEnd(_ geometry: ScrollGeometry) -> Bool {
@@ -127,7 +136,7 @@ struct ConversationPane: View {
             ViewThatFits(in: .horizontal) {
                 Label("有新回复", systemImage: "arrow.down")
                 Text("有新回复")
-                Image(systemName: "arrow.down")
+                Image(systemName: "arrow.down").font(.system(size: 20, weight: .semibold))
             }
             .font(.subheadline.weight(.medium))
             .frame(minWidth: 34, minHeight: 34)

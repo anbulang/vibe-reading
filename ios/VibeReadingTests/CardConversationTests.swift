@@ -1,5 +1,6 @@
 import XCTest
 import PDFKit
+import SwiftUI
 @testable import VibeReading
 
 actor ControlledExplanations: ExplanationProviding {
@@ -29,6 +30,25 @@ final class CardConversationTests: XCTestCase {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     let bot = ControlledExplanations()
     var books: URL { root.appending(path: "Books") }
+
+    func testNewReplyHeaderFitsNarrowSidebarWithoutMovingHistoryAtLargestText() throws {
+        let session = ReaderSession(root: books)
+        let id = session.record.cards.upsert(CardSample.anchor(), action: .mark(.yellow))
+        let card = try XCTUnwrap(session.record.cards[id])
+        let pane = ConversationPane(session: session, card: card, wide: false, edit: {})
+        let proposal = CGSize(width: 320, height: 800)
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
+            func measure(showReply: Bool) -> CGSize {
+                let header = pane.header(showsNewReply: showReply).dynamicTypeSize(size)
+                return UIHostingController(rootView: header).sizeThatFits(in: proposal)
+            }
+            let before = measure(showReply: false)
+            let after = measure(showReply: true)
+            XCTAssertGreaterThanOrEqual(before.height, 44)
+            XCTAssertLessThanOrEqual(after.width, proposal.width, "顶栏超出窄侧栏 \(size)")
+            XCTAssertEqual(after.height, before.height, accuracy: 1, "新回复推动了旧消息 \(size)")
+        }
+    }
 
     func testReadingHistoryDoesNotFollowRepliesOrKeyboardUntilExplicitReturn() {
         var scroll = ConversationScroll()

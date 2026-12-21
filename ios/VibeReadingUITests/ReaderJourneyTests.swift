@@ -512,11 +512,13 @@ final class ReaderJourneyTests: XCTestCase {
         let viewport = history.frame
         XCTAssertFalse(viewport.isEmpty)
         XCTAssertFalse(viewport.intersects(button), "新回复按钮 \(button) 遮挡了消息区 \(viewport)")
-        XCTAssertTrue(app.frame.contains(button))
+        XCTAssertLessThanOrEqual(button.maxY, viewport.minY)
+        let sidebar = CGRect(x: viewport.minX, y: app.frame.minY, width: viewport.width, height: app.frame.height)
+        XCTAssertTrue(sidebar.contains(button))
         XCTAssertGreaterThanOrEqual(min(button.width, button.height), 44)
         for item in [app.buttons["chat.back"], app.staticTexts["chat.local"], app.buttons["chat.actions"]] {
             XCTAssertTrue(item.exists)
-            XCTAssertTrue(app.frame.contains(item.frame))
+            XCTAssertTrue(sidebar.contains(item.frame))
             XCTAssertFalse(button.intersects(item.frame))
         }
     }
@@ -553,7 +555,7 @@ final class ReaderJourneyTests: XCTestCase {
         let draft = app.textFields["chat.draft"]
         draft.tap()
         draft.typeText("draft")
-        // 横屏下键盘和候选栏都会把提示向上推，等输入栏与按钮进入最终可点区域。
+        // 等键盘与候选栏就位，再核对顶栏、消息区和输入栏的实际边界。
         XCTAssertTrue(app.buttons["chat.send"].wait(for: \.isEnabled, toEqual: true, timeout: 4))
         XCTAssertEqual(draft.value as? String, "draft")
         XCTAssertTrue(badge.wait(for: \.isHittable, toEqual: true, timeout: 4))
@@ -590,6 +592,30 @@ final class ReaderJourneyTests: XCTestCase {
         let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "窗口向前移动两个位置")).firstMatch
         XCTAssertTrue(newest.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(app.buttons["chat.newReply"].exists)
+    }
+
+    func testNewReplyWhileTypingKeepsKeyboardAndReadingPosition() {
+        let app = longConversation()
+        _ = historyStart(app)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("stride 2")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertEqual(draft.value as? String, "stride 2")
+        let source = app.buttons["chat.source"]
+        XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        let y = source.frame.minY
+        app.buttons["sample.reply"].tap()
+        XCTAssertTrue(app.buttons["chat.newReply"].wait(for: \.isHittable, toEqual: true, timeout: 4))
+        assertReplyButtonClearOfHistory(app)
+        XCTAssertEqual(source.frame.minY, y, accuracy: 3)
+        XCTAssertTrue(keyboard.exists)
+        // 不再次点输入框，直接给当前焦点输入，防止漏掉收到回复时丢失焦点的回归。
+        app.typeText("0")
+        XCTAssertEqual(draft.value as? String, "stride 20")
+        XCTAssertTrue(app.buttons["chat.newReply"].isHittable)
+        capture("history-reply-while-typing")
     }
 
     func testLassoCopiesOnceToLocatedCardAndOffersAnotherTarget() {

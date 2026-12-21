@@ -26,13 +26,14 @@
 
 ### Task 1: 让新回复按钮离开滚动区域
 
-**Files:** [ConversationPane.swift](../../../ios/VibeReading/Cards/ConversationPane.swift)、[ReaderJourneyTests.swift](../../../ios/VibeReadingUITests/ReaderJourneyTests.swift)。
+**Files:** [ConversationPane.swift](../../../ios/VibeReading/Cards/ConversationPane.swift)、[ReaderJourneyTests.swift](../../../ios/VibeReadingUITests/ReaderJourneyTests.swift)、[CardConversationTests.swift](../../../ios/VibeReadingTests/CardConversationTests.swift)。
 
 **Interfaces:** 继续用 `chat.newReply` 触发 `follow.returnToLatest()` 和 `scroll.scrollTo(edge: .bottom)`。保留 `chat.history`、`chat.draft`。
 
 - [x] 在 `testReadingHistoryDoesNotJumpOnReplyOrFocusAndBadgeReturnsToLatest` 对键盘开合前后的消息视口断言 `XCTAssertFalse(history.frame.intersects(badge.frame))`，并核对顶栏控件和草稿。另查窄侧栏。
 - [x] 用原真机布局数据或旧版实跑验证上述断言能检出遮挡。
 - [x] 调整顶栏布局，去掉滚动区浮层，保留同一个点击处理和可访问名称。
+- [x] 补充 `testNewReplyHeaderFitsNarrowSidebarWithoutMovingHistoryAtLargestText`。在 320 点宽度下测量顶栏，检查四档字号的宽度与显示提示前后的高度。增加 `testNewReplyWhileTypingKeepsKeyboardAndReadingPosition`，回复到达后不再点输入框，继续输入一个字符。
 - [x] 用 `xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -destination 'generic/platform=iOS' build-for-testing` 检查编译，另构建正常阅读版及无签名 Release。
 - [ ] 用[原有隔离配置](2026-12-21-reader-feedback.md#真机验收记录)定向执行长对话、窄屏和主动发送回归。在设备空闲时间允许时跑全套，按方法名验收并检查截图。
 - [ ] 记录本轮验证边界，运行 `git diff --check` 和文档链接检查，只提交相关改动。
