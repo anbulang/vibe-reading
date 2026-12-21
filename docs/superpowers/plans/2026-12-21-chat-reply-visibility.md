@@ -36,7 +36,7 @@
 - [x] 补充 `testNewReplyHeaderFitsNarrowSidebarWithoutMovingHistoryAtLargestText`。在 320 点宽度下测量顶栏，检查四档字号的宽度与显示提示前后的高度。增加 `testNewReplyWhileTypingKeepsKeyboardAndReadingPosition`，回复到达后不再点输入框，继续输入一个字符。
 - [x] 用 `xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -destination 'generic/platform=iOS' build-for-testing` 检查编译，另构建正常阅读版及无签名 Release。
 - [x] 用[原有隔离配置](2026-12-21-reader-feedback.md#真机验收记录)在 iPad 上运行 `CardConversationTests` 的 13 项，核对四档字号下 320 点宽的顶栏。
-- [ ] 在 iPad 上运行余下 4 项界面测试，按方法名核对横屏输入、收发、窄侧栏和主动返回，并检查截图。全套回归另计。
+- [x] 在 iPad 上运行余下 4 项界面测试，按方法名核对横屏输入、收发、窄侧栏和主动返回，并检查截图。全套回归另计。
 - [x] 记录本轮验证边界，运行 `git diff --check` 和文档链接检查，只提交相关改动。
 
 ## 验证记录
@@ -51,6 +51,8 @@
 DD="$PWD/ios/.build/chat-visibility-20261221/next"
 xcodebuild test-without-building -xctestrun "$DD/Build/Products/ReaderChat.xctestrun" \
   -destination "platform=iOS,id=$IPAD" -parallel-testing-enabled NO -resultBundlePath "$REPORT" \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+  -maximum-test-execution-time-allowance 540 -collect-test-diagnostics never \
   -only-testing:VibeReadingTests/CardConversationTests \
   -only-testing:VibeReadingUITests/ReaderJourneyTests/testReadingHistoryDoesNotJumpOnReplyOrFocusAndBadgeReturnsToLatest \
   -only-testing:VibeReadingUITests/ReaderJourneyTests/testNewReplyWhileTypingKeepsKeyboardAndReadingPosition \
@@ -61,16 +63,33 @@ xcrun xcresulttool get test-results summary --path "$REPORT"
 
 ## 2026-12-22 真机记录
 
-01:26 至 01:38，使用同一台 iPad Air 11 英寸（M3，iPadOS 27.2），经 Wi-Fi 运行独立样书。应用与测试对应 `536716a`。本轮只选取上述 17 项。
+使用同一台 iPad Air 11 英寸（M3，iPadOS 27.2），经 Wi-Fi 运行独立样书。应用与测试对应 `536716a`。本轮指定的 **17/17 项全部通过，0 跳过**。已编译的 221 项没有在本轮全量运行。
 
 | 本地结果包 | 已执行的方法 | 启动情况 |
 |---|---|---|
 | `chat-01.xcresult` | 13 项对话测试全部通过 | 界面测试助手启用自动化超时 |
 | `chat-02.xcresult` | 0 项 | 仅选 4 项界面测试，仍在首项开始前超时 |
 | `chat-03.xcresult` | 0 项 | 隔离样书可启动。控制会话超时后重连成功，启用自动化仍超时 |
+| `chat-04.xcresult` | 0 项 | 06:08 机主确认自动化开关已开启。只补测 4 项，等待启用自动化 60 秒后超时 |
+| `chat-05.xcresult` | 4 项界面测试全部通过 | 06:35 至 06:47 同包重试，自动化启动成功，未重启设备 |
 
-用 `xcresulttool get test-results tests` 和 `summary` 对照已编译的方法名。三份结果包整体均报失败，错误均为 `Timed out while enabling automation mode`。每包记录一条测试助手初始化错误，不计作已执行的测试方法。13 项已通过，另 4 项未执行，未产生新版界面截图。
+用 `xcresulttool get test-results tests` 和 `summary` 对照已编译的方法名。前四份结果包整体均报失败，错误均为 `Timed out while enabling automation mode`。每包记录一条测试助手初始化错误，均发生在首个界面用例开始前。第五批的 4 项与首批的 13 项没有重复。五批使用同一设备和同一组源码，期间未改动断言。
 
-顶栏使用实际 SwiftUI 组件测量。宽 320 点时，`large`、`xxxLarge`、`accessibility3`、`accessibility5` 均未超宽，显示提示前后高度变化不超过 1 点。横屏先收到回复再输入、输入中收到回复、竖屏窄侧栏、在底部跟随及主动发送仍需界面实测。
+顶栏使用实际 SwiftUI 组件测量。宽 320 点时，`large`、`xxxLarge`、`accessibility3`、`accessibility5` 均未超宽，显示提示前后高度变化不超过 1 点。
 
-01:38 已原位装回带顶栏修复的正常阅读版和原有测试助手。安装回执与设备上的应用路径一致，个人书库 5 份文件的相对路径、大小与修改时间均未改变。未打开个人书籍，未使用模拟器。下次确认设备空闲后先重新采集书库元数据，再仅补跑上述 4 项。
+### 界面实测
+
+从 `chat-05` 的控件边界记录和四张截图复核。按钮尺寸为 107.5 × 48 点，底边在 145.5 点，消息区从 152.5 点开始。四个画面都留出 7 点间距，按钮与返回、模拟说明和菜单互不相交。
+
+| 画面 | 消息区宽 × 高（点） | 核对结果 |
+|---|---|---|
+| 竖屏窄侧栏 | 320 × 949.5 | 返回和菜单均可点，点提示后可见最新回复 |
+| 横屏收起键盘 | 413 × 589.5 | 收到回复后保留上翻位置 |
+| 横屏输入中收到回复 | 413 × 167.5 | 原文入口纵坐标保持在 227 点，无需重新点输入框即可把 `stride 2` 补成 `stride 20` |
+| 横屏收到回复后再输入 | 413 × 167.5 | 点提示回到最新回复，草稿 `draft` 保留，退回卡片后可见草稿标识 |
+
+在底部收到回复和上翻后主动发送也均能回到最新消息。界面测试共用时 754 秒，Xcode 有 11 次未收到动画结束通知，均在等待后继续。上方命令采用补测时的超时配置。测试耗时包含这些等待。
+
+横屏键盘展开后，消息区高度与旧版相同。停在对话顶部时，原文摘录占据大部分可读空间。另有灰色悬浮圆点在部分截图中与行尾重合。后续在[走查单 B14](2026-12-15-ipad-reader-field-check.md#卡片管理补测)观察实际阅读体验，自动化不计入人工走查。
+
+06:47 已原位装回带顶栏修复的正常阅读版和原测试助手，安装回执与设备上的应用路径一致。各轮测试前后，个人书库 5 份文件的相对路径、大小与修改时间均未改变。未打开个人书籍，未使用模拟器。本机结果包、截图与 `新回复真机验收.html` 保留在上述构建目录。
