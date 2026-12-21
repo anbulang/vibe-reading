@@ -485,8 +485,8 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(app.images["card.explained"].exists)
     }
 
-    private func longConversation() -> XCUIApplication {
-        XCUIDevice.shared.orientation = .landscapeLeft
+    private func longConversation(orientation: UIDeviceOrientation = .landscapeLeft) -> XCUIApplication {
+        XCUIDevice.shared.orientation = orientation
         let app = launch("fresh", extra: ["-vr-chat-history"])
         let open = app.buttons["card.open"]
         XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -503,6 +503,42 @@ final class ReaderJourneyTests: XCTestCase {
         return first
     }
 
+    private func assertReplyButtonClearOfHistory(_ app: XCUIApplication) {
+        let badge = app.buttons["chat.newReply"]
+        let history = app.scrollViews["chat.history"]
+        XCTAssertTrue(badge.isHittable)
+        XCTAssertTrue(history.exists)
+        let button = badge.frame
+        let viewport = history.frame
+        XCTAssertFalse(viewport.isEmpty)
+        XCTAssertFalse(viewport.intersects(button), "新回复按钮 \(button) 遮挡了消息区 \(viewport)")
+        XCTAssertTrue(app.frame.contains(button))
+        XCTAssertGreaterThanOrEqual(min(button.width, button.height), 44)
+        for item in [app.buttons["chat.back"], app.staticTexts["chat.local"], app.buttons["chat.actions"]] {
+            XCTAssertTrue(item.exists)
+            XCTAssertTrue(app.frame.contains(item.frame))
+            XCTAssertFalse(button.intersects(item.frame))
+        }
+    }
+
+    func testNewReplyLeavesNarrowSidebarHistoryAndControlsVisible() {
+        let app = longConversation(orientation: .portrait)
+        let first = historyStart(app)
+        let y = first.frame.minY
+        app.buttons["sample.reply"].tap()
+        let badge = app.buttons["chat.newReply"]
+        XCTAssertTrue(badge.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        assertReplyButtonClearOfHistory(app)
+        XCTAssertEqual(first.frame.minY, y, accuracy: 3)
+        XCTAssertTrue(app.buttons["chat.back"].isHittable)
+        XCTAssertTrue(app.buttons["chat.actions"].isHittable)
+        capture("history-narrow-reply")
+        badge.tap()
+        XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    }
+
     func testReadingHistoryDoesNotJumpOnReplyOrFocusAndBadgeReturnsToLatest() {
         let app = longConversation()
         let first = historyStart(app)
@@ -513,6 +549,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(first.isHittable)
         XCTAssertEqual(first.frame.minY, y, accuracy: 3)
         capture("history-new-reply")
+        assertReplyButtonClearOfHistory(app)
         let draft = app.textFields["chat.draft"]
         draft.tap()
         draft.typeText("draft")
@@ -525,6 +562,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(badge.frame.maxY, draft.frame.minY)
         XCTAssertTrue(app.buttons["chat.source"].isHittable)
         capture("history-with-draft")
+        assertReplyButtonClearOfHistory(app)
         badge.tap()
         XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
         let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch

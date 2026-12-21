@@ -27,17 +27,26 @@ struct ConversationPane: View {
                     editing = false
                     session.closeConversation()
                 } label: {
-                    Label("本章卡片", systemImage: "chevron.left").frame(minHeight: 44)
+                    ViewThatFits(in: .horizontal) {
+                        Label("本章卡片", systemImage: "chevron.left")
+                        Image(systemName: "chevron.left")
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel("本章卡片")
                 .accessibilityIdentifier("chat.back")
-                Spacer()
+                Spacer(minLength: 0)
                 #if DEBUG
                 if let fixture = DebugFixture.current, fixture.hasDelayedReply, chat.pendingID != nil {
                     Button("回复") { fixture.deliverReply(session, card: card) }
                         .accessibilityIdentifier("sample.reply")
                 }
                 #endif
+                // 复用顶栏空位，键盘收放时不占用或遮住历史消息的可视区域。
+                if follow.showsNewReply { newReplyButton }
                 Text("模拟解释").font(.caption.weight(.medium))
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(accent.opacity(0.1), in: Capsule())
                     .accessibilityIdentifier("chat.local")
@@ -108,21 +117,25 @@ struct ConversationPane: View {
             guard count > previous else { return }
             if follow.messagesAdded(chat.messages[previous...], scrolling: scrolling) { scroll.scrollTo(edge: .bottom) }
         }
-        .overlay(alignment: .bottom) {
-            if follow.showsNewReply {
-                Button {
-                    follow.returnToLatest()
-                    scroll.scrollTo(edge: .bottom)
-                } label: {
-                    Label("有新回复", systemImage: "arrow.down")
-                        .font(.subheadline.weight(.medium)).frame(minHeight: 34)
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
-                .padding(.bottom, 8)
-                .accessibilityIdentifier("chat.newReply")
+    }
+
+    private var newReplyButton: some View {
+        Button {
+            follow.returnToLatest()
+            scroll.scrollTo(edge: .bottom)
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                Label("有新回复", systemImage: "arrow.down")
+                Text("有新回复")
+                Image(systemName: "arrow.down")
             }
+            .font(.subheadline.weight(.medium))
+            .frame(minWidth: 34, minHeight: 34)
         }
+        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        .accessibilityLabel("有新回复")
+        .accessibilityIdentifier("chat.newReply")
+        .layoutPriority(1)
     }
 
     private var source: some View {
