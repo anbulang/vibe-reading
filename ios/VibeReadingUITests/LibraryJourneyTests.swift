@@ -316,7 +316,15 @@ final class LibraryJourneyTests: XCTestCase {
         let search = app.searchFields.firstMatch
         tap(search)
         search.typeText("atla")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         pickSort("title", expect: "书名，升序", in: app)
+        // 横屏时键盘会挡住网格第一行的「⋯」。排序后应能直接管理匹配的书。
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "atla")
+        let result = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        result.name = "Shelf-filter-sorted"
+        result.lifetime = .keepAlways
+        add(result)
         choose("置顶", on: app.buttons[other], in: app)
         XCTAssertEqual(row(app, "atlas", containing: "已置顶").identifier, other)
         XCTAssertEqual(search.value as? String, "atla")
@@ -382,7 +390,10 @@ final class LibraryJourneyTests: XCTestCase {
         tap(search)
         search.typeText("atla")
         for layout in ["列表", "网格"] {
+            if layout == "网格" { tap(search) }
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
             switchTo(layout, in: app)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
             XCTAssertEqual(search.value as? String, "atla")
             XCTAssertTrue(app.buttons["library.scope"].label.contains("reading"))
             let book = row(app, "atlas", containing: "第 3 页")
@@ -432,10 +443,18 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(groupRow("reading", in: app).identifier.hasSuffix(id))
     }
 
+    private func fillName(_ field: XCUIElement, with name: String) {
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        // 书名与分组表单都自动聚焦，重复点按会唤起 iPad 的编辑菜单。
+        let old = field.value as? String ?? ""
+        let count = old == field.placeholderValue ? 0 : old.count
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count) + name)
+        XCTAssertEqual(field.value as? String, name)
+    }
+
     private func enterGroupName(_ name: String, in app: XCUIApplication) {
         let field = app.textFields["groups.name"]
-        tap(field)
-        field.typeText(name)
+        fillName(field, with: name)
         tap(app.buttons["groups.name.confirm"])
         XCTAssertTrue(field.waitForNonExistence(timeout: 6))
     }
@@ -458,14 +477,14 @@ final class LibraryJourneyTests: XCTestCase {
     }
 
     private func rename(_ target: XCUIElement, to title: String, in app: XCUIApplication) {
+        let bookID = target.identifier
         choose("重命名", on: target, in: app)
         let alert = app.alerts["重命名"]
-        let field = alert.textFields.firstMatch
-        tap(field)
-        let count = (field.value as? String)?.count ?? 0
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count) + title)
+        fillName(alert.textFields.firstMatch, with: title)
         tap(alert.buttons["保存"])
         XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
+        let renamed = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", bookID, title)
+        XCTAssertTrue(app.buttons.matching(renamed).firstMatch.waitForExistence(timeout: 6))
     }
 
     func testSearchFollowsDisplayTitleAndKeepsQueryWhileSwitchingGroups() {
@@ -481,9 +500,12 @@ final class LibraryJourneyTests: XCTestCase {
         let search = app.searchFields.firstMatch
         tap(search)
         search.typeText("GUIDE swi")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(selected.exists)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.book.")).count, 1)
         selectScope("ungrouped", in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "GUIDE swi")
         XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons[olderID].exists)
         tap(app.buttons["library.searchAll"])
@@ -538,14 +560,15 @@ final class LibraryJourneyTests: XCTestCase {
         let id = String(group.identifier.dropFirst("groups.row.".count))
         tap(app.buttons["groups.actions." + id])
         tap(app.buttons["重命名分组"])
-        enterGroupName(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "ml", in: app)
+        enterGroupName("ml", in: app)
         XCTAssertTrue(groupRow("ml", in: app).identifier.hasSuffix(id))
         tap(app.buttons["groups.done"])
         selectScope(id, in: app)
         tap(app.buttons["library.addBooks"])
         let member = first.replacingOccurrences(of: "library.book.", with: "groups.member.")
         tap(app.buttons[member])
-        let search = app.searchFields.firstMatch
+        // iPad 弹窗下方的书库也保留着同名搜索框。
+        let search = app.navigationBars["选择书籍"].searchFields.firstMatch
         tap(search)
         search.typeText("atla")
         XCTAssertTrue(app.buttons[member].waitForNonExistence(timeout: 6))
@@ -585,9 +608,7 @@ final class LibraryJourneyTests: XCTestCase {
         let group = groupRow("ai", in: app)
         let id = String(group.identifier.dropFirst("groups.row.".count))
         tap(app.buttons["groups.new"])
-        let field = app.textFields["groups.name"]
-        tap(field)
-        field.typeText("AI")
+        fillName(app.textFields["groups.name"], with: "AI")
         XCTAssertFalse(app.buttons["groups.name.confirm"].isEnabled)
         tap(app.buttons["groups.name.cancel"])
         tap(group)
@@ -618,8 +639,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertFalse(alert.buttons["保存"].isEnabled)
         tap(alert.buttons["取消"])
         choose("重命名", on: first, in: app)
-        tap(field)
-        field.typeText(XCUIKeyboardKey.delete.rawValue + "A")
+        fillName(field, with: "A")
         tap(alert.buttons["保存"])
         let changed = row(app, "A", containing: "正在读")
         XCTAssertEqual(changed.identifier, identity)

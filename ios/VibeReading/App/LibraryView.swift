@@ -34,6 +34,7 @@ struct LibraryView: View {
     @State private var draftTitle = ""
     @State private var deleting: Target?
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     @State private var scope = LibraryScope.all
     @State private var selection: LibrarySelection?
     @State private var deletionReview: LibraryDeletionReview?
@@ -157,7 +158,10 @@ struct LibraryView: View {
             Divider()
             if !catalog.books.isEmpty {
                 LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
-                    .onChange(of: sort) { visibleBook = books.first?.id }
+                    .onChange(of: sort) {
+                        searchFocused = false
+                        visibleBook = books.first?.id
+                    }
             }
             if books.isEmpty {
                 emptyResults(catalog, searching: !search.isEmpty)
@@ -195,6 +199,10 @@ struct LibraryView: View {
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
+        // 从输入切到整理时只收起键盘，保留搜索词、分组和已勾选的书。
+        .searchFocused($searchFocused)
+        .onChange(of: scope) { searchFocused = false }
+        .onChange(of: layout) { searchFocused = false }
         .searchPresentationToolbarBehavior(.avoidHidingContent)
     }
 
