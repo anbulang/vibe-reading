@@ -13,9 +13,10 @@ struct ChapterEditor: View {
         let preview = form.preview
         Form {
             Section {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(form.chapter.title).font(.headline)
+                LabeledContent {
                     Text(form.chapter.pageLabel).foregroundStyle(.secondary)
+                } label: {
+                    Text(form.chapter.title).font(.headline)
                 }
                 if form.modes.count > 1 {
                     Picker("调整方式", selection: $form.mode) {
@@ -28,26 +29,17 @@ struct ChapterEditor: View {
             }
             switch form.mode {
             case .edit:
-                Section("章节名称") {
-                    TextField("章节名称", text: $form.title)
-                        .accessibilityIdentifier("chapters.title")
-                }
-                ChapterPageField(name: "起始页", text: $form.startPage, range: form.startRange,
-                                 identifier: "chapters.start", hint: "上一章的末页将随之调整。")
+                ChapterFields(title: $form.title, page: $form.startPage, range: form.startRange, splitting: false)
             case .split:
-                Section("新章节名称") {
-                    TextField("为拆出的章节命名", text: $form.splitTitle)
-                        .accessibilityIdentifier("chapters.newTitle")
-                }
                 if let range = form.splitRange {
-                    ChapterPageField(name: "新章起始页", text: $form.splitPage, range: range,
-                                     identifier: "chapters.splitPage", hint: "从这一页起，直到本章末页归入新章。")
+                    ChapterFields(title: $form.splitTitle, page: $form.splitPage, range: range, splitting: true)
                 }
             case .merge:
                 mergeOptions
             }
             if let preview { result(preview) }
         }
+        .listSectionSpacing(.compact)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("调整章节")
         .navigationBarTitleDisplayMode(.inline)
@@ -93,38 +85,67 @@ struct ChapterEditor: View {
     }
 }
 
-private struct ChapterPageField: View {
-    let name: String
-    @Binding var text: String
+/// 横屏键盘会占去约半屏，章名与页码放在连续两行，较大字号下也可用「下一项」转到页码。
+private struct ChapterFields: View {
+    @Binding var title: String
+    @Binding var page: String
     let range: ClosedRange<Int>
-    let identifier: String
-    let hint: String
+    let splitting: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var pageFocused: Bool
+    @State private var pageSelection: TextSelection?
 
     var body: some View {
-        let number = ChapterForm.pageNumber(text)
+        let name = splitting ? "新章起始页" : "起始页"
+        let titleLabel = splitting ? "新章节名称" : "章节名称"
+        let canMove = range.lowerBound != range.upperBound
+        let number = ChapterForm.pageNumber(page)
         let valid = number.map(range.contains) ?? false
+        let titleLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
         Section {
-            if range.lowerBound == range.upperBound {
+            titleLayout {
+                Text(titleLabel).accessibilityHidden(true)
+                TextField(splitting ? "为拆出的章节命名" : "输入章节名称", text: $title)
+                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                    .accessibilityLabel(titleLabel)
+                    .accessibilityIdentifier(splitting ? "chapters.newTitle" : "chapters.title")
+                    .submitLabel(canMove ? .next : .done)
+                    .onSubmit { pageFocused = canMove }
+            }
+            if !canMove {
                 LabeledContent(name, value: "第 \(range.lowerBound) 页")
             } else {
                 HStack {
                     Text(name)
                     Spacer()
-                    TextField("页码", text: $text)
+                    TextField("页码", text: $page, selection: $pageSelection)
+                        .focused($pageFocused)
+                        .onChange(of: pageFocused) {
+                            // 只在进入页码栏时全选，后续仍可移动光标逐位编辑。
+                            if pageFocused {
+                                pageSelection = TextSelection(range: page.startIndex..<page.endIndex)
+                            }
+                        }
                         .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
+                        // iPad 的浮动数字小键盘会向上盖住「预览」。
+                        .keyboardType(.numbersAndPunctuation)
+                        .submitLabel(.done)
+                        .onSubmit { pageFocused = false }
                         .monospacedDigit()
                         .frame(minWidth: 68)
                         .accessibilityLabel(name)
-                        .accessibilityIdentifier(identifier)
+                        .accessibilityIdentifier(splitting ? "chapters.splitPage" : "chapters.start")
                     Stepper(name, value: Binding(
                         get: { valid ? number ?? range.lowerBound : range.lowerBound },
-                        set: { text = String($0) }
+                        set: { page = String($0) }
                     ), in: range).labelsHidden()
                 }
             }
         } footer: {
-            if range.lowerBound != range.upperBound {
+            if canMove {
+                let hint = splitting ? "从这一页起，直到本章末页归入新章。" : "上一章的末页将随之调整。"
                 Text("可填 PDF 第 \(range.lowerBound)–\(range.upperBound) 页。\(hint)")
                     .foregroundStyle(valid ? Color.secondary : .red)
             } else if range.lowerBound == 1 {

@@ -3,6 +3,7 @@ import SwiftUI
 struct ChapterManager: View {
     let session: ReaderSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var draft: ChapterDraft
     @State private var path: [Int] = []
     @State private var positioned = false
@@ -17,11 +18,13 @@ struct ChapterManager: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                summary
-                Divider()
+                if !typeSize.isAccessibilitySize {
+                    summary
+                    Divider()
+                }
                 chapterList
             }
-            .navigationTitle("管理章节")
+            .navigationTitle(typeSize.isAccessibilitySize && draft.hasChanges ? "章节预览" : "管理章节")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -80,6 +83,7 @@ struct ChapterManager: View {
             }
         }
         .font(.footnote)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 22).padding(.vertical, 12)
     }
@@ -92,6 +96,13 @@ struct ChapterManager: View {
         let original = Set(draft.book.chapters)
         return ScrollViewReader { proxy in
             List {
+                // 辅助字号下让说明随章节滚动，给目录留出完整的可操作区域。
+                if typeSize.isAccessibilitySize {
+                    summary
+                        .accessibilityElement(children: .contain)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
                 ForEach(Array(draft.chapters.enumerated()), id: \.element.id) { index, chapter in
                     let current = chapter.pages.contains(session.page)
                     let changed = !original.contains(chapter)
@@ -104,9 +115,11 @@ struct ChapterManager: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .accessibilityIdentifier("chapters.list")
             .onAppear {
                 guard !positioned, let current = draft.chapters.first(where: { $0.pages.contains(session.page) }) else { return }
                 positioned = true
+                if typeSize.isAccessibilitySize, current.id == draft.chapters.first?.id { return }
                 proxy.scrollTo(current.id, anchor: .center)
             }
         }

@@ -4,9 +4,9 @@ import XCTest
 final class ChapterManagementTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    private func launch(_ mode: String) -> XCUIApplication {
+    private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-vr-fixture", mode, "-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-vr-fixture", mode, "-AppleLanguages", "(zh-Hans)"] + extra
         app.launch()
         return app
     }
@@ -14,6 +14,19 @@ final class ChapterManagementTests: XCTestCase {
     private func tap(_ element: XCUIElement) {
         XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 6))
         element.tap()
+    }
+
+    private func focusForTyping(_ field: XCUIElement, in app: XCUIApplication) {
+        tap(field)
+        checkKeyboard(for: field, in: app)
+    }
+
+    private func checkKeyboard(for field: XCUIElement, in app: XCUIApplication) {
+        // 等系统软键盘展开，确认输入框仍可点击且位于键盘上方。
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertLessThan(field.frame.maxY, keyboard.frame.minY)
     }
 
     private func manage(_ app: XCUIApplication) {
@@ -35,6 +48,8 @@ final class ChapterManagementTests: XCTestCase {
         let field = app.textFields["chapters.newTitle"]
         tap(field)
         field.typeText("Part B")
+        checkKeyboard(for: field, in: app)
+        XCTAssertEqual(field.value as? String, "Part B")
         tap(app.buttons["chapters.preview"])
         let row = app.buttons["chapters.row.2"]
         XCTAssertTrue(row.waitForExistence(timeout: 4))
@@ -88,28 +103,96 @@ final class ChapterManagementTests: XCTestCase {
         tap(app.buttons["chapters.cancel"])
     }
 
-    func testRenameAndMoveStartUpdateMenuAndJumpToNewPage() {
+    func testSplitPageIsTappableAfterEnteringTitleInLandscape() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        manage(app)
+        // 先合成四页的一章，让拆分位置可以调整。
+        tap(app.buttons["chapters.row.1"])
+        tap(app.segmentedControls.buttons["合并"])
+        tap(app.buttons["chapters.preview"])
+        XCTAssertTrue(app.buttons["chapters.row.3"].waitForNonExistence(timeout: 4))
+        tap(app.buttons["chapters.row.1"])
+        tap(app.segmentedControls.buttons["拆分"])
+        let title = app.textFields["chapters.newTitle"]
+        focusForTyping(title, in: app)
+        title.typeText("Part B")
+        let page = app.textFields["chapters.splitPage"]
+        tap(page)
+        // 首次进入页码栏直接替换默认的 2，避免在光标后留下原数字。
+        page.typeText("3")
+        XCTAssertEqual(page.value as? String, "3")
+        tap(app.buttons["chapters.preview"])
+        let split = app.buttons["chapters.row.3"]
+        XCTAssertTrue(split.waitForExistence(timeout: 4))
+        XCTAssertTrue(split.label.contains("Part B"))
+        XCTAssertTrue(split.label.contains("第 3–4 页"))
+    }
+
+    func testAccessibilityTextCanAdvanceFromChapterTitleToPageAndPreview() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        manage(app)
+        let first = app.buttons["chapters.row.1"]
+        let second = app.buttons["chapters.row.3"]
+        let list = app.collectionViews["chapters.list"]
+        // 第二章可能只露出一行且被底部工具栏覆盖。
+        list.swipeUp(velocity: .slow)
+        tap(second)
+        let title = app.textFields["chapters.title"]
+        focusForTyping(title, in: app)
+        title.typeText("Next")
+        title.typeText("\n")
+        let page = app.textFields["chapters.start"]
+        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        // 不再点击页码，确认「下一项」已把输入焦点交给它。
+        app.typeText(XCUIKeyboardKey.delete.rawValue + "4")
+        XCTAssertEqual(page.value as? String, "4")
+        tap(app.buttons["chapters.preview"])
+        XCTAssertTrue(app.navigationBars["章节预览"].waitForExistence(timeout: 4))
+        list.swipeDown(velocity: .slow)
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        XCTAssertTrue(first.label.contains("第 1–3 页"))
+        // 最大字号下两段说明都需要换行。仅断言无障碍文案无法发现屏幕上的截断。
+        let heading = app.staticTexts["sample"]
+        let position = app.staticTexts["PDF 共 5 页 · 3 章 · 当前第 1 页"]
+        let notice = app.staticTexts["预览中，保存后生效。原书和批注保持不变。"]
+        XCTAssertTrue(heading.exists && position.exists && notice.exists)
+        XCTAssertGreaterThan(position.frame.height, heading.frame.height)
+        XCTAssertGreaterThan(notice.frame.height, heading.frame.height)
+        let moved = app.buttons["chapters.row.4"]
+        list.swipeUp(velocity: .slow)
+        XCTAssertTrue(moved.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(moved.label.contains("Next"))
+    }
+
+    func testRenameAndMoveStartUpdateMenuAndJumpToNewPage() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch("fresh")
         manage(app)
         tap(app.buttons["chapters.row.3"])
         let title = app.textFields["chapters.title"]
-        tap(title)
+        focusForTyping(title, in: app)
         title.typeText("Revised")
         let start = app.textFields["chapters.start"]
         tap(start)
+        let editedTitle = try XCTUnwrap(title.value as? String)
+        XCTAssertTrue(editedTitle.contains("Revised"))
         start.typeText(XCUIKeyboardKey.delete.rawValue + "1")
+        XCTAssertEqual(start.value as? String, "1")
         XCTAssertFalse(app.buttons["chapters.preview"].isEnabled)
         start.typeText(XCUIKeyboardKey.delete.rawValue + "4")
+        XCTAssertEqual(start.value as? String, "4")
         tap(app.buttons["chapters.preview"])
         XCTAssertTrue(app.buttons["chapters.row.4"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["chapters.row.1"].label.contains("第 1–3 页"))
         XCTAssertTrue(app.buttons["chapters.row.4"].label.contains("Revised"))
         save(app)
         tap(app.buttons["book.chapters"])
-        let destination = app.buttons["chapters.jump.4"]
+        // iPad 系统菜单会为动态章节项保留完整标题，但可能丢弃自定义标识。
+        let destination = app.cells.buttons[editedTitle]
         XCTAssertTrue(destination.waitForExistence(timeout: 4))
-        XCTAssertTrue(destination.label.contains("Revised"))
+        XCTAssertEqual(destination.label, editedTitle)
         tap(destination)
         XCTAssertTrue(app.staticTexts["4 / 5"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["card.sample"].waitForNonExistence(timeout: 3))
