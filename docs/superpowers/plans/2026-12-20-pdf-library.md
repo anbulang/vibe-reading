@@ -58,7 +58,8 @@
 - [x] 更新规格、使用说明及真机走查步骤。执行下列全部命令，复查文档链接及发布包内容。
 - [x] 更新交接并提交本步文件。
 - [x] 完成独立代码审查和必要的回归。核对链接目录、越界页码、重导只读选择、同名长标题及读取记录期间副本被替换的情况。存储检查涉及 `ios/VibeReading/Storage/AtomicFiles.swift`、`ios/VibeReading/Storage/ReaderStore.swift`、`ios/VibeReading/Books/ChapterStore.swift`。
-- [ ] 真机走查待设备空闲且机主允许后再做。单独验证会话、界面、手写和失败重试。
+- [x] 2026-12-21 在获准使用的 iPad 上用隔离样书验证空书库、切书续读、卡片列表位置、缺失副本、损坏记录的取消与只读打开。
+- [ ] 仍需核对实笔、长书单、大文件切换和连续操作耗时。
 
 ## 验证命令
 
@@ -76,9 +77,11 @@ git diff --check
 
 Mac 逻辑测试须为零失败。两次构建应显示 `TEST BUILD SUCCEEDED` 和 `BUILD SUCCEEDED`，不计为真机运行。
 
-## 真机走查（未执行）
+## 真机走查
 
-待机主结束手写走查并同意使用设备后，再运行 `LibrarySessionTests` 和 `LibraryJourneyTests`。调试参数只用隔离目录，手动导入另用自制样书。
+以下为完整走查清单。已执行范围和限制见[12 月 21 日真机记录](../../research/2026-12-21-ipad-library.md)。
+
+运行 `LibrarySessionTests` 和 `LibraryJourneyTests`。调试参数只用隔离目录，手动导入另用自制样书。
 
 1. 用 `-vr-fixture fresh -vr-empty-library` 从欢迎页进空书库。取消「导入 PDF」应留在书库。导入两本同名但不同内容的文件，确认列表可区分，改名重导相同内容只更新原条目。
 2. 用 `-vr-fixture fresh -vr-library` 查看「滑动窗口」和「第二本样书」。当前书跟随阅读器页码，另一册从第 3 页继续。切换并用 `-vr-fixture resume` 重启，核对最近阅读顺序和位置。
