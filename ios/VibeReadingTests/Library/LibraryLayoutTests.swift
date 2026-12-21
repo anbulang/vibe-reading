@@ -2,6 +2,19 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryLayoutTests: XCTestCase {
+    func testSidebarLeavesRoomForBooksAndCollapsesInSmallWindowsOrWithAccessibilityText() {
+        for width: CGFloat in [820, 1194, 1366, 2400] {
+            let sidebar = LibraryLayout.sidebarWidth(available: width, accessibility: false)
+            XCTAssertGreaterThanOrEqual(sidebar, 210)
+            XCTAssertLessThanOrEqual(sidebar, 300)
+            XCTAssertGreaterThanOrEqual(width - sidebar, 560)
+            XCTAssertEqual(LibraryLayout.sidebarWidth(available: width, accessibility: true), 0)
+        }
+        for width: CGFloat in [-1, 0, 390, 600, .nan, .infinity] {
+            XCTAssertEqual(LibraryLayout.sidebarWidth(available: width, accessibility: false), 0)
+        }
+    }
+
     func testMenuSymbolFitsItsReservedTapTargetAtAccessibilitySizes() {
         XCTAssertEqual(LibraryLayout.menuTarget, 44)
         XCTAssertEqual(LibraryLayout.menuSymbol(scaled: 24), 24)

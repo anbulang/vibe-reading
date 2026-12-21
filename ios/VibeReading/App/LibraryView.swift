@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     let session: ReaderSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private enum Shelf {
         case loading
@@ -151,25 +152,50 @@ struct LibraryView: View {
         let search = LibrarySearch(query)
         let books = catalog.visible(in: scope, matching: search, sort: sort)
         let summary = selection?.summary(in: books)
-        return VStack(spacing: 0) {
-            LibraryScopeBar(catalog: catalog, scope: $scope, layout: $layout, selecting: selection != nil) {
-                editingGroups = .manage
-            }
-            Divider()
-            if !catalog.books.isEmpty {
-                LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
-                    .onChange(of: sort) {
-                        searchFocused = false
-                        visibleBook = books.first?.id
-                    }
-            }
-            if books.isEmpty {
-                emptyResults(catalog, searching: !search.isEmpty)
-            } else {
-                LibraryResults(books: books, catalog: catalog, layout: layout, visibleBook: $visibleBook,
-                               session: session, selection: selection, activate: activate) { book in
-                    actions(for: Target(book: book, code: catalog.codes[book.id]))
+        return GeometryReader { proxy in
+            let width = LibraryLayout.sidebarWidth(available: proxy.size.width, accessibility: typeSize.isAccessibilitySize)
+            HStack(spacing: 0) {
+                if width > 0 {
+                    scopes(catalog, compact: false).frame(width: width)
+                    Divider()
                 }
+                VStack(spacing: 0) {
+                    if width == 0 {
+                        HStack(spacing: 12) {
+                            scopes(catalog, compact: true)
+                            if !typeSize.isAccessibilitySize {
+                                LibraryLayoutPicker(layout: $layout).frame(width: 104)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 4)
+                        Divider()
+                    }
+                    if !catalog.books.isEmpty {
+                        HStack(spacing: 16) {
+                            LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
+                            if width > 0 || typeSize.isAccessibilitySize {
+                                LibraryLayoutPicker(layout: $layout).frame(width: 104)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 6)
+                        .background(Color(uiColor: .systemGroupedBackground))
+                        .onChange(of: sort) {
+                            searchFocused = false
+                            visibleBook = books.first?.id
+                        }
+                    }
+                    if books.isEmpty {
+                        emptyResults(catalog, searching: !search.isEmpty)
+                    } else {
+                        LibraryResults(books: books, catalog: catalog, layout: layout, visibleBook: $visibleBook,
+                                       session: session, selection: selection, activate: activate) { book in
+                            actions(for: Target(book: book, code: catalog.codes[book.id]))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
         .toolbar {
@@ -204,6 +230,12 @@ struct LibraryView: View {
         .onChange(of: scope) { searchFocused = false }
         .onChange(of: layout) { searchFocused = false }
         .searchPresentationToolbarBehavior(.avoidHidingContent)
+    }
+
+    private func scopes(_ catalog: LibraryCatalog, compact: Bool) -> some View {
+        LibrarySidebar(catalog: catalog, scope: $scope, compact: compact, selecting: selection != nil) {
+            editingGroups = .manage
+        }
     }
 
     private func activate(_ book: ShelfBook) {
@@ -411,99 +443,5 @@ struct LibraryView: View {
                 failure = Failure(title: failureTitle, message: message)
             }
         }
-    }
-}
-
-private struct LibraryScopeBar: View {
-    let catalog: LibraryCatalog
-    @Binding var scope: LibraryScope
-    @Binding var layout: LibraryLayout
-    let selecting: Bool
-    let manage: () -> Void
-
-    private var title: String {
-        switch scope {
-        case .all: "全部"
-        case .ungrouped: "未分组"
-        case .group(let id): catalog.groups.first(where: { $0.id == id })?.name ?? "全部"
-        }
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                scopeMenu.frame(minWidth: 90, alignment: .leading)
-                Spacer(minLength: 0)
-                if !selecting { manageButton.fixedSize() }
-                picker.frame(width: 104)
-            }
-            VStack(spacing: 4) {
-                HStack {
-                    scopeMenu
-                    Spacer(minLength: 0)
-                    if !selecting { manageButton }
-                }
-                picker
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
-    }
-
-    private var manageButton: some View {
-        Button("管理分组", action: manage)
-            .frame(minHeight: 44)
-            .layoutPriority(1)
-            .accessibilityIdentifier("library.manageGroups")
-    }
-
-    private var picker: some View {
-        Picker("书库视图", selection: $layout) {
-            Image(systemName: "square.grid.2x2")
-                .accessibilityLabel("网格")
-                .tag(LibraryLayout.grid)
-            Image(systemName: "list.bullet")
-                .accessibilityLabel("列表")
-                .tag(LibraryLayout.list)
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("library.layout")
-    }
-
-    private var scopeMenu: some View {
-        Menu {
-            option("全部", count: catalog.books.count, scope: .all, id: "all")
-            option("未分组", count: catalog.ungroupedCount, scope: .ungrouped, id: "ungrouped")
-            if !catalog.groups.isEmpty {
-                Divider()
-                ForEach(catalog.groups) { group in
-                    option(group.name, count: group.bookIDs.count, scope: .group(group.id), id: group.id.uuidString)
-                }
-            }
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: scope == .all ? "books.vertical" : "folder")
-                Text(title).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption.bold())
-            }
-            .font(.headline)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .menuOrder(.fixed)
-        .accessibilityLabel("查看分组，\(title)")
-        .accessibilityIdentifier("library.scope")
-    }
-
-    private func option(_ name: String, count: Int, scope value: LibraryScope, id: String) -> some View {
-        Button { scope = value } label: {
-            if scope == value {
-                Label("\(name) · \(count) 本", systemImage: "checkmark")
-            } else {
-                Text("\(name) · \(count) 本")
-            }
-        }
-        .accessibilityIdentifier("library.scope.\(id)")
     }
 }

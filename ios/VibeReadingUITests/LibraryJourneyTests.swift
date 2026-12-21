@@ -328,7 +328,7 @@ final class LibraryJourneyTests: XCTestCase {
         choose("置顶", on: app.buttons[other], in: app)
         XCTAssertEqual(row(app, "atlas", containing: "已置顶").identifier, other)
         XCTAssertEqual(search.value as? String, "atla")
-        XCTAssertTrue(app.buttons["library.scope"].label.contains("study"))
+        assertScope(groupID, named: "study", in: app)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.book.")).count, 1)
     }
 
@@ -348,6 +348,12 @@ final class LibraryJourneyTests: XCTestCase {
         let active = row(app, "滑动窗口", containing: "正在读")
         let other = row(app, "第二本样书", containing: "第 3 页")
         let id = active.identifier
+        let all = app.buttons["library.scope.all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 6))
+        XCTAssertTrue(all.isSelected)
+        XCTAssertTrue(all.label.contains("2 本"))
+        XCTAssertLessThan(all.frame.maxX, active.frame.minX)
+        XCTAssertFalse(app.buttons["library.scope"].exists)
         XCTAssertTrue(layoutButton("网格", in: app).isSelected)
         XCTAssertGreaterThan(other.frame.minX, active.frame.minX)
         let gridWidth = active.frame.width
@@ -370,6 +376,18 @@ final class LibraryJourneyTests: XCTestCase {
         tap(restored.buttons[id])
         waitForReader(restored)
         XCTAssertTrue(restored.buttons["card.sample"].waitForExistence(timeout: 6))
+    }
+
+    func testAccessibilityTextMovesScopesIntoAMenuWithoutLosingGroupActions() {
+        let app = launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        showLibrary(app)
+        XCTAssertTrue(app.buttons["library.scope"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertFalse(app.buttons["library.scope.all"].exists)
+        selectScope("ungrouped", in: app)
+        assertScope("ungrouped", named: "未分组", in: app)
+        tap(app.buttons["library.manageGroups"])
+        tap(app.buttons["groups.done"])
+        assertScope("ungrouped", named: "未分组", in: app)
     }
 
     func testLayoutSwitchKeepsSearchScopeAndIndependentBookActions() {
@@ -395,7 +413,7 @@ final class LibraryJourneyTests: XCTestCase {
             switchTo(layout, in: app)
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
             XCTAssertEqual(search.value as? String, "atla")
-            XCTAssertTrue(app.buttons["library.scope"].label.contains("reading"))
+            assertScope(groupID, named: "reading", in: app)
             let book = row(app, "atlas", containing: "第 3 页")
             XCTAssertEqual(book.identifier, id)
             XCTAssertTrue(book.label.contains("reading"))
@@ -437,8 +455,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["library.import"].isHittable)
         tap(app.buttons["library.close"])
         tap(app.buttons["library.open"])
-        XCTAssertTrue(app.buttons["library.scope"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["library.scope"].label.contains("全部"))
+        assertScope("all", named: "全部", in: app)
         tap(app.buttons["library.manageGroups"])
         XCTAssertTrue(groupRow("reading", in: app).identifier.hasSuffix(id))
     }
@@ -472,8 +489,19 @@ final class LibraryJourneyTests: XCTestCase {
     }
 
     private func selectScope(_ id: String, in app: XCUIApplication) {
-        tap(app.buttons["library.scope"])
+        if app.buttons["library.scope"].exists { tap(app.buttons["library.scope"]) }
         tap(app.buttons["library.scope." + id])
+    }
+
+    private func assertScope(_ id: String, named name: String, in app: XCUIApplication) {
+        let menu = app.buttons["library.scope"]
+        if menu.exists {
+            XCTAssertTrue(menu.label.contains(name))
+        } else {
+            let button = app.buttons["library.scope." + id]
+            XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 6))
+            XCTAssertTrue(button.label.contains(name))
+        }
     }
 
     private func rename(_ target: XCUIElement, to title: String, in app: XCUIApplication) {
@@ -587,7 +615,7 @@ final class LibraryJourneyTests: XCTestCase {
             tap(alert.buttons[action])
         }
         tap(app.buttons["groups.done"])
-        XCTAssertTrue(app.buttons["library.scope"].label.contains("全部"))
+        assertScope("all", named: "全部", in: app)
         XCTAssertTrue(app.buttons[second].exists)
         tap(app.buttons[first])
         waitForReader(app)

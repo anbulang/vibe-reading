@@ -6,6 +6,12 @@ enum LibraryLayout: String, CaseIterable, Sendable {
     static let spacing: CGFloat = 16
     static let menuTarget: CGFloat = 44
 
+    /// 分屏时给书目留出至少三列常规封面的空间。辅助字号改用菜单，避免压缩组名。
+    static func sidebarWidth(available width: CGFloat, accessibility: Bool) -> CGFloat {
+        guard width.isFinite, width >= 800, !accessibility else { return 0 }
+        return min(280, max(224, (width * 0.22).rounded()))
+    }
+
     /// 书名、页码按系统字号排版，菜单图标在独立的触控区域内缩放。
     static func menuSymbol(scaled: CGFloat) -> CGFloat {
         min(scaled, menuTarget - 4)

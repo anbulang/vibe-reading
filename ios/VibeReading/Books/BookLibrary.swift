@@ -69,7 +69,7 @@ struct Book: Sendable, Identifiable {
 
 enum LibraryError: LocalizedError {
     case unreadable, protected, damaged, damagedRecord, busy, unsaved
-    static let repairHint = "请用欢迎页的「打开 PDF」或阅读页的「打开其他 PDF」重新选择原件。"
+    static let repairHint = "请用书库的「打开 PDF」或阅读页的「打开其他 PDF」重新选择原件。"
 
     var errorDescription: String? {
         switch self {

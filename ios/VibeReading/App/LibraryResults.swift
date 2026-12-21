@@ -61,8 +61,6 @@ struct LibrarySortBar: View {
             .monospacedDigit()
         }
         .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 20)
-        .background(Color(uiColor: .systemGroupedBackground))
     }
 
     private var direction: String { sort.field.direction(reversed: sort.reversed) }
