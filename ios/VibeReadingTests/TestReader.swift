@@ -4,6 +4,16 @@ import PDFKit
 
 @MainActor
 extension XCTestCase {
+    /// 跨页定位后，页面几何先稳定，PDFKit 随后才更新 currentPage 并发送翻页通知。
+    func waitForCurrentPage(_ page: PDFPage, in reader: ReaderController) async throws {
+        let document = try XCTUnwrap(reader.pdf.document)
+        let index = document.index(for: page)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while (reader.pdf.currentPage !== page || reader.session.page != index), .now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     func testReader(in root: URL, pages: Int = 3, session customSession: ReaderSession? = nil) async throws -> ReaderController {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }

@@ -29,7 +29,12 @@ final class InkSession {
     private var workers: [PageKey: Task<Void, Never>] = [:]
     private let store: ReaderStore?
     var writeProgress: ((Bool) -> Void)?
-    var writeResult: ((Bool) -> Void)?
+    struct WriteResult {
+        let key: PageKey
+        let hasInk: Bool
+        let success: Bool
+    }
+    var writeResult: ((WriteResult) -> Void)?
 
     init(store: ReaderStore? = nil) { self.store = store }
 
@@ -109,13 +114,14 @@ final class InkSession {
                 let data = await Task.detached(priority: .userInitiated) { item.drawing.dataRepresentation() }.value
                 let page = InkPage(revision: item.revision,geometry: item.geometry,drawingData: data)
                 if (pages[key]?.revision ?? 0) <= item.revision { pages[key] = page }
+                let written: Bool
                 do {
-                    let written = try await store.saveInk(page, for: key)
+                    written = try await store.saveInk(page, for: key)
                     if !written, pages[key]?.revision == item.revision {
                         pages.removeValue(forKey: key)
                     }
-                    writeResult?(written)
-                } catch { writeResult?(false) }
+                } catch { written = false }
+                writeResult?(.init(key: key, hasInk: !item.drawing.strokes.isEmpty, success: written))
                 // 即便写入失败，ReaderStore 也保有待重试的版本。
                 if tokens[key] == nil { pages.removeValue(forKey: key) }
             }

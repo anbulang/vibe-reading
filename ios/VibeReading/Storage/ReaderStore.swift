@@ -4,6 +4,7 @@ import PencilKit
 /// 事务边界为单个文件。检查磁盘、比较版本及替换三步在同一个 actor 调用内完成。
 actor ReaderStore {
     typealias Write = @Sendable (Data, URL) throws -> Void
+    struct VersionConflict: Error {}
     private struct Pending {
         let revision: UInt64
         let bytes: Data
@@ -12,15 +13,19 @@ actor ReaderStore {
     private let root: URL
     private let write: Write
     private var pending: [URL: Pending] = [:]
-    var hasPending: Bool { !pending.isEmpty }
+    // 版本冲突不能靠重写旧快照恢复。只隔离本次会话的冲突文件，其他文件仍可正常保存。
+    private var conflicts: Set<URL> = []
+    var hasPending: Bool { !pending.isEmpty || !conflicts.isEmpty }
 
     func hasPending(for bookID: String) throws -> Bool {
-        let directory = try AtomicFiles.folder(bookID, root: root)
-        return pending.keys.contains { $0.pathComponents.starts(with: directory.pathComponents) }
+        let directory = try AtomicFiles.folder(bookID, root: root).pathComponents
+        // 冲突文件已退出自动重试队列，但对应的书仍有未写入的记录或笔迹。
+        func belongsToBook(_ url: URL) -> Bool { url.pathComponents.starts(with: directory) }
+        return pending.keys.contains(where: belongsToBook) || conflicts.contains(where: belongsToBook)
     }
 
     func hasPending(for bookIDs: Set<String>) throws -> Bool {
-        guard !pending.isEmpty else { return false }
+        guard hasPending else { return false }
         return try bookIDs.contains { try hasPending(for: $0) }
     }
 
@@ -88,7 +93,7 @@ actor ReaderStore {
     func commitPreview(_ candidate: ReaderRecord, for bookID: String) throws {
         let file = try recordURL(bookID)
         try validate(candidate, for: bookID)
-        guard pending[file] == nil else { throw LibraryError.damaged }
+        guard pending[file] == nil, !conflicts.contains(file) else { throw LibraryError.damaged }
         if let bytes = try AtomicFiles.read(file, in: root), try decodeRecord(bytes, for: bookID).revision >= candidate.revision {
             throw LibraryError.damaged
         }
@@ -104,6 +109,7 @@ actor ReaderStore {
     }
 
     private func persist(_ data: Data, revision: UInt64, at file: URL) throws -> Bool {
+        guard !conflicts.contains(file) else { return false }
         if let existing = pending[file] {
             if existing.revision > revision { return false }
             if existing.revision == revision {
@@ -125,6 +131,7 @@ actor ReaderStore {
                 : decodePage(bytes).revision
             guard current < item.revision else {
                 pending.removeValue(forKey: file)
+                conflicts.insert(file)
                 return false
             }
         }
@@ -142,5 +149,6 @@ actor ReaderStore {
 
     func retryPending() throws {
         for file in Array(pending.keys) { try replacePending(at: file) }
+        if !conflicts.isEmpty { throw VersionConflict() }
     }
 }

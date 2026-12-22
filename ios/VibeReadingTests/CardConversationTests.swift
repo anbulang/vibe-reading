@@ -1,5 +1,6 @@
 import XCTest
 import PDFKit
+import SwiftUI
 @testable import VibeReading
 
 actor ControlledExplanations: ExplanationProviding {
@@ -29,6 +30,167 @@ final class CardConversationTests: XCTestCase {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     let bot = ControlledExplanations()
     var books: URL { root.appending(path: "Books") }
+
+    func testExcerptCompactsOnlyWhenTypingInShortHistoryAndResetsWithSpace() {
+        var layout = ConversationExcerptLayout()
+        let short = ConversationExcerptLayout.Space(height: 167.5, offset: 0)
+        let tall = ConversationExcerptLayout.Space(height: 589.5, offset: 0)
+        layout.update(short, editing: false)
+        XCTAssertFalse(layout.compact)
+        layout.update(tall, editing: true)
+        XCTAssertFalse(layout.compact, "有足够高度时，仅获得焦点不应折叠")
+        layout.update(short, editing: true)
+        XCTAssertTrue(layout.compact)
+        layout.showDetails = true
+        layout.update(.init(height: 120, offset: 0), editing: true)
+        XCTAssertTrue(layout.showDetails, "输入换行不应关闭主动展开的内容")
+        layout.update(tall, editing: true)
+        XCTAssertFalse(layout.compact)
+        layout.update(short, editing: true)
+        XCTAssertFalse(layout.showDetails)
+        layout.update(short, editing: false)
+        XCTAssertFalse(layout.compact)
+    }
+
+    func testExcerptDoesNotResizeAboveMessagesWhileReadingHistory() {
+        var layout = ConversationExcerptLayout()
+        layout.update(.init(height: 167.5, offset: 420), editing: true)
+        XCTAssertFalse(layout.compact, "历史上方的内容变矮会改变阅读位置")
+        layout.update(.init(height: 167.5, offset: -2), editing: true)
+        XCTAssertTrue(layout.compact)
+        layout.update(.init(height: 589.5, offset: 420), editing: false)
+        XCTAssertTrue(layout.compact, "收键盘时也要避免上方内容变高")
+        layout.update(.init(height: 589.5, offset: 0), editing: false)
+        XCTAssertFalse(layout.compact)
+    }
+
+    private func longExcerptBar(page: Int, expanded: Bool) throws -> ConversationExcerptBar {
+        var cards = ChapterCards()
+        var anchor = CardSample.anchor(page: page - 1, text: String(repeating: "长选段跨行\n", count: 70))
+        anchor.needsReview = true
+        let id = cards.upsert(anchor, action: .mark(.yellow))
+        return ConversationExcerptBar(card: try XCTUnwrap(cards[id]), expanded: expanded, toggle: {}, locate: {})
+    }
+
+    func testCompactExcerptShowsPageDigitsWithLargestTextInNarrowSidebar() throws {
+        func renderedBar(page: Int, expanded: Bool) throws -> UIImage {
+            let bar = try longExcerptBar(page: page, expanded: expanded)
+                .frame(width: 280)
+                .dynamicTypeSize(.accessibility5)
+                .environment(\.colorScheme, .light)
+                .background(Color.white)
+            let renderer = ImageRenderer(content: bar)
+            renderer.scale = 2
+            return try XCTUnwrap(renderer.uiImage)
+        }
+
+        for expanded in [false, true] {
+            let image = try renderedBar(page: 1087, expanded: expanded)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = expanded ? "page-1087-expanded" : "page-1087-collapsed"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+
+            // 朗读标签始终有页码。保持其他内容不变，逐位改数字，检查实际画面。
+            let pixels = try XCTUnwrap(image.pngData())
+            XCTAssertEqual(pixels, try XCTUnwrap(renderedBar(page: 1087, expanded: expanded).pngData()))
+            for other in [2087, 1187, 1097, 1088] {
+                let changed = try XCTUnwrap(renderedBar(page: other, expanded: expanded).pngData())
+                XCTAssertNotEqual(pixels, changed, "窄栏最大字号下，1087 与 \(other) 应能区分，展开状态 \(expanded)")
+            }
+        }
+    }
+
+    func testExcerptBarLeavesRoomForAnAnswerWithLongQuoteAndLargeText() throws {
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
+            for open in [false, true] {
+                let bar = try longExcerptBar(page: 1087, expanded: open).dynamicTypeSize(size)
+                // 320 点侧栏减去消息区两侧各 20 点。高度不设限，避免测量时强制压扁。
+                let actual = UIHostingController(rootView: bar).sizeThatFits(in: .init(width: 280, height: 1600))
+                XCTAssertLessThanOrEqual(actual.width, 280)
+                XCTAssertGreaterThanOrEqual(actual.height, 44)
+                XCTAssertLessThanOrEqual(actual.height + 18 + 77, 167.5, "一行摘要应为原样书回答留出空间")
+            }
+        }
+    }
+
+    func testNewReplyHeaderFitsNarrowSidebarWithoutMovingHistoryAtLargestText() throws {
+        let session = ReaderSession(root: books)
+        let id = session.record.cards.upsert(CardSample.anchor(), action: .mark(.yellow))
+        let card = try XCTUnwrap(session.record.cards[id])
+        let pane = ConversationPane(session: session, card: card, wide: false, edit: {})
+        let proposal = CGSize(width: 320, height: 800)
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
+            func measure(showReply: Bool) -> CGSize {
+                let header = pane.header(showsNewReply: showReply).dynamicTypeSize(size)
+                return UIHostingController(rootView: header).sizeThatFits(in: proposal)
+            }
+            let before = measure(showReply: false)
+            let after = measure(showReply: true)
+            XCTAssertGreaterThanOrEqual(before.height, 44)
+            XCTAssertLessThanOrEqual(after.width, proposal.width, "顶栏超出窄侧栏 \(size)")
+            XCTAssertEqual(after.height, before.height, accuracy: 1, "新回复推动了旧消息 \(size)")
+        }
+    }
+
+    func testReadingHistoryDoesNotFollowRepliesOrKeyboardUntilExplicitReturn() {
+        var scroll = ConversationScroll()
+        let answer = CardConversation.Message(role: .assistant, text: "新回复")
+        scroll.positionChanged(nearEnd: false, userMoved: true)
+        XCTAssertFalse(scroll.followsLatest)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertFalse(scroll.messagesAdded([answer]))
+        XCTAssertTrue(scroll.showsNewReply)
+        scroll.positionChanged(nearEnd: false, userMoved: false)
+        XCTAssertFalse(scroll.followsLatest, "聚焦输入框改变可视高度，不能中断阅读")
+        XCTAssertTrue(scroll.showsNewReply)
+        scroll.returnToLatest()
+        XCTAssertTrue(scroll.followsLatest)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertTrue(scroll.messagesAdded([answer]))
+    }
+
+    func testReplyAtStartOfAnUpwardDragDoesNotInterruptGesture() {
+        var scroll = ConversationScroll()
+        let answer = CardConversation.Message(role: .assistant, text: "新的说明")
+        XCTAssertFalse(scroll.messagesAdded([answer], scrolling: true))
+        XCTAssertTrue(scroll.showsNewReply)
+        scroll.positionChanged(nearEnd: false, userMoved: true)
+        XCTAssertFalse(scroll.followsLatest)
+        scroll.positionChanged(nearEnd: true, userMoved: true)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertTrue(scroll.messagesAdded([answer]))
+    }
+
+    func testReaderSendRestoresFollowingEvenWhenLocalReplyIsBatched() {
+        let own = CardConversation.Message(role: .reader, text: "步长是 2 呢？")
+        let answer = CardConversation.Message(role: .assistant, text: "向前移动两个位置")
+        for messages in [[own], [own, answer]] {
+            var scroll = ConversationScroll()
+            scroll.positionChanged(nearEnd: false, userMoved: true)
+            XCTAssertFalse(scroll.messagesAdded([answer]))
+            XCTAssertTrue(scroll.messagesAdded(messages[...]))
+            XCTAssertTrue(scroll.followsLatest)
+            XCTAssertFalse(scroll.showsNewReply)
+        }
+    }
+
+    func testMessageHeightAloneDoesNotCancelFollowingAndManualReturnClearsBadge() {
+        let reply = CardConversation.Message(role: .assistant, text: "说明")
+        var scroll = ConversationScroll()
+        scroll.positionChanged(nearEnd: false, userMoved: false)
+        XCTAssertTrue(scroll.messagesAdded([reply]), "新消息增高不能被当作用户上翻")
+        scroll.positionChanged(nearEnd: false, userMoved: true)
+        XCTAssertFalse(scroll.messagesAdded([reply]))
+        XCTAssertTrue(scroll.showsNewReply)
+        let other = ConversationScroll()
+        XCTAssertFalse(other.showsNewReply)
+        XCTAssertTrue(other.followsLatest)
+        scroll.positionChanged(nearEnd: true, userMoved: true)
+        XCTAssertFalse(scroll.showsNewReply)
+        XCTAssertTrue(scroll.messagesAdded([reply]))
+        XCTAssertFalse(scroll.messagesAdded([]))
+    }
 
     func setupCards() async throws -> (ReaderSession, UUID, UUID) {
         let session = ReaderSession(root: books, explanation: bot)

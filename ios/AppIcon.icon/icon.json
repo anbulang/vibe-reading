@@ -1,0 +1,61 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.92941,0.94902,0.96078,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.01569,0.13333,0.30196,1.00000",
+          "srgb:0.00784,0.34118,0.50980,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 0.74
+          }
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Reading Cat",
+      "layers": [
+        {
+          "image-name": "Reading-Cat.png",
+          "name": "Reading Cat",
+          "glass": false,
+          "position": {
+            "scale": 0.862,
+            "translation-in-points": [
+              2,
+              -17
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.07
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

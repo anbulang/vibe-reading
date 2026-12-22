@@ -189,7 +189,8 @@ final class ChapterSessionTests: XCTestCase {
 
         for operation in 0...2 {
             // 上一页仍是 PDFKit 当前页，笔落在下方可见的下一页。
-            session.page = 0
+            session.focus(on: nil)
+            XCTAssertEqual(session.page, 0)
             session.beginLasso()
             session.finishLoop(drawing: drawing, polygon: LassoSample.square, page: key, geometry: LassoSample.geometry)
             let copy = try XCTUnwrap(session.attachmentPreview)
@@ -206,12 +207,53 @@ final class ChapterSessionTests: XCTestCase {
                 }
                 XCTAssertEqual(session.chapterItems.first?.id, card.id)
             }
-            XCTAssertEqual(session.page, 1)
-            XCTAssertEqual(session.chapter?.title, "第二页")
+            XCTAssertEqual(session.page, 0, "侧栏显示圈选页的卡片，不能把书写和撤销都转到邻页")
+            XCTAssertTrue(reader.pdf.currentPage === page)
+            XCTAssertEqual(session.chapter?.pages, 0..<1)
+            XCTAssertEqual(session.cardChapter?.title, "第二页")
             XCTAssertEqual(session.chapterItems.first?.attachments.count, operation == 0 ? 1 : 2)
             XCTAssertTrue(session.showsSidebar)
             XCTAssertEqual(reader.pdf.convert(page.bounds(for: .cropBox), from: page), frame)
         }
+        await session.flush()
+    }
+
+    func testSplitInvalidatesCrossChapterCopyAndAllowsRetryOnNewCard() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(session.book)
+        let id = try XCTUnwrap(session.apply(.mark(.green), to: CardSample.anchor(page: 0, book: book.id)))
+        let target = AttachmentTarget(try XCTUnwrap(session.record.cards[id]))
+        session.focus(on: id, origin: .cardSource(target))
+        let key = PageKey(bookID: book.id, index: 1)
+        let drawing = PKDrawing(strokes: [DrawingSample.stroke()])
+        session.tools.choose(.pen)
+        session.beginLasso()
+        session.finishLoop(drawing: drawing, polygon: LassoSample.square, page: key, geometry: LassoSample.geometry)
+        XCTAssertEqual(session.quickCopyTarget, target)
+        session.cancelAttachment()
+        var draft = ChapterDraft(book: book)
+        try draft.apply(.split(title: "新章", firstPage: 2), at: 0)
+        try await session.saveChapters(draft)
+        session.beginLasso()
+        session.finishLoop(drawing: drawing, polygon: LassoSample.square, page: key, geometry: LassoSample.geometry)
+        let copy = try XCTUnwrap(session.attachmentPreview)
+        XCTAssertNil(session.quickCopyTarget)
+        for suggestion in [target, nil] {
+            do {
+                try await session.commitAttachment(.append(id, copy), suggestion: suggestion)
+                XCTFail("手选和快捷复制都不得跨越保存后的章节边界")
+            } catch LibraryError.damaged { }
+            XCTAssertEqual(session.attachmentPreview, copy)
+            XCTAssertEqual(session.record.cards[id]?.attachments, [])
+        }
+        try await session.commitAttachment(.create(copy))
+        XCTAssertEqual(session.page, 0)
+        XCTAssertEqual(session.cardChapter?.title, "新章")
+        XCTAssertEqual(session.chapterItems.map(\.source.page), [key])
+        XCTAssertEqual(session.record.cards.items.count, 2)
+        await session.flush()
     }
 
     func testFailedCrossBoundaryAttachmentKeepsOriginalChapterAndPreview() async throws {

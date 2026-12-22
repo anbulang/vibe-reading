@@ -6,7 +6,7 @@ final class SelectionMenu: UIView {
     var removeMark: (() -> Void)?
     var deleteCard: ((UUID) -> Void)?
     var changeColor: ((HighlightColor) -> Void)?
-    private(set) var hasExplanation = false
+    private(set) var state = CardMenuState()
     private var markColor = HighlightColor.yellow
     private let mark = UIButton(type: .system)
     private let explain = UIButton(type: .system)
@@ -25,9 +25,8 @@ final class SelectionMenu: UIView {
             config.title = marking ? "标记" : "解释"
             if marking {
                 config.imagePlacement = .trailing
-            } else {
-                config.image = UIImage(systemName: "sparkles")
             }
+            config.titleLineBreakMode = .byCharWrapping
             config.imagePadding = 7
             config.contentInsets = .init(top: 0, leading: 0, bottom: 0, trailing: 0)
             config.cornerStyle = .medium
@@ -52,16 +51,22 @@ final class SelectionMenu: UIView {
         deleteButton?.frame = mark.frame.offsetBy(dx: width * 2, dy: 0)
     }
 
-    func display(_ frames: MenuFrames, color: HighlightColor, marked: Bool, hasExplanation: Bool,
+    func display(_ frames: MenuFrames, state: CardMenuState, fallback: HighlightColor,
                  sliding: Bool, deleteID: UUID? = nil) {
-        self.hasExplanation = hasExplanation
+        self.state = state
         frame = frames.frame
+        let marked = state.highlight != nil
+        let color = state.highlight ?? fallback
         markColor = color
+        // 长标题留足四个字的宽度，沿用原有滑选和点按区域。
+        explain.configuration?.title = state.conversationTitle
+        explain.configuration?.image = state.hasConversation ? nil : UIImage(systemName: "sparkles")
+        explain.accessibilityLabel = state.conversationTitle
         mark.configuration?.image = UIImage(systemName: "circle.fill",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))?
             .withTintColor(color.color, renderingMode: .alwaysOriginal)
         mark.accessibilityValue = color.label
-        mark.accessibilityHint = marked ? "更改颜色或取消标记" : "标记选中文字"
+        mark.accessibilityHint = marked ? "更改颜色或" + state.unmarkTitle : "标记选中文字"
         mark.menu = marked && !sliding ? palette(selected: color) : nil
         mark.showsMenuAsPrimaryAction = mark.menu != nil
         configureDelete(marked && !sliding && frames.includesDelete ? deleteID : nil)
@@ -77,13 +82,14 @@ final class SelectionMenu: UIView {
         guard let id else { return }
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
-        config.title = "删除"
+        config.title = state.deleteTitle
+        config.titleLineBreakMode = .byCharWrapping
         config.baseForegroundColor = .systemRed
         config.contentInsets = .zero
         button.configuration = config
         button.accessibilityIdentifier = "selection.delete"
-        button.accessibilityLabel = "删除"
-        button.accessibilityHint = "删除标记和对应卡片，10 秒内可撤销"
+        button.accessibilityLabel = state.deleteTitle
+        button.accessibilityHint = state.hasDetails ? "同时移除高亮和卡片内容，10 秒内可撤销" : "10 秒内可撤销"
         button.addAction(UIAction { [weak self, weak button] _ in
             guard let self, let button, deleteButton === button, !isHidden else { return }
             deleteCard?(id)
@@ -93,14 +99,14 @@ final class SelectionMenu: UIView {
     }
 
     private func palette(selected: HighlightColor) -> UIMenu {
-        let options = HighlightColor.allCases.filter { $0 != .aurora || hasExplanation }
+        let options = HighlightColor.allCases.filter { $0 != .aurora || state.hasExplanation }
         let colors = options.map { option in
             let image = UIImage(systemName: "circle.fill")?.withTintColor(option.color, renderingMode: .alwaysOriginal)
             return UIAction(title: option.label, image: image, state: selected == option ? .on : .off) { [weak self] _ in
                 self?.changeColor?(option)
             }
         }
-        let remove = UIAction(title: "取消标记", image: UIImage(systemName: "minus.circle")) { [weak self] _ in
+        let remove = UIAction(title: state.unmarkTitle, image: UIImage(systemName: "minus.circle")) { [weak self] _ in
             self?.removeMark?()
         }
         return UIMenu(children: colors + [remove])
@@ -109,7 +115,7 @@ final class SelectionMenu: UIView {
     func preview(_ choice: Choice?) {
         for button in [mark, explain] {
             let selected = choice == (button === mark ? Choice.mark : .explain)
-            let tint = button === explain && hasExplanation ? HighlightColor.aurora.color : UIColor.label
+            let tint = button === explain && state.hasExplanation ? HighlightColor.aurora.color : UIColor.label
             button.configuration?.baseForegroundColor = selected ? .white : tint
             button.configuration?.background.backgroundColor = selected ? .systemBlue : .clear
         }

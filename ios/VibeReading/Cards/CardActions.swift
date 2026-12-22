@@ -21,7 +21,7 @@ struct CardActions: View {
                     if let selected = card.displayHighlight {
                         palette(selected)
                         if card.hasDetails {
-                            Button("取消标记", systemImage: "minus.circle") {
+                            Button(card.menuState.unmarkTitle, systemImage: "minus.circle") {
                                 session.removeHighlight(card.id)
                             }
                         }
@@ -31,7 +31,7 @@ struct CardActions: View {
                 }
             }
             Section {
-                Button("删除卡片", systemImage: "trash", role: .destructive) {
+                Button(card.menuState.deleteTitle, systemImage: "trash", role: .destructive) {
                     session.deleteCard(card.id)
                 }
             }

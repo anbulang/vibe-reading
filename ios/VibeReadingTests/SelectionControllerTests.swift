@@ -119,7 +119,7 @@ final class SelectionControllerTests: XCTestCase {
         XCTAssertEqual(original.source.title, neighbor.source.title)
         fingerHold(target, on: reader)
         let delete = try XCTUnwrap(deleteButton(in: reader))
-        XCTAssertEqual(delete.accessibilityLabel, "删除")
+        XCTAssertEqual(delete.accessibilityLabel, "删除整卡")
         delete.sendActions(for: .touchUpInside)
         XCTAssertNil(session.record.cards[id])
         XCTAssertEqual(session.chapterItems, [neighbor])
@@ -128,6 +128,65 @@ final class SelectionControllerTests: XCTestCase {
         XCTAssertEqual(session.record.cards[id], original)
         XCTAssertEqual(session.chapterItems.count, 2)
         await session.flush()
+    }
+
+    func testMenuDistinguishesPlainMarksNotesAndUnansweredChatsWhileVisible() async throws {
+        let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { reader.stop() }
+        let session = reader.session
+        let point = try tip("window moves", in: reader, offset: 2)
+        pencilTap(point, on: reader)
+        let id = try XCTUnwrap(session.chapterItems.first?.id)
+        fingerHold(point, on: reader)
+        let menu = try selectionMenu(in: reader)
+        let buttons = menu.subviews.compactMap { $0 as? UIButton }
+        let mark = try XCTUnwrap(buttons.first { $0.accessibilityIdentifier == "selection.mark" })
+        let explain = try XCTUnwrap(buttons.first { $0.accessibilityIdentifier == "selection.explain" })
+        XCTAssertEqual(try deleteButton(in: reader)?.configuration?.title, "删除标记")
+        XCTAssertEqual(mark.menu?.children.last?.title, "取消标记")
+        XCTAssertEqual(explain.accessibilityLabel, "解释")
+        session.record.cards.update(id) { $0.note = "备注" }
+        reader.selection.refresh()
+        XCTAssertEqual(try deleteButton(in: reader)?.configuration?.title, "删除整卡")
+        XCTAssertEqual(mark.menu?.children.last?.title, "仅去掉高亮")
+        XCTAssertEqual(explain.configuration?.title, "解释")
+        session.record.cards.update(id) {
+            $0.conversation.append(.assistant, text: LocalExplanation.missingExcerpt, quote: nil)
+        }
+        reader.selection.refresh()
+        XCTAssertEqual(explain.configuration?.title, "继续对话")
+        XCTAssertEqual(explain.accessibilityLabel, "继续对话")
+        XCTAssertEqual(mark.accessibilityValue, "黄色")
+        XCTAssertFalse(mark.menu?.children.contains { $0.title == "极光紫" } ?? true)
+        session.record.cards.update(id) { $0.conversation.append(.assistant, text: "示例", quote: nil) }
+        reader.selection.refresh()
+        XCTAssertEqual(mark.accessibilityValue, "极光紫")
+        XCTAssertEqual(explain.configuration?.title, "继续对话")
+        await session.flush()
+    }
+
+    func testCompactMenuKeepsConversationAndDeleteWithinSeparateTapAreas() throws {
+        var card = ReadingCard(id: UUID(), source: .text(CardSample.anchor()), highlight: .yellow)
+        card.conversation.draft = "草稿"
+        let menu = SelectionMenu(frame: .zero)
+        for width: CGFloat in [132, 210, 288] {
+            let frames = MenuFrames(frame: .init(x: 0, y: 0, width: width, height: 50), includesDelete: true)
+            menu.display(frames, state: card.menuState, fallback: .yellow, sliding: false, deleteID: card.id)
+            menu.layoutIfNeeded()
+            for id in ["selection.explain", "selection.delete"] {
+                let button = try XCTUnwrap(menu.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == id })
+                button.layoutIfNeeded()
+                let label = try XCTUnwrap(button.titleLabel)
+                XCTAssertEqual(button.configuration?.title, id == "selection.delete" ? "删除整卡" : "继续对话")
+                XCTAssertGreaterThanOrEqual(button.bounds.width, 44)
+                XCTAssertTrue(menu.bounds.contains(button.frame))
+                let size = label.sizeThatFits(CGSize(width: button.bounds.width, height: .greatestFiniteMagnitude))
+                XCTAssertLessThanOrEqual(size.width, button.bounds.width + 1)
+                XCTAssertLessThanOrEqual(size.height, button.bounds.height + 1)
+                let point = CGPoint(x: button.frame.midX, y: button.frame.midY)
+                XCTAssertEqual(frames.choice(at: point), id == "selection.delete" ? nil : .explain)
+            }
+        }
     }
 
     func testLongPressMenuSurvivesSidebarResizeAndStaleDeleteDoesNothing() async throws {
@@ -363,6 +422,26 @@ final class SelectionControllerTests: XCTestCase {
         selection.sample(.ended(token, point, time: 450))
         XCTAssertNil(try deleteButton(in: reader))
         XCTAssertEqual(reader.session.chapterItems.count, 1)
+        await reader.session.flush()
+    }
+
+    func testLeavingViewportTowardMenuThenReturningCannotCreateMark() async throws {
+        let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { reader.stop() }
+        let point = try tip("window moves", in: reader, offset: 2)
+        let token = UUID(), selection = reader.selection
+        selection.sample(.began(token, point, 0, nil))
+        selection.advance(token, time: 350)
+        let menu = try XCTUnwrap(selection.proposedMenu?.frame)
+        let far = CGPoint(x: point.x, y: menu.midY < point.y ? -40 : selection.visible.maxY + 40)
+        // 合并的触点跳过了按钮，下一次采样已回到原词。
+        selection.sample(.moved(token, far, 400, nil))
+        selection.sample(.ended(token, point, time: 450))
+        XCTAssertTrue(reader.session.record.cards.items.isEmpty)
+        XCTAssertNil(reader.session.activeCardID)
+        XCTAssertEqual(selection.temporary?.quote, "window")
+        selection.perform(.mark(.green))
+        XCTAssertEqual(reader.session.chapterItems.map(\.highlight), [.green])
         await reader.session.flush()
     }
 

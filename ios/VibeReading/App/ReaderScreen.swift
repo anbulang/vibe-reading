@@ -98,7 +98,12 @@ struct ReaderScreen: View {
         .onChange(of: session.book?.id) {
             if session.book == nil { readerHost.clear() }
         }
-        .onChange(of: session.tools.current) { session.syncPreferences() }
+        .onChange(of: session.tools.current) {
+            session.syncPreferences()
+            #if DEBUG
+            if session.tools.current == .lasso { DebugFixture.current?.sampleLoop(session) }
+            #endif
+        }
         .onChange(of: session.tools.color) { session.syncPreferences() }
         .onChange(of: session.showsSidebar) { _, open in
             if !open && session.activeCardID != nil { session.closeConversation() }
@@ -162,6 +167,7 @@ struct ReaderScreen: View {
                 if let toast = session.toast {
                     Text(toast).font(.callout).padding(12).background(.regularMaterial, in: Capsule())
                         .allowsHitTesting(false)
+                        .accessibilityIdentifier("reader.notice")
                 }
             }
             .padding(.top, 64)
@@ -265,6 +271,9 @@ struct ReaderScreen: View {
             modePicker(compact: compact)
             if !compact {
                 Text("\(session.page + 1) / \(book.pageCount)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    #if DEBUG
+                    .accessibilityIdentifier(DebugFixture.scrollMarker(session))
+                    #endif
             }
             Button {
                 session.controller?.selection.cancel()
@@ -302,7 +311,11 @@ struct ReaderScreen: View {
             }
         }
         .disabled(session.tools.activity == .drawing || session.tools.activity == .lasso || session.readOnly)
-        .popover(item: $session.tools.panel) { panel in ToolPanel(session: session, panel: panel) }
+        // 笔种跟随浮动工具条。旧面板收起时不能清掉刚打开的笔种菜单。
+        .popover(item: Binding(
+            get: { session.tools.panel == .ink ? nil : session.tools.panel },
+            set: { if session.tools.panel != .ink { session.tools.panel = $0 } }
+        )) { panel in ToolPanel(session: session, panel: panel) }
     }
 
     private func content(_ book: Book) -> some View {
@@ -311,7 +324,11 @@ struct ReaderScreen: View {
             let panel = CardPanelLayout(size: proxy.size, visible: session.showsSidebar, markY: markY)
             ZStack(alignment: panel.alignment) {
                 PDFReader(book: book, session: session, host: readerHost, sidebarInsets: panel.insets)
-                    .overlay { if session.tools.mode == .write { InkPalette(session: session) } }
+                    .overlay {
+                        if session.tools.mode == .write {
+                            InkPalette(session: session).padding(.trailing, panel.insets.right)
+                        }
+                    }
                     .popover(item: Binding(get: { session.attachmentPreview }, set: { value in
                         if value == nil { session.cancelAttachment() }
                     }), attachmentAnchor: .rect(.rect(session.attachmentAnchor))) { copy in

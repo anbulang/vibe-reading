@@ -17,7 +17,8 @@ let package = Package(
                 "Ink/PencilInteractionController.swift",
                 "Reader/HighlightLayer.swift", "Reader/PDFReader.swift", "Reader/PageOverlayProvider.swift",
                 "Reader/PencilChoiceState.swift", "Reader/PencilSelectionGesture.swift",
-                "Reader/ReaderController.swift", "Reader/SelectionController.swift", "Reader/SelectionMenu.swift"
+                "Reader/ReaderController.swift", "Reader/SelectionController.swift", "Reader/SelectionMenu.swift",
+                "Reader/WritingTouchGuard.swift"
             ]
         ),
         .testTarget(name: "ChapterLogicTests", dependencies: ["VibeReading"], path: "VibeReadingTests/Chapters"),

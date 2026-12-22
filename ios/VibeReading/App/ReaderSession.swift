@@ -1,5 +1,50 @@
 import SwiftUI
 
+/// 只记录两种提示是否展示过。测试书库默认只保存在内存，不影响个人书库。
+private struct FirstSaveTips {
+    enum Tip: String {
+        case card = "vr.tip.savedCard", ink = "vr.tip.savedInk"
+        var text: String { self == .card ? "已存入本章卡片" : "已保存到原页" }
+    }
+    private let defaults: UserDefaults?
+    private var shown: Set<Tip> = []
+    var newCards: Set<UUID> = []
+    private(set) var announcedCard: UUID?
+    var inkPages: Set<PageKey> = []
+
+    init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        for tip in [Tip.card, .ink] where defaults?.bool(forKey: tip.rawValue) == true {
+            shown.insert(tip)
+        }
+    }
+
+    mutating func noteCard(_ id: UUID) {
+        if !shown.contains(.card) { newCards.insert(id) }
+    }
+
+    mutating func noteInk(_ result: InkSession.WriteResult) {
+        guard !shown.contains(.ink) else { return }
+        if result.hasInk { inkPages.insert(result.key) }
+        else { inkPages.remove(result.key) }
+    }
+
+    mutating func next(in cards: ChapterCards) -> String? {
+        let tip: Tip
+        if let id = newCards.first(where: { cards[$0]?.displayHighlight != nil }) {
+            tip = .card
+            announcedCard = id
+            newCards.removeAll()
+        } else if !inkPages.isEmpty {
+            tip = .ink
+            inkPages.removeAll()
+        } else { return nil }
+        shown.insert(tip)
+        defaults?.set(true, forKey: tip.rawValue)
+        return tip.text
+    }
+}
+
 @MainActor @Observable
 final class ReaderSession {
     let library: BookLibrary
@@ -13,8 +58,10 @@ final class ReaderSession {
     var page = 0 {
         didSet {
             guard page != oldValue, let focusedCardID,
-                  let card = record.cards[focusedCardID] else { return }
-            if chapter?.pages.contains(card.source.page.index) != true { focus(on: nil) }
+                  let card = record.cards[focusedCardID],
+                  chapter?.pages.contains(card.source.page.index) != true else { return }
+            if let source = focusOrigin.lassoPage, controller?.isVisible(source) == true { return }
+            focus(on: nil)
         }
     }
     var activeCardID: UUID?
@@ -25,10 +72,22 @@ final class ReaderSession {
         init(id: UUID) { self.id = id }
     }
     private(set) var focusedCardID: UUID?
+    enum FocusOrigin {
+        case reading
+        case cardSource(AttachmentTarget)
+        case savedInk(PageKey)
+
+        var lassoPage: PageKey? {
+            if case .savedInk(let page) = self { return page }
+            return nil
+        }
+    }
+    private(set) var focusOrigin = FocusOrigin.reading
     var cardReveal: CardReveal?
 
-    func focus(on id: UUID?, reveal: Bool = false) {
+    func focus(on id: UUID?, reveal: Bool = false, origin: FocusOrigin = .reading) {
         focusedCardID = id
+        focusOrigin = origin
         cardReveal = reveal ? id.map { CardReveal(id: $0) } : nil
     }
 
@@ -37,7 +96,6 @@ final class ReaderSession {
               card.displayHighlight != nil else { return }
         if existing {
             if activeCardID != nil, activeCardID != id { closeConversation() }
-            page = book.pageForCardList(current: page, source: card.source.page.index)
             panelMarkY = markY
             showsSidebar = true
             syncPreferences()
@@ -49,20 +107,35 @@ final class ReaderSession {
     }
 
     var attachmentPreview: InkAttachment?
+    var attachmentStrokeCount = 0
     var attachmentAnchor = CGRect.zero
     var attachmentSaving = false
     var toolBeforeLasso: ToolState?
     @ObservationIgnored private var holdingRecord = false
+    // 两章交界时可以点到邻章的高亮。侧栏跟随选中的卡，页码仍由 PDFView 决定。
+    var cardChapter: Chapter? {
+        guard tools.mode == .select || focusOrigin.lassoPage != nil,
+              let focusedCardID, let card = record.cards[focusedCardID],
+              let book, card.source.page.bookID == book.id else { return chapter }
+        let listPage = book.pageForCardList(current: page, source: card.source.page.index,
+                                            interaction: focusOrigin.lassoPage?.index)
+        return book.chapter(containing: listPage)
+    }
+
     var chapterItems: [ReadingCard] {
-        guard let book else { return [] }
-        return cards(inChapterAt: PageKey(bookID: book.id, index: page))
+        guard let book, let chapter = cardChapter else { return [] }
+        return cards(in: chapter, bookID: book.id)
     }
 
     func cards(inChapterAt source: PageKey) -> [ReadingCard] {
         guard let book, source.bookID == book.id,
               let chapter = book.chapter(containing: source.index) else { return [] }
+        return cards(in: chapter, bookID: book.id)
+    }
+
+    private func cards(in chapter: Chapter, bookID: String) -> [ReadingCard] {
         return record.cards.items.filter {
-            $0.source.page.bookID == book.id && chapter.pages.contains($0.source.page.index)
+            $0.source.page.bookID == bookID && chapter.pages.contains($0.source.page.index)
         }
     }
 
@@ -70,13 +143,15 @@ final class ReaderSession {
     func apply(_ action: CardAction, to anchor: TextAnchor, refining previous: UUID? = nil) -> UUID? {
         guard !readOnly, !busy, tools.mode == .select, anchor.valid,
               let book, book.id == anchor.page.bookID, anchor.page.index < book.pageCount else { return nil }
-        let newSelection = previous == nil && removals.last != nil &&
-            !record.cards.items.contains { $0.source.text?.key == anchor.key }
+        focusOrigin = .reading
+        let count = record.cards.items.count
         let id = record.cards.upsert(anchor, action: action, refining: previous)
-        if newSelection { removals.trackRedraw(id, for: anchor.key) }
+        if previous == nil, record.cards.items.count > count {
+            saveTips.noteCard(id)
+            if removals.last != nil { removals.trackRedraw(id, for: anchor.key) }
+        }
         removals.forgetHighlight(on: id)
         if let previous, previous != id { clearMissingListPosition(previous) }
-        page = book.pageForCardList(current: page, source: anchor.page.index)
         switch action {
         case .mark:
             // 选中就能继续阅读，保留侧栏开合、正在看的对话和正文宽度。
@@ -92,8 +167,14 @@ final class ReaderSession {
 
     func clearMissingListPosition(_ id: UUID) {
         guard record.cards[id] == nil else { return }
+        discardMarkTip(for: id)
         if record.listPosition?.top == id { record.listPosition = nil }
         if focusedCardID == id { focus(on: nil) }
+    }
+
+    func discardMarkTip(for id: UUID) {
+        saveTips.newCards.remove(id)
+        if saveTips.announcedCard == id, toast == FirstSaveTips.Tip.card.text { toast = nil }
     }
 
     var tools = ToolState()
@@ -114,7 +195,11 @@ final class ReaderSession {
     var readOnly = false
     var pendingReadOnlyImport: URL?
     var message: String?
-    var saveFailed = false
+    var saveFailed = false {
+        didSet {
+            if saveFailed, toast == FirstSaveTips.Tip.card.text || toast == FirstSaveTips.Tip.ink.text { toast = nil }
+        }
+    }
     var saving = false
     var inkSaving = false
     var canReportSaved: Bool {
@@ -127,17 +212,32 @@ final class ReaderSession {
     @ObservationIgnored private var recordWriter: Task<Void, Never>?
     @ObservationIgnored private var queued: (String,ReaderRecord)?
     @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var saveTips: FirstSaveTips
 
-    init(root: URL = BookLibrary.defaultRoot, writer: @escaping ReaderStore.Write = AtomicFiles.write,
+    init(root: URL = BookLibrary.defaultRoot, tipDefaults: UserDefaults? = nil,
+         writer: @escaping ReaderStore.Write = AtomicFiles.write,
          explanation: any ExplanationProviding = LocalExplanation()) {
+        saveTips = FirstSaveTips(defaults: tipDefaults ?? (root == BookLibrary.defaultRoot ? .standard : nil))
         self.explanation = explanation
         library = BookLibrary(root: root)
         store = ReaderStore(root: root, write: writer)
         ink = InkSession(store:store)
-        ink.writeProgress = { [weak self] in self?.inkSaving = $0 }
-        ink.writeResult = { [weak self] success in
-            if !success { self?.saveFailed = true }
+        ink.writeProgress = { [weak self] writing in
+            self?.inkSaving = writing
+            if !writing { self?.showFirstSaveTip() }
         }
+        ink.writeResult = { [weak self] result in
+            guard let self else { return }
+            if !result.success { saveFailed = true }
+            if result.key.bookID == book?.id { saveTips.noteInk(result) }
+        }
+    }
+
+    private func showFirstSaveTip() {
+        // 等待两条写入队列排空。失败时保留候选，重试或擦除后再核对。
+        guard !saveFailed, !saving, !inkSaving, !busy, !readOnly, toast == nil,
+              let text = saveTips.next(in: record.cards) else { return }
+        notice(text)
     }
 
     func notice(_ text: String) {
@@ -145,7 +245,10 @@ final class ReaderSession {
         toast = text
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { self?.toast = nil }
+            if !Task.isCancelled {
+                self?.toast = nil
+                self?.showFirstSaveTip()
+            }
         }
     }
 
@@ -276,6 +379,10 @@ final class ReaderSession {
     private func resetReadingState(_ incoming: ReaderRecord) {
         delay?.cancel()
         dirty = false
+        saveTips.newCards.removeAll()
+        saveTips.inkPages.removeAll()
+        toastTask?.cancel()
+        toast = nil
         removals.clear()
         panelMarkY = nil
         focus(on: nil)
@@ -369,6 +476,7 @@ final class ReaderSession {
             }
             recordWriter = nil
             if !dirty { saving = false }
+            showFirstSaveTip()
         }
     }
 
@@ -388,13 +496,19 @@ final class ReaderSession {
             try await library.recoverDeletion()
             try await store.retryPending()
             saveFailed = await store.hasPending
+            showFirstSaveTip()
+        } catch is ReaderStore.VersionConflict {
+            saveFailed = true
+            message = "磁盘上已有其他版本，本次修改未写入。请先另行保留修改，再重新启动阅读器以读取磁盘版本。"
         } catch { saveFailed = true }
     }
 
-    func commitAttachment(_ change: AttachmentChange) async throws {
+    func commitAttachment(_ change: AttachmentChange, suggestion: AttachmentTarget? = nil) async throws {
         let inkPage = change.attachment.page
         guard let book, !attachmentSaving, !chapterSaving, !busy, !readOnly, change.attachment == attachmentPreview,
-              inkPage.bookID == book.id, book.chapter(containing: inkPage.index) != nil else { throw LibraryError.damaged }
+              inkPage.bookID == book.id, let chapter = book.chapter(containing: inkPage.index) else {
+            throw LibraryError.damaged
+        }
         attachmentSaving = true
         var succeeded = false
         defer {
@@ -403,21 +517,29 @@ final class ReaderSession {
             if succeeded { cancelAttachment() }
             if dirty { enqueueRecord() }
         }
-        await flush()
-        guard !saveFailed, self.book?.id == book.id else { throw LibraryError.damaged }
-        holdingRecord = true
-        var next = record
-        next.cards = try AttachmentEditor.applying(change, to: record.cards)
-        let source: Int
+        // 首次等待前已锁定预览。重试旧写入期间也不能返回改选或再次提交。
+        if saveFailed { await retry() } else { await flush() }
+        guard !saveFailed, self.book?.id == book.id, change.attachment == attachmentPreview else { throw LibraryError.damaged }
+        // 刷新原页记录期间可能发生翻页或目标失效，不能沿用预览时的判断。
+        if let suggestion {
+            guard case .append(let id, _) = change, id == suggestion.id,
+                  suggestion == quickCopyTarget else { throw LibraryError.damaged }
+        }
+        let destination: UUID
         switch change {
         case .create:
-            source = inkPage.index
+            destination = UUID()
         case .append(let id, _), .replace(let id, _, _):
-            guard let card = next.cards[id] else { throw LibraryError.damaged }
-            source = card.source.page.index
+            guard let card = record.cards[id], card.source.page.bookID == book.id,
+                  chapter.pages.contains(card.source.page.index) else { throw LibraryError.damaged }
+            destination = id
         }
+        holdingRecord = true
+        var next = record
+        next.cards = try AttachmentEditor.applying(change, to: record.cards, newCardID: destination)
         next.revision += 1
         next.showsSidebar = true
+        next.listPosition = CardListPosition(top: destination, offset: 0)
         try await store.commitPreview(next, for: book.id)
 
         // 等待文件替换时，前一张卡可能收到回答。保留最新会话和实际视口，只发布这次笔迹变动。
@@ -427,9 +549,10 @@ final class ReaderSession {
         record.cards = next.cards
         record.revision = next.revision
         record.showsSidebar = true
+        record.listPosition = next.listPosition
         activeCardID = nil
-        page = book.pageForCardList(current: page, source: source, interaction: inkPage.index)
         showsSidebar = true
+        focus(on: destination, reveal: true, origin: .savedInk(change.attachment.page))
         succeeded = true
     }
 

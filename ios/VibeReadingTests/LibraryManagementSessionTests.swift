@@ -124,6 +124,35 @@ final class LibraryManagementSessionTests: LibraryTestCase {
         XCTAssertNil(saved)
     }
 
+    func testLateInkConflictOnPreviousBookProtectsItsBatchAndLeavesOtherBooksEditable() async throws {
+        let session = ReaderSession(root: root)
+        try await session.open(.file(sample("有冲突", pages: 2)))
+        let old = try XCTUnwrap(session.book)
+        let key = PageKey(bookID: old.id, index: 0)
+        let token = session.ink.attach(key)
+        try await session.open(.file(sample("可删除", pages: 3)))
+        try await session.open(.file(sample("正在读", pages: 4)))
+        let current = try XCTUnwrap(session.book)
+        let before = try await session.library.shelf()
+        let others = before.filter { $0.id != current.id }
+        XCTAssertEqual(others.count, 2)
+        let disk = ReaderStore(root: root)
+        _ = try await disk.saveInk(DrawingSample.make(4), for: key)
+        XCTAssertTrue(session.ink.accept(DrawingSample.make(1), for: key, token: token))
+        await session.ink.flush()
+        do {
+            _ = try await session.deleteBooks(others)
+            XCTFail("上一本书迟到的笔迹与磁盘冲突，整批删除都应中止")
+        } catch LibraryError.unsaved { }
+        let after = try await session.library.shelf()
+        XCTAssertEqual(after, before)
+        let removed = try await session.deleteBook(XCTUnwrap(others.first { $0.id != old.id }))
+        XCTAssertEqual(Set(removed.books.map(\.id)), [old.id, current.id])
+        let saved = try await disk.loadInk(key)
+        XCTAssertEqual(saved?.revision, 4)
+        XCTAssertEqual(session.book?.id, current.id)
+    }
+
     func testStaleBatchDoesNotRevokeCurrentInkOrLoseDraft() async throws {
         let session = ReaderSession(root: root)
         try await session.open(.file(sample("甲", pages: 3)))

@@ -142,8 +142,9 @@ XCTAssertLessThanOrEqual(hypot(restored.x - p.x, restored.y - p.y), 0.5)
 - [x] **2.3 跑红灯。** `run_vibe_reader_tests -only-testing:VibeReadingTests/PageGeometryTests -only-testing:VibeReadingTests/InkSessionTests -only-testing:VibeReadingTests/PencilToolPolicyTests` 应在换向、越界、旧令牌或双击策略断言失败。
 - [x] **2.4 实现逐页覆盖。** ReaderController 强持有 provider 并在设置 PDF 文件前注册。每页提供透明容器和画布，布局稳定后由三个不共线的局部点经 PDFView 转成页坐标构建映射。合成原映射与新映射的逆，已有画布仅因视图缩放时不重复改写原绘图。失配时只读提示。释放离屏视图，保留未提交变更。
 - [x] **2.5 实现两模式与笔触。** 选文时关闭覆盖层命中。书写时仅收 Pencil，禁画布自滚动，保留 PDFView 滚动缩放。用原生 PKInkingTool 的铅笔和普通笔呈现，压感、倾角和方向交给 PencilKit，不手绘等宽折线。可移开的工具条有四色、整笔橡皮、当前页撤销和重做。越界由起笔页裁切并提示，空白间隙不创建页。后续任务接入选文动作与套索。
-- [x] **2.6 连接笔身操作。** 在 ReaderController 挂一个 UIPencilInteraction，卸载时解除。每次 `pencilInteraction(_:didReceiveTap:)` 读取 `preferredTapAction` 并按技术设计的偏好表更新唯一工具状态。关闭、未知和系统快捷指令无 App 动作。按系统偏好和 Pencil 悬停事件预览落点，离开即清除，预览不进绘图历史。
+- [x] **2.6 连接笔身操作。** 在 ReaderController 挂一个 UIPencilInteraction，卸载时解除。每次 `pencilInteraction(_:didReceiveTap:)` 读取 `preferredTapAction` 并按技术设计的偏好表更新唯一工具状态。关闭、未知和系统快捷指令无 App 动作。原落点预览按[实笔修订](2026-12-20-writing-gestures.md)单独移除，保留双击交互。
 - [ ] **2.7 复跑 2.3 至通过。** 用合成页加载已知 PKDrawing，观察双指缩放和旋转后参照点。真机可用时先做走查 A2–A4 与 C1–C3 已接入部分，记录一次双击的实际切换数。重开留给任务 3。
+  - 2026-12-20 [#2 实笔专项挂起](https://github.com/anbulang/vibe-reading/issues/2)。[实书 A2、A4](../../../PROJECT_STATUS.md#2026-12-20-实书跨页与缩放对齐)及 [A3 十轮量测](../../research/2026-12-20-ipad-ink-drift.md)通过。待 Apple Pencil Pro 就绪后从 [C1–C3](2026-12-15-ipad-reader-field-check.md#c-组--apple-pencil-少点几次能否仍选得准)继续。第二代另待相应实笔和兼容 iPad，分笔型记录。
 - [x] **2.8 提交。** `feat(ink): 支持原页压感倾斜书写和按系统偏好双击换工具`。
 
 ### Task 3 · 确保最后一笔、阅读位置和模式可恢复

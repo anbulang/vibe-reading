@@ -69,14 +69,43 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     private(set) var displayGeometry: PageGeometry?
     private var lastDrawing: PKDrawing?
     private var revision: UInt64 = 0
+    private var lastNotifiedRevision: UInt64 = 0
     private var loading = true
     private var changedAfterBegin = false
     private(set) var usingTool = false
     private var confirmedLift = false
-    private(set) var awaitingInk = false {
+    // PencilKit 按整页交付快照。连续落笔时，前几笔可以逐笔到达，也可以被一次通知合并。
+    private struct PendingInk {
+        enum Expectation { case none, stroke, notification }
+        var current = Expectation.none
+        private var earlierPending = false
+        private var earlierMissing = 0
+        var any: Bool { earlierPending || current != .none }
+        var needsStrokes: Bool { earlierMissing > 0 || current == .stroke }
+
+        mutating func begin(eraser: Bool) {
+            earlierPending = any
+            if current == .stroke { earlierMissing += 1 }
+            current = eraser ? .notification : .stroke
+        }
+
+        mutating func capture(added: Int) {
+            guard added > 0 else { return }
+            if added > earlierMissing && current == .stroke { current = .notification }
+            earlierMissing = max(0, earlierMissing - added)
+        }
+
+        mutating func confirmDrawing() -> Bool {
+            guard earlierMissing == 0 else { return false }
+            earlierPending = false
+            return current == .notification
+        }
+    }
+    var awaitingInk: Bool { pendingInk.any }
+    private var pendingInk = PendingInk() {
         didSet {
-            if oldValue != awaitingInk {
-                provider?.session.ink.notePencil(key, token: token, awaiting: awaitingInk)
+            if oldValue.any != pendingInk.any {
+                provider?.session.ink.notePencil(key, token: token, awaiting: pendingInk.any)
             }
         }
     }
@@ -92,6 +121,8 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         super.init(frame: .zero)
         backgroundColor = .clear
         clipsToBounds = true
+        // PDF 纸面不随界面变暗。只固定墨迹层，避免 PencilKit 把黑笔换成白笔。
+        canvas.overrideUserInterfaceStyle = .light
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.isScrollEnabled = false
@@ -192,11 +223,15 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     @objc private func drawingMoved() {
         let recognizer = canvas.drawingGestureRecognizer
-        if recognizer.state == .cancelled || (recognizer.state == .failed && usingTool) {
+        trackDrawing(recognizer.state, at: recognizer.location(in: self))
+    }
+
+    func trackDrawing(_ state: UIGestureRecognizer.State, at point: CGPoint) {
+        if state == .cancelled || (state == .failed && usingTool) {
             cancelPencil()
             return
         }
-        if recognizer.state == .changed, !bounds.contains(recognizer.location(in: self)), !outOfBounds {
+        if state == .changed || state == .ended, !bounds.contains(point), !outOfBounds {
             outOfBounds = true
             provider?.session.notice("换页请重新落笔")
         }
@@ -204,7 +239,8 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         usingTool = true
-        awaitingInk = true
+        if !awaitingInk { lastNotifiedRevision = revision }
+        pendingInk.begin(eraser: canvasView.tool is PKEraserTool)
         changedAfterBegin = false
         confirmedLift = false
         outOfBounds = false
@@ -215,7 +251,7 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         confirmedLift = !expectingUpdates
         if !usingTool && confirmedLift && changedAfterBegin {
             capture()
-            awaitingInk = false
+            pendingInk.current = .none
             provider?.finishIfDetached(self)
         }
     }
@@ -223,15 +259,15 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
     func cancelPencil() {
         guard usingTool || awaitingInk else { return }
         capture()
-        awaitingInk = false
+        pendingInk.current = .none
         if usingTool { endUse() }
         else { provider?.finishIfDetached(self) }
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         capture()
-        // 橡皮不依赖压力，空擦也不会发变更回调。画笔则需已确认的变更或抬笔后的最终回调。
-        if canvasView.tool is PKEraserTool || (changedAfterBegin && confirmedLift) { awaitingInk = false }
+        // 空擦和取消只能结束本次操作，不能确认更早的笔迹。
+        if canvasView.tool is PKEraserTool || (changedAfterBegin && confirmedLift) { pendingInk.current = .none }
         endUse()
     }
 
@@ -246,9 +282,14 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !loading else { return }
-        changedAfterBegin = true
         capture()
-        if !usingTool { awaitingInk = false }
+        // 同一份估计笔压的重复通知不能释放离屏画布。抬笔先采集的新图仍需接受首次通知。
+        guard revision != lastNotifiedRevision else { return }
+        lastNotifiedRevision = revision
+        if pendingInk.confirmDrawing() {
+            changedAfterBegin = true
+            if !usingTool { pendingInk.current = .none }
+        }
         provider?.finishIfDetached(self)
     }
 
@@ -257,6 +298,9 @@ final class InkCanvas: UIView, PKCanvasViewDelegate {
         let drawing = canvas.drawing
         if lastDrawing == nil && drawing.strokes.isEmpty { return }
         guard drawing != lastDrawing else { return }
+        if pendingInk.needsStrokes {
+            pendingInk.capture(added: drawing.strokes.count - (lastDrawing?.strokes.count ?? 0))
+        }
         revision += 1
         lastDrawing = drawing
         session.ink.enqueue(drawing, geometry: geometry, revision: revision, key: key, token: token)

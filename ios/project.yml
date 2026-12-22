@@ -20,9 +20,14 @@ targets:
     sources:
       - VibeReading
       - Fixtures
+      # 以完整的 Icon Composer 文件交给资源编译器，避免拆开复制内部图层。
+      - path: AppIcon.icon
+        type: file
+        buildPhase: resources
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.anbulang.vibereading.prototype
         INFOPLIST_KEY_CFBundleDisplayName: Vibe Reading
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

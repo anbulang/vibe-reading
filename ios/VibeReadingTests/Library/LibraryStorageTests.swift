@@ -67,6 +67,34 @@ final class LibraryStorageTests: LibraryTestCase {
         XCTAssertFalse(unrelated)
     }
 
+    func testVersionConflictBlocksOnlyDeletionBatchesContainingThatBook() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("冲突书", pages: 4))
+        let other = try await library.importPDF(from: sample("其他书", pages: 2))
+        let bytes = try writeRecord(for: book, pageIndex: 1)
+        let store = ReaderStore(root: root)
+        var stale = ReaderRecord()
+        stale.revision = 2
+        let saved = try await store.saveRecord(stale, for: book.id)
+        XCTAssertFalse(saved)
+        do {
+            try await store.retryPending()
+            XCTFail("版本冲突不能报告重试成功")
+        } catch is ReaderStore.VersionConflict { }
+        let single = try await store.hasPending(for: book.id)
+        let batch = try await store.hasPending(for: [other.id, book.id])
+        let unrelated = try await store.hasPending(for: [other.id, String(book.id.prefix(6))])
+        XCTAssertTrue(single)
+        XCTAssertTrue(batch)
+        XCTAssertFalse(unrelated)
+        stale.revision = 8
+        do {
+            try await store.commitPreview(stale, for: book.id)
+            XCTFail("不能借附件保存覆盖冲突版本")
+        } catch LibraryError.damaged { }
+        XCTAssertEqual(try Data(contentsOf: recordURL(book)), bytes)
+    }
+
     func testSaveAndRetryCannotRecreateBookWhileRollbackIsPending() async throws {
         let library = BookLibrary(root: root)
         let book = try await library.importPDF(from: sample("等待恢复", pages: 3))

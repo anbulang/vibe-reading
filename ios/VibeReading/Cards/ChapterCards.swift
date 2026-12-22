@@ -3,6 +3,25 @@ import Foundation
 enum HighlightColor: String, Codable, CaseIterable { case yellow, green, pink, blue, aurora }
 enum CardAction { case mark(HighlightColor), explain }
 
+/// 会话可能只有草稿或占位回复，不能用是否已有有效解释来决定入口。
+struct CardMenuState: Equatable {
+    let hasDetails: Bool
+    let hasConversation: Bool
+    let hasExplanation: Bool
+    let highlight: HighlightColor?
+
+    init(_ card: ReadingCard? = nil) {
+        hasDetails = card?.hasDetails == true
+        hasConversation = card?.chat != nil
+        hasExplanation = card?.hasExplanation == true
+        highlight = card?.displayHighlight
+    }
+
+    var conversationTitle: String { hasConversation ? "继续对话" : "解释" }
+    var unmarkTitle: String { hasDetails ? "仅去掉高亮" : "取消标记" }
+    var deleteTitle: String { highlight != nil && !hasDetails ? "删除标记" : "删除整卡" }
+}
+
 enum CardSource: Codable, Equatable, Sendable {
     case text(TextAnchor)
     case ink(PageKey, CGRect)
@@ -39,6 +58,7 @@ struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
     var hasDetails: Bool {
         customTitle != nil || note != nil || chat != nil || !attachments.isEmpty
     }
+    var menuState: CardMenuState { CardMenuState(self) }
     var canRemoveAttachment: Bool { source.text != nil || attachments.count > 1 }
     // 旧记录未保存偏好，直接解释的卡片也可能没有基础颜色。
     enum HighlightPreference: String, Codable, Sendable { case manual, removed }

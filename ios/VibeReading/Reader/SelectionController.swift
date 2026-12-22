@@ -76,7 +76,7 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         let available = canSelect
         if !available && temporary != nil { cancel() }
         if available, !menu.isHidden, token == nil, let card = selectedCard,
-           card.hasExplanation != menu.hasExplanation { showMenu() }
+           card.menuState != menu.state { showMenu() }
         for gesture in [pencil as UIGestureRecognizer, finger, tap] where gesture.isEnabled != available {
             gesture.isEnabled = available
         }
@@ -311,8 +311,8 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
             if marked { shade.marks = [] }
             reader.session.tools.activity = .idle
         }
-        menu.display(frames, color: card?.displayHighlight ?? markingColor, marked: marked,
-                     hasExplanation: card?.hasExplanation == true, sliding: sliding, deleteID: deleteID)
+        menu.display(frames, state: CardMenuState(card), fallback: markingColor,
+                     sliding: sliding, deleteID: deleteID)
         if temporary.needsReview && !sliding { reader.session.notice("请核对原文") }
     }
 
@@ -461,10 +461,19 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         case let .moved(id, point, time, force):
             guard token == id else { return }
             checkViewport()
-            if crossed { extend(to: point); return }
+            guard token == id, !crossed else { return }
+            // 合并采样可能直接跳过菜单。越出可操作区域后即使又滑回原词，也只能手动确认。
+            guard availableArea(at: point).contains(point) else { extend(to: point); return }
             switch choice.reduce(.move(id, point, time, force)) {
             case .drag: extend(to: point)
-            case .preview(let hovered): menu.preview(hovered)
+            case .preview(let hovered):
+                // 按钮可能正好在页缝另一侧，只允许朝实际按钮所在的区域跨缝滑选。
+                let path = menu.frame.union(CGRect(origin: tip, size: CGSize(width: 1, height: 1)))
+                if hovered == nil && !path.contains(point) && !onStartingPage(point) {
+                    extend(to: point)
+                    return
+                }
+                menu.preview(hovered)
             default: break
             }
             schedule(id)
