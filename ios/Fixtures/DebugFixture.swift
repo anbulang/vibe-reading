@@ -19,6 +19,23 @@ struct DebugFixture {
         return DebugFixture(root: root, fresh: mode == "fresh")
     }()
 
+    func makeSession() -> ReaderSession {
+        guard fresh, ProcessInfo.processInfo.arguments.contains("-vr-fail-draft-once") else {
+            return ReaderSession(root: root)
+        }
+        // 只在本次隔离样书第一次写入非空草稿时模拟磁盘已满，重试仍走真实文件写入。
+        let failed = root.deletingLastPathComponent().appending(path: "draft-write-failed")
+        return ReaderSession(root: root) { data, file in
+            if file.lastPathComponent == "reader.json", !FileManager.default.fileExists(atPath: failed.path),
+               let record = try? JSONDecoder().decode(ReaderRecord.self, from: data),
+               record.cards.items.contains(where: { !$0.conversation.draft.isEmpty }) {
+                try Data().write(to: failed)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try AtomicFiles.write(data, to: file)
+        }
+    }
+
     func prepare(_ session: ReaderSession) async {
         guard session.book == nil, session.library.root == root else { return }
         if !fresh { await session.restore(); return }

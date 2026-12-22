@@ -11,6 +11,7 @@ final class ReaderController: UIViewController {
     private var changingDocument = false
     private var viewport: ReadingPosition?
     private var positionTimer: Timer?
+    private var observing = false
     private var pendingLayout = false
     private let pencil = PencilInteractionController()
     lazy var overlays = PageOverlayProvider(session: session, pdf: pdf)
@@ -40,15 +41,28 @@ final class ReaderController: UIViewController {
             pdf.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         selection.attach(to: self)
+        resume()
+    }
+
+    func resume() {
+        guard isViewLoaded, !observing else { return }
+        observing = true
         pencil.attach(to: self)
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
                                               name: .PDFViewPageChanged, object: pdf)
+        if pdf.document != nil {
+            startPositionTimer()
+            view.setNeedsLayout()
+        }
     }
 
     func stop() {
+        guard observing else { return }
         selection.cancel()
         captureState()
+        observing = false
         positionTimer?.invalidate()
+        positionTimer = nil
         pencil.detach()
         NotificationCenter.default.removeObserver(self)
     }
@@ -73,7 +87,11 @@ final class ReaderController: UIViewController {
         pdf.autoScales = false
         view.setNeedsLayout()
         changingDocument = false
-        positionTimer?.invalidate()
+        startPositionTimer()
+    }
+
+    private func startPositionTimer() {
+        guard observing, positionTimer == nil else { return }
         positionTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.observePosition() }
         }
@@ -81,7 +99,7 @@ final class ReaderController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard pdf.bounds.width > 0, pdf.bounds.size != laidOutSize, pdf.document != nil else { return }
+        guard observing, pdf.bounds.width > 0, pdf.bounds.size != laidOutSize, let doc = pdf.document else { return }
         if session.tools.activity == .drawing {
             pendingLayout = true
             return
@@ -91,13 +109,17 @@ final class ReaderController: UIViewController {
         changingDocument = true
         let firstLayout = laidOutSize == .zero
         laidOutSize = pdf.bounds.size
-        let fit = fitScale
+        // 书封和正文的宽度、旋转可能不同。先定位保存的锚点页，再计算适宽倍率。
+        let anchor = viewport.flatMap { position -> PDFPage? in
+            guard (0..<doc.pageCount).contains(position.pageIndex) else { return nil }
+            return doc.page(at: position.pageIndex)
+        }
+        let fit = anchor.map { fitScale(for: $0) } ?? fitScale
         pdf.minScaleFactor = fit
         pdf.maxScaleFactor = fit * 5
         pdf.scaleFactor = viewport?.scale(fit: fit, maximum: pdf.maxScaleFactor) ?? fit
         pdf.layoutDocumentView()
-        if let saved = viewport, let doc = pdf.document, saved.pageIndex < doc.pageCount,
-           let target = doc.page(at: saved.pageIndex) {
+        if let saved = viewport, let target = anchor {
             let bounds = target.bounds(for:.cropBox)
             let point = saved.clamped(to: bounds)
             let center = pdf.convert(point,from:target)
@@ -118,6 +140,7 @@ final class ReaderController: UIViewController {
     }
 
     private func observePosition() {
+        guard observing else { return }
         selection.checkViewport()
         if pendingLayout && session.tools.activity != .drawing {
             pendingLayout = false
@@ -131,7 +154,7 @@ final class ReaderController: UIViewController {
         let index = doc.index(for:page)
         guard index != NSNotFound else { return }
         let point = pdf.convert(top,to:page)
-        let ratio = pdf.scaleFactor / fitScale
+        let ratio = pdf.scaleFactor / fitScale(for: page)
         let position = ReadingPosition(pageIndex:index, pagePoint:point, fitRatio:ratio)
         guard position.isValid else { return }
         let saved = ReadingPosition(pageIndex:index, pagePoint:position.clamped(to:page.bounds(for:.cropBox)), fitRatio:ratio)
@@ -143,13 +166,17 @@ final class ReaderController: UIViewController {
 
     var fitScale: CGFloat {
         guard let page = pdf.currentPage ?? pdf.document?.page(at: 0) else { return 1 }
+        return fitScale(for: page)
+    }
+
+    private func fitScale(for page: PDFPage) -> CGFloat {
         let box = page.bounds(for: .cropBox)
         let width = page.rotation % 180 == 0 ? box.width : box.height
         return max(0.01, pdf.bounds.width / max(1, width))
     }
 
     @objc private func pageChanged() {
-        guard !changingDocument, let document = pdf.document, let current = pdf.currentPage,
+        guard observing, !changingDocument, let document = pdf.document, let current = pdf.currentPage,
               session.book?.id == bookID else { return }
         let number = document.index(for: current)
         if number != NSNotFound, session.page != number {

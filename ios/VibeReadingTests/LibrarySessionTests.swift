@@ -182,6 +182,36 @@ final class LibrarySessionTests: XCTestCase {
         XCTAssertTrue(session.canNavigate)
     }
 
+    func testCurrentCopyLostOrReplacedKeepsDraftUntilRepairAndRelaunch() async throws {
+        let session = ReaderSession(root: root)
+        let fileA = try file("原书", pages: 4)
+        try await session.open(.file(fileA))
+        let current = try XCTUnwrap(session.book)
+        let id = try XCTUnwrap(session.apply(.mark(.blue), to: CardSample.anchor(page: 0, book: current.id)))
+        session.openExplanation(cardID: id)
+        session.setDraft("等我回来再问", cardID: id)
+        try FileManager.default.removeItem(at: current.url)
+        for replacement in [false, true] {
+            if replacement { try FileManager.default.copyItem(at: file("别的书", pages: 3), to: current.url) }
+            do {
+                try await session.open(.shelf(current.id))
+                XCTFail("不能续读丢失或被替换的 PDF")
+            } catch LibraryError.damaged { }
+            XCTAssertEqual(session.book?.id, current.id)
+            XCTAssertEqual(session.activeCardID, id)
+            XCTAssertEqual(session.record.cards[id]?.conversation.draft, "等我回来再问")
+        }
+        try await session.open(.file(fileA))
+        try await session.open(.shelf(current.id))
+        XCTAssertEqual(session.activeCardID, id)
+        await session.flush()
+        let restart = ReaderSession(root: root)
+        await restart.restore()
+        XCTAssertEqual(restart.book?.id, current.id)
+        XCTAssertEqual(restart.record.cards[id]?.conversation.draft, "等我回来再问")
+        XCTAssertEqual(try Data(contentsOf: current.url), try Data(contentsOf: fileA))
+    }
+
     func testFailedOutgoingSaveBlocksSwitchUntilRetry() async throws {
         let marker = folder.appending(path: "simulate-full")
         let session = ReaderSession(root: root, writer: { data, url in
@@ -198,6 +228,9 @@ final class LibrarySessionTests: XCTestCase {
         do { try await session.open(.shelf(a.id)); XCTFail("未保存时不能换书") } catch { }
         XCTAssertEqual(session.book?.id, b.id)
         XCTAssertTrue(session.saveFailed)
+        XCTAssertEqual(session.record.position, position)
+        try await session.open(.shelf(b.id))
+        XCTAssertTrue(session.saveFailed, "回到同一本仍可重试保存，不能先读回旧记录")
         XCTAssertEqual(session.record.position, position)
         let current = try await session.library.current()
         XCTAssertEqual(current?.id, b.id)

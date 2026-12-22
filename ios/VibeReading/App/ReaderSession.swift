@@ -183,8 +183,14 @@ final class ReaderSession {
 
     func open(_ choice: BookChoice, allowReadOnly: Bool = false) async throws {
         guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
-        if case .shelf(let id) = choice, book?.id == id { return }
         try Task.checkCancellation()
+        if case .shelf(let id) = choice, let book, book.id == id {
+            // 同一本书只核对副本，不能用旧存档覆盖现场，也要允许回去重试未保存的内容。
+            busy = true
+            defer { busy = false }
+            guard try await library.isCurrent(book) else { throw LibraryError.damaged }
+            return
+        }
         if tools.current == .lasso { cancelAttachment() }
         controller?.selection.cancel()
         controller?.captureState()
@@ -320,7 +326,7 @@ final class ReaderSession {
 
     func savePosition(_ position: ReadingPosition) {
         guard position.isValid, position != record.position else { return }
-        // 从书库回来时 PDF 视图会重建。只读书使用本次会话的空白记录，保留视口但不写盘。
+        // 只读书使用本次会话的空白记录，调整窗口或重建视图时保留视口，不写盘。
         record.position = position
         if !readOnly { changed() }
     }

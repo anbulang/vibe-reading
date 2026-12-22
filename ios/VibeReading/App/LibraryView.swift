@@ -57,7 +57,10 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) { content }
+        VStack(spacing: 0) {
+            if session.saveFailed { ReadingSaveRetry(session: session) }
+            content
+        }
         .navigationTitle(selection.map { "已选 \($0.ids.count) 本" } ?? "书库")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -67,7 +70,7 @@ struct LibraryView: View {
                         .accessibilityLabel("取消选择")
                         .accessibilityIdentifier("library.selection.cancel")
                 } else if let book = session.book {
-                    Button("继续阅读", systemImage: "book") { resume() }
+                    Button("继续阅读", systemImage: "book") { open(.shelf(book.id)) }
                         .labelStyle(.titleAndIcon)
                         .accessibilityValue("\(book.title)，第 \(session.page + 1) 页")
                         .accessibilityIdentifier("library.resume")
@@ -409,20 +412,15 @@ struct LibraryView: View {
         display(LibraryCatalog(books: books, groups: catalog.groups))
     }
 
-    private func resume() {
-        guard session.book != nil else { return }
-        searchFocused = false
-        showReader()
-    }
-
     private func open(_ choice: BookChoice, allowReadOnly: Bool = false) {
         guard activity == nil else { return }
+        searchFocused = false
         activity = "正在打开…"
         Task {
             do {
                 try await session.open(choice, allowReadOnly: allowReadOnly)
                 activity = nil
-                resume()
+                showReader()
             } catch {
                 activity = nil
                 guard !(error is CancellationError) else { return }

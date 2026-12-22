@@ -878,6 +878,28 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(row(app, "第二本样书", containing: "正在读").label.contains("第 3 页"))
     }
 
+    func testRetryDraftSaveFromLibraryAndReadItAfterRestart() {
+        let app = launch(extra: ["-vr-fail-draft-once"])
+        tap(app.buttons["card.open"])
+        let draft = app.textFields["chat.draft"]
+        tap(draft)
+        draft.typeText("save this draft")
+        XCTAssertEqual(draft.value as? String, "save this draft")
+        showLibrary(app)
+        let retry = app.buttons["reader.retry"]
+        XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        capture("Pages-Retry")
+        tap(retry)
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 6))
+        app.terminate()
+        let restart = launch(resume: true)
+        waitForReader(restart)
+        tap(restart.buttons["card.open"])
+        let saved = restart.textFields["chat.draft"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 6))
+        XCTAssertEqual(saved.value as? String, "save this draft")
+    }
+
     func testReturnFromReaderAndResumeInOneTapKeepsConversationAndSearch() {
         let app = launch()
         waitForReader(app)
@@ -889,6 +911,15 @@ final class LibraryJourneyTests: XCTestCase {
         tap(draft)
         draft.typeText("stride 2")
         XCTAssertEqual(draft.value as? String, "stride 2")
+        tap(app.buttons["book.chapters"])
+        tap(app.buttons["chapters.manage"])
+        assertPage("管理章节", in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
+        tap(app.buttons["chapters.cancel"])
+        XCTAssertTrue(draft.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertEqual(draft.value as? String, "stride 2")
+        tap(draft)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
         showLibrary(app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
         let search = app.searchFields.firstMatch

@@ -78,7 +78,7 @@ enum LibraryError: LocalizedError {
         case .damaged: "本地副本无法读取。" + Self.repairHint
         case .damagedRecord: "这本书的阅读记录暂时无法恢复。只读打开可查看原文，已有批注和手写记录会保留。"
         case .busy: "请先完成当前操作，再试一次。"
-        case .unsaved: "这本书还有未保存的内容，请回到阅读页重试保存后再操作。"
+        case .unsaved: "这本书还有未保存的内容，请先在书库或阅读页重试保存。"
         }
     }
 

@@ -201,8 +201,13 @@ extension BookLibrary {
     }
 
     func isCurrent(_ book: Book) throws -> Bool {
-        guard try currentReference()?.id == book.id else { return false }
-        return try localSource(for: book.id) == book.url
+        guard let index = try storedIndex(), index.id == book.id,
+              try localSource(for: book.id) == book.url else { return false }
+        // 续读和保存分章不能只核对路径。旧书或文件版本变化时沿用删除前的内容核对。
+        let item = index.recent?.first { $0.id == book.id }
+            ?? ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount)
+        do { return try verifySource(of: item, in: book.url.deletingLastPathComponent()) }
+        catch LibraryEditError.mismatchedSource { return false }
     }
 
     /// 老书的 PDF 可能保留了原件的日期。用书库自己创建的目录估计首次导入时间。

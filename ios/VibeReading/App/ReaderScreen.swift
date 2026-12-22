@@ -30,10 +30,33 @@ struct CardPanelLayout {
     }
 }
 
+struct ReadingSaveRetry: View {
+    let session: ReaderSession
+    @State private var retrying = false
+
+    var body: some View {
+        Button {
+            guard !retrying else { return }
+            retrying = true
+            Task {
+                await session.retry()
+                retrying = false
+            }
+        } label: {
+            Label(retrying ? "正在重试保存…" : "阅读记录未保存，点此重试",
+                  systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                .frame(minHeight: 44)
+        }
+        .disabled(retrying || !session.canNavigate)
+        .foregroundStyle(.orange)
+        .accessibilityIdentifier("reader.retry")
+    }
+}
+
 struct ReaderScreen: View {
     @Environment(\.scenePhase) private var phase
     #if DEBUG
-    @State private var session = ReaderSession(root: DebugFixture.current?.root ?? BookLibrary.defaultRoot)
+    @State private var session = DebugFixture.current?.makeSession() ?? ReaderSession()
     #else
     @State private var session = ReaderSession()
     #endif
@@ -43,6 +66,7 @@ struct ReaderScreen: View {
     }
 
     @State private var started = false
+    @State private var readerHost = PDFReaderHost()
     @State private var path: [Page] = []
     @State private var choosingBook = false
 
@@ -70,6 +94,9 @@ struct ReaderScreen: View {
         }
         .onChange(of: phase) { _, value in
             if value != .active { session.saveBeforeSuspension() }
+        }
+        .onChange(of: session.book?.id) {
+            if session.book == nil { readerHost.clear() }
         }
         .onChange(of: session.tools.current) { session.syncPreferences() }
         .onChange(of: session.tools.color) { session.syncPreferences() }
@@ -115,9 +142,7 @@ struct ReaderScreen: View {
         VStack(spacing: 0) {
             header(book)
             if session.saveFailed {
-                Button("未保存，重试", systemImage: "exclamationmark.arrow.triangle.2.circlepath") {
-                    Task { await session.retry() }
-                }.foregroundStyle(.orange).padding(6)
+                ReadingSaveRetry(session: session)
             } else if session.readOnly {
                 Text("阅读记录无法恢复 · 只读").font(.footnote).padding(6)
             }
@@ -167,6 +192,7 @@ struct ReaderScreen: View {
     private func libraryButton(compact: Bool) -> some View {
         Button {
             prepareToLeaveReader()
+            session.controller?.stop()
             path.removeAll()
         } label: {
             HStack(spacing: 5) {
@@ -284,7 +310,7 @@ struct ReaderScreen: View {
             let markY = session.activeCardID == nil && session.tools.mode == .select ? session.panelMarkY : nil
             let panel = CardPanelLayout(size: proxy.size, visible: session.showsSidebar, markY: markY)
             ZStack(alignment: panel.alignment) {
-                PDFReader(book: book, session: session, sidebarInsets: panel.insets)
+                PDFReader(book: book, session: session, host: readerHost, sidebarInsets: panel.insets)
                     .overlay { if session.tools.mode == .write { InkPalette(session: session) } }
                     .popover(item: Binding(get: { session.attachmentPreview }, set: { value in
                         if value == nil { session.cancelAttachment() }

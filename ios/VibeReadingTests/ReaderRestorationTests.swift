@@ -95,6 +95,73 @@ final class ReaderRestorationTests: XCTestCase {
         return layer
     }
 
+    func testLibraryReturnRetainsCanvasForLatePressureAndReleasesItAfterClosingBook() async throws {
+        let session = ReaderSession(root: root.appending(path: "Books"))
+        let host = PDFReaderHost()
+        var reader: ReaderController? = try await testReader(in: root, session: session)
+        XCTAssertTrue(host.connect(session) === reader)
+        let page = try XCTUnwrap(reader?.pdf.document?.page(at: 0))
+        let layer = try await readyLayer(in: XCTUnwrap(reader), page: page)
+        let canvas = layer.canvas
+        canvas.delegate = nil
+        layer.canvasViewDidBeginUsingTool(canvas)
+        canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke(estimated: true)])
+        layer.canvasViewDrawingDidChange(canvas)
+        layer.pencilLifted(expectingUpdates: true)
+        layer.canvasViewDidEndUsingTool(canvas)
+        XCTAssertTrue(session.canNavigate)
+        reader?.stop()
+        reader = nil
+        await session.flush()
+        XCTAssertTrue(session.inkSaving)
+        let resumed = host.connect(session)
+        XCTAssertTrue(resumed.pdf.document === page.document)
+        XCTAssertTrue(resumed.overlays.pdfView(resumed.pdf, overlayViewFor: page) === layer)
+        canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke()])
+        layer.canvasViewDrawingDidChange(canvas)
+        await session.flush()
+        XCTAssertFalse(session.inkSaving)
+        let disk = try await session.store.loadInk(layer.key)
+        let final = try PKDrawing(data: XCTUnwrap(disk).drawingData)
+        XCTAssertEqual(final.strokes.first?.path[2].force ?? 0, 0.87, accuracy: 0.001)
+        resumed.stop()
+        let books = try await session.library.shelf()
+        _ = try await session.deleteBook(XCTUnwrap(books.first))
+        host.clear()
+        XCTAssertNil(session.controller)
+        XCTAssertNil(session.book)
+    }
+
+    func testLateFirstStrokeAndPencilCancelCanCompleteWhileLibraryIsVisible() async throws {
+        let session = ReaderSession(root: root.appending(path: "Books"))
+        let host = PDFReaderHost()
+        var reader: ReaderController? = try await testReader(in: root, session: session)
+        XCTAssertTrue(host.connect(session) === reader)
+        let page = try XCTUnwrap(reader?.pdf.document?.page(at: 0))
+        let layer = try await readyLayer(in: XCTUnwrap(reader), page: page)
+        layer.canvas.delegate = nil
+        layer.canvasViewDidBeginUsingTool(layer.canvas)
+        layer.canvasViewDidEndUsingTool(layer.canvas)
+        reader?.stop()
+        reader = nil
+        XCTAssertTrue(session.inkSaving)
+        layer.canvas.drawing = PKDrawing(strokes: [DrawingSample.stroke()])
+        layer.canvasViewDrawingDidChange(layer.canvas)
+        await session.flush()
+        let stored = try await session.store.loadInk(layer.key)
+        XCTAssertEqual(try PKDrawing(data: XCTUnwrap(stored).drawingData).strokes.count, 1)
+        XCTAssertFalse(session.inkSaving)
+        let reopened = host.connect(session)
+        layer.canvasViewDidBeginUsingTool(layer.canvas)
+        layer.canvasViewDidEndUsingTool(layer.canvas)
+        reopened.stop()
+        XCTAssertTrue(session.inkSaving)
+        layer.cancelPencil()
+        await session.flush()
+        XCTAssertFalse(session.inkSaving)
+        host.clear()
+    }
+
     func testPreLiftEditEndsWhenAllPencilEstimatesHaveArrived() async throws {
         let reader = try await testReader(in: root)
         defer { reader.stop() }
