@@ -368,9 +368,10 @@ struct LibraryView: View {
             if openDirectly {
                 open(.file(first))
             } else {
-                // 结束搜索会清空文字。离开前先记住原筛选，仅「完成」时恢复，不重新唤起键盘。
+                // 搜索框失焦后，系统可能只清掉可见文字。同步清空绑定，让「完成」能恢复文字和书目。
                 let previousQuery = query
                 searchPresented = false
+                query = ""
                 destination = .importing(LibraryImportRequest(files: files), previousQuery: previousQuery)
             }
         case .failure(let error):
@@ -385,7 +386,6 @@ struct LibraryView: View {
         guard let first = added.first else { return }
         var picked = LibrarySelection()
         picked.toggleAll(in: added)
-        query = ""
         scope = .all
         selection = picked
         visibleBook = first.id

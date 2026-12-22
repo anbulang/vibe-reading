@@ -89,6 +89,27 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(row(resumed, "教材", containing: "第 1 页").exists)
     }
 
+    func testImportDoneRestoresVisibleQueryWhenKeyboardHasAlreadyClosed() {
+        let app = launch(extra: ["-vr-import-single"])
+        showLibrary(app)
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("missing")
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        // 系统文件选择器会先收起键盘。用切换布局让隔离样书也覆盖搜索框失焦后才收到文件的情况。
+        switchTo("列表", in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "missing")
+        importBooks(app, expecting: "导入 1 本 · 跳过 0 份 · 失败 0 份")
+        tap(app.buttons["library.import.done"])
+        assertPage("书库", in: app)
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        XCTAssertEqual(search.value as? String, "missing")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        tap(app.buttons["library.clearSearch"])
+        XCTAssertTrue(row(app, "教材", containing: "第 1 页").exists)
+    }
+
     func testBatchDeleteRequiresReviewAndCancelRetainsSelection() {
         let app = launch()
         showLibrary(app)
