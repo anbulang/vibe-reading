@@ -5,6 +5,7 @@ struct LibraryView: View {
     let session: ReaderSession
     let showReader: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private enum Shelf {
         case loading
@@ -48,6 +49,7 @@ struct LibraryView: View {
     @AppStorage private var layout: LibraryLayout
     @AppStorage private var sort: LibrarySort
     @ScaledMetric(relativeTo: .title2) private var menuIconSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .body) private var actionIconWidth: CGFloat = 26
 
     init(session: ReaderSession, showReader: @escaping () -> Void) {
         self.session = session
@@ -70,8 +72,7 @@ struct LibraryView: View {
                         .accessibilityLabel("取消选择")
                         .accessibilityIdentifier("library.selection.cancel")
                 } else if let book = session.book {
-                    Button("继续阅读", systemImage: "book") { open(.shelf(book.id)) }
-                        .labelStyle(.titleAndIcon)
+                    actionButton("继续阅读", icon: "book", compact: compactToolbar) { open(.shelf(book.id)) }
                         .accessibilityValue("\(book.title)，第 \(session.page + 1) 页")
                         .accessibilityIdentifier("library.resume")
                 }
@@ -146,8 +147,8 @@ struct LibraryView: View {
                 Text("请稍后重试，或直接打开 PDF。")
             } actions: {
                 Button("重试") { reload += 1 }.buttonStyle(.borderedProminent)
-                openButton
-                importButton
+                openButton()
+                importButton()
             }
         case .loaded(let catalog):
             loaded(catalog)
@@ -214,8 +215,8 @@ struct LibraryView: View {
                 } else if !catalog.books.isEmpty {
                     Button("选择") { selection = LibrarySelection() }
                         .accessibilityIdentifier("library.select")
-                    openButton
-                    importButton
+                    openButton(compact: compactToolbar)
+                    importButton(compact: compactToolbar)
                 }
             }
         }
@@ -259,10 +260,12 @@ struct LibraryView: View {
             } description: {
                 Text("打开一本 PDF 开始阅读，或一次导入多本书。")
             } actions: {
-                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
-                layout {
-                    openButton.buttonStyle(.borderedProminent)
-                    importButton.buttonStyle(.bordered)
+                ViewThatFits(in: .horizontal) {
+                    if !typeSize.isAccessibilitySize {
+                        HStack(spacing: 12) { emptyActions }
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(spacing: 12) { emptyActions }
                 }
                 .controlSize(.large)
             }
@@ -300,21 +303,39 @@ struct LibraryView: View {
         }
     }
 
-    private var openButton: some View {
-        Button("打开 PDF", systemImage: "folder") {
+    @ViewBuilder private var emptyActions: some View {
+        openButton().buttonStyle(.borderedProminent)
+        importButton().buttonStyle(.bordered)
+    }
+
+    private var compactToolbar: Bool { sizeClass == .compact || typeSize.isAccessibilitySize }
+
+    // 原生工具栏会将带 systemImage 的按钮折叠为图标。宽屏直接显示动词，便于区分打开和批量导入。
+    private func actionButton(_ title: String, icon: String, compact: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .frame(minWidth: compact ? nil : actionIconWidth)
+                if !compact { Text(title) }
+            }
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+        }
+        .accessibilityLabel(title)
+    }
+
+    private func openButton(compact: Bool = false) -> some View {
+        actionButton("打开 PDF", icon: "folder", compact: compact) {
             guard !importing, destination == nil else { return }
             searchFocused = false
             openDirectly = true
             importing = true
         }
-        .labelStyle(.titleAndIcon)
         .accessibilityHint("打开一本 PDF 开始阅读，也可以重新选择原件修复副本")
         .accessibilityIdentifier("book.open")
     }
 
-    private var importButton: some View {
-        Button("导入 PDF", systemImage: "plus", action: chooseFiles)
-            .labelStyle(.titleAndIcon)
+    private func importButton(compact: Bool = false) -> some View {
+        actionButton("导入 PDF", icon: "plus", compact: compact, action: chooseFiles)
             .accessibilityHint("可选择多份 PDF。重复的书会自动跳过")
             .accessibilityIdentifier("library.import")
     }

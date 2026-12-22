@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 @MainActor
@@ -342,6 +343,11 @@ final class LibraryJourneyTests: XCTestCase {
     func testGridAndListLayOutTheSameBooksAndRememberTheChoice() {
         let app = launch()
         showLibrary(app)
+        if app.frame.width >= 800 {
+            checkAction("library.resume", title: "继续阅读", in: app)
+            checkAction("book.open", title: "打开 PDF", in: app)
+            checkAction("library.import", title: "导入 PDF", in: app)
+        }
         let active = row(app, "滑动窗口", containing: "正在读")
         let other = row(app, "第二本样书", containing: "第 3 页")
         let id = active.identifier
@@ -844,12 +850,27 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["阅读记录无法恢复 · 只读"].waitForExistence(timeout: 6))
     }
 
+    /// 工具栏折叠成图标时仍有无障碍标签。另查文字宽度，空库大按钮还要容纳图标、间距和两侧留白。
+    private func checkAction(_ id: String, title: String, in app: XCUIApplication,
+                             large: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons[id]
+        XCTAssertEqual(button.label, title, file: file, line: line)
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let width = (title as NSString).size(withAttributes: [.font: font]).width
+        let extra = large ? 26 + 6 + font.pointSize * 2 : 0
+        XCTAssertGreaterThanOrEqual(button.frame.width, width + extra, title, file: file, line: line)
+    }
+
     func testEmptyLaunchShowsLibraryWithoutAnIntermediateWelcomePage() {
         let app = launch(extra: ["-vr-empty-library"])
         assertLibraryHome(app)
         XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["library.open"].exists)
         capture("Pages-Empty")
+        checkAction("book.open", title: "打开 PDF", in: app, large: true)
+        checkAction("library.import", title: "导入 PDF", in: app, large: true)
+        XCTAssertEqual(app.buttons["book.open"].frame.width, app.buttons["library.import"].frame.width, accuracy: 1)
+        XCTAssertFalse(app.buttons["book.open"].frame.intersects(app.buttons["library.import"].frame))
     }
 
     func testPortraitReturnToBookKeepsThePageAndSidebarFitsBesideResults() {
@@ -935,5 +956,23 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertEqual(search.value as? String, "missing")
         tap(app.buttons["library.clearSearch"])
         XCTAssertTrue(row(app, "滑动窗口", containing: "正在读").exists)
+    }
+
+    func testEmptyLibraryAtLargestTextSizeKeepsBothPDFActionsReadable() {
+        let app = launch(extra: ["-vr-empty-library", "-UIPreferredContentSizeCategoryName",
+                                 "UICTContentSizeCategoryAccessibilityXXXL"])
+        assertLibraryHome(app)
+        let open = app.buttons["book.open"]
+        let add = app.buttons["library.import"]
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            capture(orientation.isPortrait ? "Pages-Empty-Large-Portrait" : "Pages-Empty-Large")
+            XCTAssertLessThanOrEqual(open.frame.maxY, add.frame.minY)
+            for button in [open, add] {
+                XCTAssertTrue(button.isHittable)
+                XCTAssertTrue(app.frame.contains(button.frame))
+            }
+        }
     }
 }
