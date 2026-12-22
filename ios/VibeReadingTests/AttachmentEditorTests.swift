@@ -115,6 +115,119 @@ final class AttachmentEditorTests: XCTestCase {
         await session.flush()
     }
 
+    func testQuickCopyRequiresNewLocationAfterAdjustingTheSameCard() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let id = try mark("The targets", on: 0, in: reader)
+        reader.locateCard(id, collapseSidebar: false)
+        let doc = try XCTUnwrap(reader.pdf.document)
+        let selected = try XCTUnwrap(doc.findString("The targets are shifted", withOptions: []).first)
+        let book = try XCTUnwrap(reader.bookID)
+        let revised = try XCTUnwrap(reader.selection.anchor(from: selected, in: doc, bookID: book))
+        XCTAssertTrue(session.adjustHighlight(id, to: revised))
+        _ = try preview(on: 0, in: session)
+        XCTAssertNil(session.quickCopyTarget, "同一张卡改了范围，不能再沿用刚才的原文定位")
+        session.cancelAttachment()
+        reader.locateCard(id, collapseSidebar: false)
+        _ = try preview(on: 0, in: session)
+        XCTAssertEqual(session.quickCopyTarget?.id, id)
+        session.cancelAttachment()
+
+        session.tools.choose(.select)
+        var uncertain = CardSample.anchor(at: 420, page: 0, book: book)
+        uncertain.needsReview = true
+        XCTAssertTrue(session.adjustHighlight(id, to: uncertain))
+        let copy = try preview(on: 0, in: session)
+        XCTAssertNil(session.quickCopyTarget)
+        let changed = AttachmentTarget(try XCTUnwrap(session.record.cards[id]))
+        do {
+            try await session.commitAttachment(.append(id, copy), suggestion: changed)
+            XCTFail("重新构造当前卡片的按钮不能绕过来源核对")
+        } catch {}
+        XCTAssertEqual(session.attachmentPreview, copy)
+        XCTAssertEqual(session.record.cards[id]?.attachments.count, 0)
+        session.cancelAttachment()
+        await session.flush()
+    }
+
+    func testQuickCopyExpiresWhenRemovingTheLocatedInkSource() async throws {
+        let reader = try await testReader(in: root)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(reader.bookID)
+        let first = try LassoSample.attachment(45, book: book)
+        let second = try LassoSample.attachment(80, book: book)
+        var sameRegion = second
+        sameRegion.id = UUID()
+        var card = ReadingCard(id: UUID(), source: .ink(first.page, first.region))
+        card.attachments = [first, second, sameRegion]
+        session.record.cards.insert(card)
+        reader.locateCard(card.id, collapseSidebar: false)
+        session.removeAttachment(first.id, from: card.id)
+        XCTAssertEqual(session.record.cards[card.id]?.source, .ink(second.page, second.region))
+        _ = try preview(on: 0, in: session)
+        XCTAssertNil(session.quickCopyTarget, "首份手写已更换，旧定位应当失效")
+        session.cancelAttachment()
+        reader.locateCard(card.id, collapseSidebar: false)
+        session.removeAttachment(second.id, from: card.id)
+        _ = try preview(on: 0, in: session)
+        XCTAssertNil(session.quickCopyTarget, "即使两份副本在同一位置，移除刚定位的附件也要重新选卡")
+        session.cancelAttachment()
+        reader.locateCard(card.id, collapseSidebar: false)
+        let copy = try preview(on: 0, in: session)
+        let suggestion = try XCTUnwrap(session.quickCopyTarget)
+        try await session.commitAttachment(.append(card.id, copy), suggestion: suggestion)
+        XCTAssertEqual(session.record.cards[card.id]?.attachments.first, sameRegion)
+        XCTAssertEqual(session.record.cards[card.id]?.attachments.count, 2)
+        await session.flush()
+    }
+
+    func testCrossPageAppendAtChapterBoundaryFollowsVisibleLassoPage() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session, pdf = reader.pdf
+        let id = try mark("The targets", on: 0, in: reader)
+        let doc = try XCTUnwrap(pdf.document)
+        let source = try XCTUnwrap(doc.page(at: 1))
+        let current = try XCTUnwrap(doc.page(at: 2))
+        pdf.go(to: PDFDestination(page: source, at: CGPoint(x: 0, y: 100)))
+        pdf.layoutIfNeeded()
+        try await waitForCurrentPage(current, in: reader)
+        XCTAssertTrue(pdf.currentPage === current)
+        XCTAssertTrue(pdf.visiblePages.contains { $0 === source })
+        XCTAssertFalse(pdf.visiblePages.contains { doc.index(for: $0) == 0 })
+        let copy = try preview(on: 1, in: session)
+        try await session.commitAttachment(.append(id, copy))
+        reader.captureState()
+        XCTAssertEqual(session.page, 2, "侧栏跟随目标卡不能改变正文页码")
+        XCTAssertEqual(session.focusedCardID, id)
+        XCTAssertEqual(session.chapterItems.map(\.id), [id])
+        XCTAssertEqual(session.record.cards[id]?.attachments.first?.page.index, 1)
+
+        // 在页缝处来回滚动会改变主要可见页，圈选页始终还在屏幕上。
+        pdf.go(to: PDFDestination(page: source, at: CGPoint(x: 0, y: 380)))
+        pdf.layoutIfNeeded()
+        try await waitForCurrentPage(source, in: reader)
+        XCTAssertEqual(session.page, 1)
+        pdf.go(to: PDFDestination(page: source, at: CGPoint(x: 0, y: 100)))
+        pdf.layoutIfNeeded()
+        try await waitForCurrentPage(current, in: reader)
+        reader.captureState()
+        XCTAssertEqual(session.page, 2)
+        XCTAssertTrue(pdf.visiblePages.contains { $0 === source })
+        XCTAssertEqual(session.focusedCardID, id)
+
+        pdf.go(to: PDFDestination(page: current, at: CGPoint(x: 0, y: 660)))
+        pdf.layoutIfNeeded()
+        reader.captureState()
+        XCTAssertFalse(pdf.visiblePages.contains { $0 === source })
+        XCTAssertEqual(session.page, 2)
+        XCTAssertNil(session.focusedCardID)
+        XCTAssertTrue(session.chapterItems.isEmpty, "滚离圈选页后恢复当前章")
+        await session.flush()
+    }
+
     func testQuickCopyCannotUsePreviousTargetAfterChangingFocusOrReplaceAnAttachment() async throws {
         let reader = try await testReader(in: root)
         defer { reader.stop() }

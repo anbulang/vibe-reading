@@ -58,8 +58,10 @@ final class ReaderSession {
     var page = 0 {
         didSet {
             guard page != oldValue, let focusedCardID,
-                  let card = record.cards[focusedCardID] else { return }
-            if chapter?.pages.contains(card.source.page.index) != true { focus(on: nil) }
+                  let card = record.cards[focusedCardID],
+                  chapter?.pages.contains(card.source.page.index) != true else { return }
+            if let source = focusOrigin.lassoPage, controller?.isVisible(source) == true { return }
+            focus(on: nil)
         }
     }
     var activeCardID: UUID?
@@ -70,7 +72,16 @@ final class ReaderSession {
         init(id: UUID) { self.id = id }
     }
     private(set) var focusedCardID: UUID?
-    enum FocusOrigin { case reading, cardSource, savedInk }
+    enum FocusOrigin {
+        case reading
+        case cardSource(AttachmentTarget)
+        case savedInk(PageKey)
+
+        var lassoPage: PageKey? {
+            if case .savedInk(let page) = self { return page }
+            return nil
+        }
+    }
     private(set) var focusOrigin = FocusOrigin.reading
     var cardReveal: CardReveal?
 
@@ -103,7 +114,7 @@ final class ReaderSession {
     @ObservationIgnored private var holdingRecord = false
     // 两章交界时可以点到邻章的高亮。侧栏跟随选中的卡，页码仍由 PDFView 决定。
     var cardChapter: Chapter? {
-        guard tools.mode == .select || focusOrigin == .savedInk,
+        guard tools.mode == .select || focusOrigin.lassoPage != nil,
               let focusedCardID, let card = record.cards[focusedCardID],
               let book, card.source.page.bookID == book.id else { return chapter }
         return book.chapters.first { $0.pages.contains(card.source.page.index) } ?? chapter
@@ -396,7 +407,7 @@ final class ReaderSession {
         record.listPosition = next.listPosition
         activeCardID = nil
         showsSidebar = true
-        focus(on: destination, reveal: true, origin: .savedInk)
+        focus(on: destination, reveal: true, origin: .savedInk(change.attachment.page))
         succeeded = true
     }
 

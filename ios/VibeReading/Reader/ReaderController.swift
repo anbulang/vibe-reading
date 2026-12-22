@@ -123,6 +123,11 @@ final class ReaderController: UIViewController {
         observePosition()
     }
 
+    func isVisible(_ page: PageKey) -> Bool {
+        guard page.bookID == bookID, let doc = pdf.document else { return false }
+        return pdf.visiblePages.contains { doc.index(for: $0) == page.index }
+    }
+
     private func observePosition() {
         selection.checkViewport()
         if pendingLayout && session.tools.activity != .drawing {
@@ -134,9 +139,10 @@ final class ReaderController: UIViewController {
               let doc = pdf.document, bookID == session.book?.id else { return }
         pageChanged()
         // 从两章交界滚回原页，当前页可能始终没变，PDFKit 不会再发翻页通知。
+        // 跨页保存时正文停在圈选页，目标卡的原文可以远在屏幕之外。
         if let id = session.focusedCardID, let card = session.record.cards[id],
            session.chapter?.pages.contains(card.source.page.index) == false,
-           !pdf.visiblePages.contains(where: { doc.index(for: $0) == card.source.page.index }) {
+           !isVisible(session.focusOrigin.lassoPage ?? card.source.page) {
             session.focus(on: nil)
         }
         let top = CGPoint(x:pdf.bounds.midX, y:pdf.bounds.minY)
@@ -189,7 +195,7 @@ final class ReaderController: UIViewController {
               card.source.page.bookID == bookID, pdf.document?.page(at: card.source.page.index) != nil else { return }
         if collapseSidebar { session.showsSidebar = false }
         let reliable = go(to: card.source, flash: card.displayHighlight == nil)
-        session.focus(on: id, origin: reliable ? .cardSource : .reading)
+        session.focus(on: id, origin: reliable ? .cardSource(AttachmentTarget(card)) : .reading)
         overlays.updateTools()
     }
 

@@ -4,11 +4,14 @@ import PencilKit
 struct AttachmentTarget: Equatable {
     let id: UUID
     let source: CardSource
+    // 不同的手写副本可以来自同一页的同一区域，坐标不足以区分它们。
+    private let sourceInkID: UUID?
     let label: String
 
     init(_ card: ReadingCard) {
         id = card.id
         source = card.source
+        sourceInkID = source.text == nil ? card.attachments.first?.id : nil
         let text = source.text?.quote ?? card.customTitle ?? source.title
         let excerpt = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let preview = excerpt.count > 24 ? String(excerpt.prefix(24)) + "…" : excerpt
@@ -61,10 +64,11 @@ extension ReaderSession {
     private static let retryLoop = "没有圈到完整笔画，请在同一页重新圈选"
 
     var quickCopyTarget: AttachmentTarget? {
-        guard focusOrigin == .cardSource, let focusedCardID, let card = record.cards[focusedCardID],
+        guard case .cardSource(let target) = focusOrigin, focusedCardID == target.id,
+              let card = record.cards[target.id], card.source.text?.needsReview != true,
+              AttachmentTarget(card) == target,
               let page = attachmentPreview?.page, page.bookID == book?.id, card.source.page.bookID == page.bookID,
               let chapter, chapter.pages.contains(page.index), chapter.pages.contains(card.source.page.index) else { return nil }
-        let target = AttachmentTarget(card)
         let ambiguous = record.cards.items.contains {
             $0.id != target.id && $0.source.page == card.source.page && AttachmentTarget($0).label == target.label
         }

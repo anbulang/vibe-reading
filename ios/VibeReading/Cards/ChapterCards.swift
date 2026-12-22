@@ -19,7 +19,7 @@ struct CardMenuState: Equatable {
 
     var conversationTitle: String { hasConversation ? "继续对话" : "解释" }
     var unmarkTitle: String { hasDetails ? "仅去掉高亮" : "取消标记" }
-    var deleteTitle: String { hasDetails ? "删除整卡" : "删除标记" }
+    var deleteTitle: String { highlight != nil && !hasDetails ? "删除标记" : "删除整卡" }
 }
 
 enum CardSource: Codable, Equatable, Sendable {

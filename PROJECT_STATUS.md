@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-22 11:40（Asia/Shanghai）
+最后更新：2026-12-22 12:21（Asia/Shanghai）
 更新者：Codex
 当前分支：`codex/ipad-reader-p1`（每次接手时重新核对）
 
@@ -14,6 +14,7 @@
 
 ## 已完成
 
+- 2026-12-22 12:21 [PR #9](https://github.com/anbulang/vibe-reading/pull/9) 首轮独立审查后补了三项修正。选段调整或手写来源更换后，快捷复制要求重新定位。章节交界处跨页追加，以圈选页是否可见决定是否保留目标卡。去掉高亮再清空备注时，菜单仍明确显示「删除整卡」。保留原有删除与撤销流程。
 - 2026-12-22 11:40 已把 16 个阅读版提交推送到 `codex/ipad-reader-p1`，应用版本为 [`1fa4cff`](https://github.com/anbulang/vibe-reading/commit/1fa4cff58c331008d749f4473d1f78bed60f0046)，未合入 `main`。已更新 GitHub #4–#7 的验收证据，并[逐条复核果果的十项建议](docs/research/2026-12-20-first-reader-review.md#2026-12-22-对照原报告复核)。目录、紧凑工具栏模式和窄屏返回无高亮卡仍需观察。删除范围已写清，撤销期结束后没有整卡恢复入口。
 - 2026-12-22 10:27 横屏摘录[大字号修正](docs/superpowers/plans/2026-12-22-chat-excerpt.md#大字号页码复验)通过真机复验。窄栏优先保留四位页码和返回箭头，展开时显示完整的「收起」。已装回修正后的正常阅读版，恢复原有的书库测试助手。
 - 2026-12-22 08:31 [横屏输入时收紧摘录](docs/superpowers/plans/2026-12-22-chat-excerpt.md#真机对照)已在 iPad 通过。键盘挤压消息区时，摘录与页码共用一行。点摘录可展开、收起和接着输入，点页码回到原文。样书第一条回答从仅露出 16.5 点变成完整显示 77 点。竖屏打开对话时移除后台列表的关闭按钮，返回列表后恢复。
@@ -145,6 +146,7 @@
 
 ## 下一步
 
+**PR #9 回归。** 下次真机空闲时，先运行 [AttachmentEditorTests](ios/VibeReadingTests/AttachmentEditorTests.swift) 和 [CardManagementTests](ios/VibeReadingTests/CardManagementTests.swift) 的 4 个新增用例，再运行全套。重点观察两章交界处的卡片定位和正文页码。继续用隔离样书，测试后恢复阅读版。
 **[PR #8](https://github.com/anbulang/vibe-reading/pull/8) 后继续 [#3 进度与笔迹](https://github.com/anbulang/vibe-reading/issues/3)。** [前次评审新增 13 项](docs/superpowers/plans/2026-12-20-ipad-reader-pr-review.md#验证记录)已在阅读反馈版逐项通过。实笔可用后执行[真机走查 A5](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)，比较抬笔立即切换模式、滚动、切布局、退后台和快速书写后马上擦除的笔尾、颜色、页码与重开结果。保持原任务开放。
 
 **#2 实笔专项挂起（待设备）。** 当前没有可用的笔，暂停 [C1–C3](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md#c-组--apple-pencil-少点几次能否仍选得准)。待 Apple Pencil Pro 与现有 iPad 配对并可实测后，从压感、倾斜和笔身双击继续，记录系统双击偏好、操作次数和实际响应次数。第二代仍待对应实笔与兼容 iPad。[实书跨页、缩放对齐与整笔橡皮](#2026-12-20-实书跨页与缩放对齐)已实测。[上滑后连续下滑](docs/superpowers/plans/2026-12-20-writing-gestures.md#task-7--复现上滑后连续下滑无反应)、贴掌换行和双指缩放在正常阅读版复测通过。[A3 校准页十轮量测](docs/research/2026-12-20-ipad-ink-drift.md)与实书对齐目测均通过，无需重复落点。
@@ -267,6 +269,7 @@
 
 ## 验证与限制
 
+- 2026-12-22 12:21 [PR #9](https://github.com/anbulang/vibe-reading/pull/9) 修正版在独立快照中生成工程，无签名 iPad Release 构建和 Debug 测试包编译通过。199 项单元与集成、31 项界面，共 230 项编译用例。Mac 上抽取相同 Swift 判断逻辑，用指定的可见页和卡片数据复现来源变化、跨章焦点与删除范围问题，修正后 13 项逻辑检查通过。没有执行 PDFKit 界面或实笔操作。修正版真机未运行，前次 226 项报告仅对应修正前的应用代码。
 - 2026-12-22 11:40 复核 `1fa4cff` 对应的 iPad 报告与 60 份 Swift 文件。定向 23/23 包含在全套 226/226 内，零跳过。逐项核对 GitHub 的标题、状态、验收正文和勾选数。本次未运行新测试，未切换 iPad 前台，未使用模拟器。断网流程、实笔末笔归页、擦除原迹后重开与指定附件替换、三人试用仍未完成。
 - 2026-12-22 10:27 [页码复验](docs/superpowers/plans/2026-12-22-chat-excerpt.md#大字号页码复验)在 iPad Air 11 英寸（M3，iPadOS 27.2）通过定向 23/23 及全套 226/226，零跳过。逐位改动四位页码，修正前八组画面都未变，修正后均可区分。两轮的最大字号控件图一致，四个横屏场景的首条回答完整显示 77 点。核对了 60 份 Swift 源文件、7 份构建产物及配置、安装回执与 5 份个人书库文件元数据。仍待 B14 人工走查。
 - 2026-12-22 08:31 横屏摘录在 iPad Air 11 英寸（M3，iPadOS 27.2）通过定向 22/22 及全套 225/225（194 项单元与集成、31 项界面，0 跳过）。定向包含在全套中。按名称核对测试二进制与结果，60 份 Swift 文件校验值一致。此前失败及复测见[真机对照](docs/superpowers/plans/2026-12-22-chat-excerpt.md#定位与回归)。最终两批分别有 0、6 次等待动画通知后继续。签名测试包、正常阅读版和无签名 Release 构建通过。两份恢复回执和 5 份个人书库文件的相对路径、大小、修改时间已核对。仅用隔离样书，未使用模拟器。结果、截图与离线报告在本机 `ios/.build/chat-excerpt-20261222`。
