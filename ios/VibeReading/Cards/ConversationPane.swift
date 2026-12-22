@@ -1,5 +1,80 @@
 import SwiftUI
 
+struct ConversationExcerptLayout {
+    enum Space: Equatable {
+        case scrolled, limited, regular
+
+        init(height: CGFloat, offset: CGFloat) {
+            // 在历史中段改变顶部内容高度，会把正在看的消息挪出视口。
+            if offset > 1 { self = .scrolled }
+            else { self = height < 320 ? .limited : .regular }
+        }
+    }
+
+    private(set) var space = Space.regular
+    private(set) var compact = false
+    var showDetails = false
+
+    mutating func update(_ space: Space, editing: Bool) {
+        self.space = space
+        guard space != .scrolled else { return }
+        let next = editing && space == .limited
+        if compact != next {
+            compact = next
+            showDetails = false
+        }
+    }
+}
+
+struct ConversationExcerptBar: View {
+    let card: ReadingCard
+    let expanded: Bool
+    let toggle: () -> Void
+    let locate: () -> Void
+
+    private var needsReview: Bool { card.source.text?.needsReview == true }
+    private var page: Int { card.source.page.index + 1 }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: toggle) {
+                HStack(spacing: 7) {
+                    Capsule().fill(card.displayHighlight.map { Color(uiColor: $0.color) } ?? .secondary)
+                        .frame(width: 3, height: 20)
+                    if needsReview {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15)).foregroundStyle(.orange)
+                    }
+                    Text(expanded ? "收起摘录" : card.source.title)
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "收起摘录" : "展开摘录，\(card.source.title)")
+            .accessibilityValue(needsReview ? "请核对原文" : "")
+            .accessibilityIdentifier("chat.excerpt")
+            Button(action: locate) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        Text("第 \(page) 页")
+                        Image(systemName: "arrow.up.right")
+                    }
+                    Image(systemName: "arrow.up.right").font(.system(size: 17, weight: .medium))
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("回到第 \(page) 页原文")
+            .accessibilityIdentifier("chat.source")
+        }
+        .font(.subheadline)
+    }
+}
+
 struct ConversationPane: View {
     let session: ReaderSession
     let card: ReadingCard
@@ -7,6 +82,7 @@ struct ConversationPane: View {
     let edit: () -> Void
     @FocusState private var editing: Bool
     @State private var expanded = false
+    @State private var excerpt = ConversationExcerptLayout()
     @State private var follow = ConversationScroll()
     @State private var scroll = ScrollPosition(edge: .bottom)
     @State private var scrolling = false
@@ -28,6 +104,7 @@ struct ConversationPane: View {
         }
         .background(Color(uiColor: .secondarySystemBackground))
         .onChange(of: editing) { _, focused in
+            excerpt.update(excerpt.space, editing: focused)
             if focused && session.tools.activity == .idle { session.tools.activity = .editing }
             if !focused && session.tools.activity == .editing { session.tools.activity = .idle }
             if focused && follow.followsLatest { scroll.scrollTo(edge: .bottom) }
@@ -84,8 +161,14 @@ struct ConversationPane: View {
     private var history: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                source
-                Divider()
+                VStack(alignment: .leading, spacing: excerpt.compact && !excerpt.showDetails ? 0 : 18) {
+                    if excerpt.compact {
+                        ConversationExcerptBar(card: card, expanded: excerpt.showDetails,
+                                               toggle: { excerpt.showDetails.toggle() }, locate: locateSource)
+                    }
+                    if !excerpt.compact || excerpt.showDetails { source }
+                    Divider()
+                }
                 ForEach(chat.messages) { message in
                     if let quote = message.excerpt, quote != card.source.text?.quote {
                         VStack(alignment: .leading, spacing: 6) {
@@ -122,6 +205,11 @@ struct ConversationPane: View {
         .onScrollGeometryChange(for: Bool.self) { nearEnd($0) } action: { _, atEnd in
             follow.positionChanged(nearEnd: atEnd, userMoved: scrolling)
         }
+        .onScrollGeometryChange(for: ConversationExcerptLayout.Space.self) { geometry in
+            .init(height: geometry.containerSize.height, offset: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, space in
+            excerpt.update(space, editing: editing)
+        }
         .onChange(of: chat.messages.count) { previous, count in
             guard count > previous else { return }
             if follow.messagesAdded(chat.messages[previous...], scrolling: scrolling) { scroll.scrollTo(edge: .bottom) }
@@ -147,30 +235,38 @@ struct ConversationPane: View {
         .layoutPriority(1)
     }
 
+    private func locateSource() {
+        editing = false
+        session.controller?.locateCard(card.id, collapseSidebar: !wide)
+    }
+
     private var source: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.title3.bold()).padding(.top, 6)
-            Button { expanded.toggle() } label: {
+            Button {
+                if excerpt.compact { excerpt.showDetails = false }
+                else { expanded.toggle() }
+            } label: {
                 Text(card.source.title).font(.system(.body, design: .serif))
-                    .multilineTextAlignment(.leading).lineSpacing(4).lineLimit(expanded ? nil : 4)
+                    .multilineTextAlignment(.leading).lineSpacing(4).lineLimit(excerpt.compact || expanded ? nil : 4)
                     .padding(.leading, 13).frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .leading) {
                         Capsule().fill(card.displayHighlight.map { Color(uiColor: $0.color) } ?? .secondary).frame(width: 3)
                     }
             }
             .buttonStyle(.plain)
-            HStack(spacing: 10) {
-                Text("第 \(card.source.page.index + 1) 页")
-                Button {
-                    editing = false
-                    session.controller?.locateCard(card.id, collapseSidebar: !wide)
-                } label: {
-                    HStack(spacing: 4) { Text("回到原文"); Image(systemName: "arrow.up.right") }
-                        .frame(minHeight: 44)
+            .accessibilityIdentifier("chat.quote")
+            if !excerpt.compact {
+                HStack(spacing: 10) {
+                    Text("第 \(card.source.page.index + 1) 页")
+                    Button(action: locateSource) {
+                        HStack(spacing: 4) { Text("回到原文"); Image(systemName: "arrow.up.right") }
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("chat.source")
                 }
-                .accessibilityIdentifier("chat.source")
+                .font(.subheadline).foregroundStyle(.secondary)
             }
-            .font(.subheadline).foregroundStyle(.secondary)
             if let note = card.note { CardNote(text: note) }
             CardAttachments(session: session, card: card, wide: wide)
             if card.source.text?.needsReview == true {

@@ -193,8 +193,15 @@ final class ReaderJourneyTests: XCTestCase {
         title.tap()
         title.typeText("Window")
         let note = app.textViews["card.note"]
-        note.tap()
+        // 自动键入标题时系统会切换输入法，等编辑页就位后点备注框内部。
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertEqual(title.value as? String, "Window")
+        XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        note.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         note.typeText("Step 2")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertEqual(note.value as? String, "Step 2")
         app.buttons["card.save"].tap()
         XCTAssertTrue(app.staticTexts["Window"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons["card.sample"].label, "The targets are shifted by one token.")
@@ -498,9 +505,73 @@ final class ReaderJourneyTests: XCTestCase {
     private func historyStart(_ app: XCUIApplication) -> XCUIElement {
         let history = app.scrollViews["chat.history"]
         let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "历史解答 1 ·")).firstMatch
-        for _ in 0..<5 where !app.buttons["chat.source"].isHittable { history.swipeDown(velocity: .fast) }
+        let source = app.buttons["chat.source"]
+        // 只露出页码下缘时系统也可能报告可点。再下拉一次，确认来源已停在顶部。
+        for _ in 0..<5 where !source.isHittable { history.swipeDown(velocity: .fast) }
+        history.swipeDown()
+        XCTAssertTrue(history.frame.contains(app.buttons["chat.quote"].frame))
+        XCTAssertTrue(history.frame.contains(source.frame))
         XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 4))
         return first
+    }
+
+    private func assertFirstAnswerReadable(_ first: XCUIElement, in app: XCUIApplication) {
+        let excerpt = app.buttons["chat.excerpt"]
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        let history = app.scrollViews["chat.history"].frame
+        let answer = first.frame
+        XCTAssertFalse(answer.isEmpty)
+        XCTAssertTrue(history.contains(answer), "输入时第一条回答 \(answer) 超出消息区 \(history)")
+        XCTAssertTrue(first.isHittable)
+        let source = app.buttons["chat.source"]
+        XCTAssertTrue(source.isHittable)
+        for button in [excerpt, source] {
+            let frame = button.frame
+            XCTAssertTrue(history.contains(frame))
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+            XCTAssertLessThanOrEqual(frame.maxY, answer.minY)
+        }
+        XCTAssertFalse(excerpt.frame.intersects(source.frame))
+    }
+
+    func testCompactExcerptExpandsInPlaceAndPageReturnsToSource() {
+        let app = longConversation()
+        let first = historyStart(app)
+        let original = app.staticTexts["The targets are shifted by one token."].firstMatch
+        let point = original.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.05, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -170)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+        let before = original.frame.midY
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        capture("excerpt-focused")
+        assertFirstAnswerReadable(first, in: app)
+        let excerpt = app.buttons["chat.excerpt"]
+        let full = app.buttons["chat.quote"]
+        excerpt.tap()
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        XCTAssertTrue(full.label.contains("The targets are shifted by one token."))
+        XCTAssertTrue(keyboard.exists)
+        capture("excerpt-open")
+        excerpt.tap()
+        XCTAssertTrue(full.waitForNonExistence(timeout: 4))
+        assertFirstAnswerReadable(first, in: app)
+        // 直接继续写，不重新点输入框。
+        app.typeText("2")
+        XCTAssertEqual(draft.value as? String, "2")
+        // 真机注入字符时系统会短暂切换键盘。确认点到的是单行摘录里的页码。
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        let page = app.buttons["chat.source"]
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "回到第 1 页原文", timeout: 4))
+        page.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        XCTAssertFalse(excerpt.exists)
+        XCTAssertEqual(draft.value as? String, "2")
+        XCTAssertGreaterThan(abs(original.frame.midY - before), 10)
     }
 
     private func assertReplyButtonClearOfHistory(_ app: XCUIApplication) {
@@ -533,12 +604,22 @@ final class ReaderJourneyTests: XCTestCase {
         assertReplyButtonClearOfHistory(app)
         XCTAssertEqual(first.frame.minY, y, accuracy: 3)
         XCTAssertTrue(app.buttons["chat.back"].isHittable)
-        XCTAssertTrue(app.buttons["chat.actions"].isHittable)
+        XCTAssertFalse(app.buttons["cards.close"].exists, "对话下方的收起卡片按钮不应拦截菜单")
+        let actions = app.buttons["chat.actions"]
+        XCTAssertTrue(actions.wait(for: \.isHittable, toEqual: true, timeout: 4))
         capture("history-narrow-reply")
+        actions.tap()
+        let edit = app.buttons["编辑卡片"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)).tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(badge.isHittable)
         badge.tap()
         XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
         let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
         XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        app.buttons["chat.back"].tap()
+        XCTAssertTrue(app.buttons["cards.close"].wait(for: \.isHittable, toEqual: true, timeout: 4))
     }
 
     func testReadingHistoryDoesNotJumpOnReplyOrFocusAndBadgeReturnsToLatest() {
@@ -564,6 +645,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(badge.frame.maxY, draft.frame.minY)
         XCTAssertTrue(app.buttons["chat.source"].isHittable)
         capture("history-with-draft")
+        assertFirstAnswerReadable(first, in: app)
         assertReplyButtonClearOfHistory(app)
         badge.tap()
         XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
@@ -583,12 +665,20 @@ final class ReaderJourneyTests: XCTestCase {
         let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
         XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertFalse(app.buttons["chat.newReply"].exists)
-        _ = historyStart(app)
+        let first = historyStart(app)
         let draft = app.textFields["chat.draft"]
         draft.tap()
-        draft.typeText("步长是 2 呢？")
-        XCTAssertTrue(app.buttons["chat.source"].isHittable)
-        app.buttons["chat.send"].tap()
+        let text = "步长是 2 呢？"
+        draft.typeText(text)
+        let send = app.buttons["chat.send"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        assertFirstAnswerReadable(first, in: app)
+        XCTAssertEqual(draft.value as? String, text)
+        XCTAssertTrue(send.isEnabled && send.isHittable)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
+        send.tap()
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 4))
         let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "窗口向前移动两个位置")).firstMatch
         XCTAssertTrue(newest.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(app.buttons["chat.newReply"].exists)
@@ -596,13 +686,14 @@ final class ReaderJourneyTests: XCTestCase {
 
     func testNewReplyWhileTypingKeepsKeyboardAndReadingPosition() {
         let app = longConversation()
-        _ = historyStart(app)
+        let first = historyStart(app)
         let draft = app.textFields["chat.draft"]
         draft.tap()
         draft.typeText("stride 2")
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
         XCTAssertEqual(draft.value as? String, "stride 2")
+        assertFirstAnswerReadable(first, in: app)
         let source = app.buttons["chat.source"]
         XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 4))
         let y = source.frame.minY
@@ -614,6 +705,7 @@ final class ReaderJourneyTests: XCTestCase {
         // 不再次点输入框，直接给当前焦点输入，防止漏掉收到回复时丢失焦点的回归。
         app.typeText("0")
         XCTAssertEqual(draft.value as? String, "stride 20")
+        assertFirstAnswerReadable(first, in: app)
         XCTAssertTrue(app.buttons["chat.newReply"].isHittable)
         capture("history-reply-while-typing")
     }

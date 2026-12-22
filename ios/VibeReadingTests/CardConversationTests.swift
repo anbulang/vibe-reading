@@ -31,6 +31,58 @@ final class CardConversationTests: XCTestCase {
     let bot = ControlledExplanations()
     var books: URL { root.appending(path: "Books") }
 
+    func testExcerptCompactsOnlyWhenTypingInShortHistoryAndResetsWithSpace() {
+        var layout = ConversationExcerptLayout()
+        let short = ConversationExcerptLayout.Space(height: 167.5, offset: 0)
+        let tall = ConversationExcerptLayout.Space(height: 589.5, offset: 0)
+        layout.update(short, editing: false)
+        XCTAssertFalse(layout.compact)
+        layout.update(tall, editing: true)
+        XCTAssertFalse(layout.compact, "有足够高度时，仅获得焦点不应折叠")
+        layout.update(short, editing: true)
+        XCTAssertTrue(layout.compact)
+        layout.showDetails = true
+        layout.update(.init(height: 120, offset: 0), editing: true)
+        XCTAssertTrue(layout.showDetails, "输入换行不应关闭主动展开的内容")
+        layout.update(tall, editing: true)
+        XCTAssertFalse(layout.compact)
+        layout.update(short, editing: true)
+        XCTAssertFalse(layout.showDetails)
+        layout.update(short, editing: false)
+        XCTAssertFalse(layout.compact)
+    }
+
+    func testExcerptDoesNotResizeAboveMessagesWhileReadingHistory() {
+        var layout = ConversationExcerptLayout()
+        layout.update(.init(height: 167.5, offset: 420), editing: true)
+        XCTAssertFalse(layout.compact, "历史上方的内容变矮会改变阅读位置")
+        layout.update(.init(height: 167.5, offset: -2), editing: true)
+        XCTAssertTrue(layout.compact)
+        layout.update(.init(height: 589.5, offset: 420), editing: false)
+        XCTAssertTrue(layout.compact, "收键盘时也要避免上方内容变高")
+        layout.update(.init(height: 589.5, offset: 0), editing: false)
+        XCTAssertFalse(layout.compact)
+    }
+
+    func testExcerptBarLeavesRoomForAnAnswerWithLongQuoteAndLargeText() throws {
+        var cards = ChapterCards()
+        var anchor = CardSample.anchor(at: 10, page: 1086, text: String(repeating: "长选段跨行\n", count: 70))
+        anchor.needsReview = true
+        let id = cards.upsert(anchor, action: .mark(.yellow))
+        let card = try XCTUnwrap(cards[id])
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
+            for open in [false, true] {
+                let bar = ConversationExcerptBar(card: card, expanded: open, toggle: {}, locate: {})
+                    .dynamicTypeSize(size)
+                // 320 点侧栏减去消息区两侧各 20 点。高度不设限，避免测量时强制压扁。
+                let actual = UIHostingController(rootView: bar).sizeThatFits(in: .init(width: 280, height: 1600))
+                XCTAssertLessThanOrEqual(actual.width, 280)
+                XCTAssertGreaterThanOrEqual(actual.height, 44)
+                XCTAssertLessThanOrEqual(actual.height + 18 + 77, 167.5, "一行摘要应为原样书回答留出空间")
+            }
+        }
+    }
+
     func testNewReplyHeaderFitsNarrowSidebarWithoutMovingHistoryAtLargestText() throws {
         let session = ReaderSession(root: books)
         let id = session.record.cards.upsert(CardSample.anchor(), action: .mark(.yellow))
