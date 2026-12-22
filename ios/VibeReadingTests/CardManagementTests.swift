@@ -24,6 +24,24 @@ final class CardManagementTests: XCTestCase {
         await session.flush()
     }
 
+    func testClearingLastNoteOnUnmarkedCardStillOffersWholeCardDeletion() async throws {
+        let session = ReaderSession(root: books)
+        let id = try await setupCard(in: session)
+        XCTAssertEqual(session.record.cards[id]?.menuState.deleteTitle, "删除标记")
+        session.editCard(id, title: "", note: "待核对")
+        session.removeHighlight(id)
+        session.editCard(id, title: "", note: "")
+        let card = try XCTUnwrap(session.record.cards[id])
+        XCTAssertNil(card.displayHighlight)
+        XCTAssertFalse(card.hasDetails)
+        XCTAssertEqual(card.menuState.deleteTitle, "删除整卡")
+        session.deleteCard(id)
+        XCTAssertNil(session.record.cards[id])
+        session.undoRemoval()
+        XCTAssertEqual(session.record.cards[id], card)
+        await session.flush()
+    }
+
     func testUnmarkKeepsPersonalTextEvenWithoutConversationOrInk() throws {
         for field in ["customTitle", "note"] {
             var cards = ChapterCards()

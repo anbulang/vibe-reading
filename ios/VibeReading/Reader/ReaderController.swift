@@ -123,6 +123,11 @@ final class ReaderController: UIViewController {
         observePosition()
     }
 
+    func isVisible(_ page: PageKey) -> Bool {
+        guard page.bookID == bookID, let doc = pdf.document else { return false }
+        return pdf.visiblePages.contains { doc.index(for: $0) == page.index }
+    }
+
     private func observePosition() {
         selection.checkViewport()
         if pendingLayout && session.tools.activity != .drawing {
@@ -134,9 +139,10 @@ final class ReaderController: UIViewController {
               let doc = pdf.document, bookID == session.book?.id else { return }
         pageChanged()
         // 从两章交界滚回原页，当前页可能始终没变，PDFKit 不会再发翻页通知。
+        // 跨页保存时正文停在圈选页，目标卡的原文可以远在屏幕之外。
         if let id = session.focusedCardID, let card = session.record.cards[id],
            session.chapter?.pages.contains(card.source.page.index) == false,
-           !pdf.visiblePages.contains(where: { doc.index(for: $0) == card.source.page.index }) {
+           !isVisible(session.focusOrigin.lassoPage ?? card.source.page) {
             session.focus(on: nil)
         }
         let top = CGPoint(x:pdf.bounds.midX, y:pdf.bounds.minY)
@@ -188,19 +194,19 @@ final class ReaderController: UIViewController {
         guard session.canNavigate, let card = session.record.cards[id],
               card.source.page.bookID == bookID, pdf.document?.page(at: card.source.page.index) != nil else { return }
         if collapseSidebar { session.showsSidebar = false }
-        go(to: card.source, flash: card.displayHighlight == nil)
-        session.focus(on: id)
+        let reliable = go(to: card.source, flash: card.displayHighlight == nil)
+        session.focus(on: id, origin: reliable ? .cardSource(AttachmentTarget(card)) : .reading)
         overlays.updateTools()
     }
 
-    func go(to source: CardSource, flash: Bool = true) {
+    @discardableResult
+    func go(to source: CardSource, flash: Bool = true) -> Bool {
         let key = source.page
         guard bookID == key.bookID, let target = pdf.document?.page(at: key.index),
-              session.canNavigate else { return }
+              session.canNavigate else { return false }
         selection.cancel()
-        if let text = source.text, text.needsReview || !text.matches(target) {
-            session.notice("请核对原文")
-        }
+        let reliable = source.text.map { !$0.needsReview && $0.matches(target) } ?? true
+        if !reliable { session.notice("请核对原文") }
         viewport = nil
         let rect = source.region
         let box = target.bounds(for: .cropBox)
@@ -210,11 +216,13 @@ final class ReaderController: UIViewController {
         pdf.go(to: PDFDestination(page: target, at: CGPoint(x: max(box.minX, min(top.x, box.maxX)),
                                                            y: max(box.minY, min(top.y, box.maxY)))))
         session.page = key.index
-        guard flash else { return }
-        Task { @MainActor [weak self] in
-            await Task.yield()
-            self?.overlays.flash(source)
+        if flash {
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                self?.overlays.flash(source)
+            }
         }
+        return reliable
     }
 
     func adjustSelection(for id: UUID, collapseSidebar: Bool) {

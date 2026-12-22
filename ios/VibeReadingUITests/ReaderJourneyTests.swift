@@ -6,7 +6,7 @@ final class ReaderJourneyTests: XCTestCase {
 
     private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-vr-fixture", mode, "-AppleLanguages", "(zh-Hans)"] + extra
+        app.launchArguments = ["-vr-fixture", mode, "-vr-automation", "-AppleLanguages", "(zh-Hans)"] + extra
         app.launch()
         return app
     }
@@ -115,6 +115,7 @@ final class ReaderJourneyTests: XCTestCase {
         excerpt.press(forDuration: 0.65)
         let delete = app.buttons["selection.delete"]
         XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(delete.label, "删除标记")
         XCTAssertTrue(app.buttons["card.sample"].isHittable)
         XCTAssertGreaterThan(close.frame.minY, excerpt.frame.maxY)
         XCTAssertLessThan(delete.frame.maxY, close.frame.minY)
@@ -135,7 +136,9 @@ final class ReaderJourneyTests: XCTestCase {
         excerpt.press(forDuration: 0.65)
         let delete = app.buttons["selection.delete"]
         XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertEqual(delete.label, "删除整卡")
         XCTAssertEqual(app.buttons["selection.mark"].value as? String, "极光紫")
+        XCTAssertEqual(app.buttons["selection.explain"].label, "继续对话")
         XCTAssertTrue(app.buttons["selection.explain"].isHittable)
         delete.tap()
         let undo = app.buttons["card.undo"]
@@ -190,13 +193,20 @@ final class ReaderJourneyTests: XCTestCase {
         title.tap()
         title.typeText("Window")
         let note = app.textViews["card.note"]
-        note.tap()
+        // 自动键入标题时系统会切换输入法，等编辑页就位后点备注框内部。
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertEqual(title.value as? String, "Window")
+        XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        note.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         note.typeText("Step 2")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertEqual(note.value as? String, "Step 2")
         app.buttons["card.save"].tap()
         XCTAssertTrue(app.staticTexts["Window"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons["card.sample"].label, "The targets are shifted by one token.")
         actions.tap()
-        app.buttons["取消标记"].tap()
+        app.buttons["仅去掉高亮"].tap()
         XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["reader.saved"].waitForExistence(timeout: 5))
         app.terminate()
@@ -218,7 +228,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
         let text = reply.label
         app.buttons["chat.actions"].tap()
-        app.buttons["删除卡片"].tap()
+        app.buttons["删除整卡"].tap()
         let undo = app.buttons["card.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["还没有卡片"].exists)
@@ -243,8 +253,12 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 4))
         title.tap()
         title.typeText("Discard")
+        // 键盘弹出时编辑面板会上移。等表单确认改动并完成布局后，只点一次取消。
+        XCTAssertTrue(app.buttons["card.save"].wait(for: \.isEnabled, toEqual: true, timeout: 4))
         XCTAssertEqual(title.value as? String, "Discard")
-        app.buttons["card.cancel"].tap()
+        let cancel = app.buttons["card.cancel"]
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        cancel.tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["Discard"].exists)
         menu.tap()
@@ -267,7 +281,7 @@ final class ReaderJourneyTests: XCTestCase {
         app.buttons["card.open"].tap()
         XCTAssertTrue(app.staticTexts["chat.reply"].firstMatch.waitForExistence(timeout: 4))
         app.buttons["chat.actions"].tap()
-        app.buttons["取消标记"].tap()
+        app.buttons["仅去掉高亮"].tap()
         app.buttons["chat.back"].tap()
         let menu = app.buttons["card.actions"]
         XCTAssertTrue(menu.waitForExistence(timeout: 4))
@@ -280,7 +294,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertEqual(mark.value as? String, "极光紫")
         XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
         menu.tap()
-        app.buttons["删除卡片"].tap()
+        app.buttons["删除整卡"].tap()
         XCTAssertTrue(mark.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.buttons["card.undo"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["还没有卡片"].exists)
@@ -338,6 +352,9 @@ final class ReaderJourneyTests: XCTestCase {
         body.press(forDuration: 0.65)
         let mark = app.buttons["selection.mark"]
         let explain = app.buttons["selection.explain"]
+        let saved = app.staticTexts["reader.notice"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 3))
+        XCTAssertEqual(saved.label, "已存入本章卡片")
         XCTAssertTrue(mark.waitForExistence(timeout: 3))
         XCTAssertTrue(mark.isHittable)
         XCTAssertEqual(mark.label, "标记")
@@ -349,13 +366,14 @@ final class ReaderJourneyTests: XCTestCase {
         explain.tap()
         let reply = app.staticTexts["chat.reply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 4))
-        XCTAssertEqual(reply.label, "此选段暂无模拟解释")
+        XCTAssertEqual(reply.label, "本段暂无示例，标记已保留")
         app.buttons["chat.back"].tap()
         XCTAssertTrue(actions.element(boundBy: 1).waitForExistence(timeout: 4))
         XCTAssertEqual(actions.count, 2)
         body.tap()
         XCTAssertTrue(mark.waitForExistence(timeout: 3))
         XCTAssertEqual(mark.value as? String, "黄色")
+        XCTAssertEqual(explain.label, "继续对话")
         XCTAssertFalse(app.images["card.explained"].exists)
     }
 
@@ -472,6 +490,267 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(mark.waitForExistence(timeout: 3))
         XCTAssertEqual(mark.value as? String, "极光紫")
         XCTAssertTrue(app.images["card.explained"].exists)
+    }
+
+    private func longConversation(orientation: UIDeviceOrientation = .landscapeLeft) -> XCUIApplication {
+        XCUIDevice.shared.orientation = orientation
+        let app = launch("fresh", extra: ["-vr-chat-history"])
+        let open = app.buttons["card.open"]
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        open.tap()
+        XCTAssertTrue(app.buttons["sample.reply"].wait(for: \.isHittable, toEqual: true, timeout: 4))
+        return app
+    }
+
+    private func historyStart(_ app: XCUIApplication) -> XCUIElement {
+        let history = app.scrollViews["chat.history"]
+        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "历史解答 1 ·")).firstMatch
+        let source = app.buttons["chat.source"]
+        // 只露出页码下缘时系统也可能报告可点。再下拉一次，确认来源已停在顶部。
+        for _ in 0..<5 where !source.isHittable { history.swipeDown(velocity: .fast) }
+        history.swipeDown()
+        XCTAssertTrue(history.frame.contains(app.buttons["chat.quote"].frame))
+        XCTAssertTrue(history.frame.contains(source.frame))
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        return first
+    }
+
+    private func assertFirstAnswerReadable(_ first: XCUIElement, in app: XCUIApplication) {
+        let excerpt = app.buttons["chat.excerpt"]
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        let history = app.scrollViews["chat.history"].frame
+        let answer = first.frame
+        XCTAssertFalse(answer.isEmpty)
+        XCTAssertTrue(history.contains(answer), "输入时第一条回答 \(answer) 超出消息区 \(history)")
+        XCTAssertTrue(first.isHittable)
+        let source = app.buttons["chat.source"]
+        XCTAssertTrue(source.isHittable)
+        for button in [excerpt, source] {
+            let frame = button.frame
+            XCTAssertTrue(history.contains(frame))
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+            XCTAssertLessThanOrEqual(frame.maxY, answer.minY)
+        }
+        XCTAssertFalse(excerpt.frame.intersects(source.frame))
+    }
+
+    func testCompactExcerptExpandsInPlaceAndPageReturnsToSource() {
+        let app = longConversation()
+        let first = historyStart(app)
+        let original = app.staticTexts["The targets are shifted by one token."].firstMatch
+        let point = original.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.05, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -170)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+        let before = original.frame.midY
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        capture("excerpt-focused")
+        assertFirstAnswerReadable(first, in: app)
+        let excerpt = app.buttons["chat.excerpt"]
+        let full = app.buttons["chat.quote"]
+        excerpt.tap()
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        XCTAssertTrue(full.label.contains("The targets are shifted by one token."))
+        XCTAssertTrue(keyboard.exists)
+        capture("excerpt-open")
+        excerpt.tap()
+        XCTAssertTrue(full.waitForNonExistence(timeout: 4))
+        assertFirstAnswerReadable(first, in: app)
+        // 直接继续写，不重新点输入框。
+        app.typeText("2")
+        XCTAssertEqual(draft.value as? String, "2")
+        // 真机注入字符时系统会短暂切换键盘。确认点到的是单行摘录里的页码。
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertTrue(excerpt.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        let page = app.buttons["chat.source"]
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "回到第 1 页原文", timeout: 4))
+        page.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        XCTAssertFalse(excerpt.exists)
+        XCTAssertEqual(draft.value as? String, "2")
+        XCTAssertGreaterThan(abs(original.frame.midY - before), 10)
+    }
+
+    private func assertReplyButtonClearOfHistory(_ app: XCUIApplication) {
+        let badge = app.buttons["chat.newReply"]
+        let history = app.scrollViews["chat.history"]
+        XCTAssertTrue(badge.isHittable)
+        XCTAssertTrue(history.exists)
+        let button = badge.frame
+        let viewport = history.frame
+        XCTAssertFalse(viewport.isEmpty)
+        XCTAssertFalse(viewport.intersects(button), "新回复按钮 \(button) 遮挡了消息区 \(viewport)")
+        XCTAssertLessThanOrEqual(button.maxY, viewport.minY)
+        let sidebar = CGRect(x: viewport.minX, y: app.frame.minY, width: viewport.width, height: app.frame.height)
+        XCTAssertTrue(sidebar.contains(button))
+        XCTAssertGreaterThanOrEqual(min(button.width, button.height), 44)
+        for item in [app.buttons["chat.back"], app.staticTexts["chat.local"], app.buttons["chat.actions"]] {
+            XCTAssertTrue(item.exists)
+            XCTAssertTrue(sidebar.contains(item.frame))
+            XCTAssertFalse(button.intersects(item.frame))
+        }
+    }
+
+    func testNewReplyLeavesNarrowSidebarHistoryAndControlsVisible() {
+        let app = longConversation(orientation: .portrait)
+        let first = historyStart(app)
+        let y = first.frame.minY
+        app.buttons["sample.reply"].tap()
+        let badge = app.buttons["chat.newReply"]
+        XCTAssertTrue(badge.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        assertReplyButtonClearOfHistory(app)
+        XCTAssertEqual(first.frame.minY, y, accuracy: 3)
+        XCTAssertTrue(app.buttons["chat.back"].isHittable)
+        XCTAssertFalse(app.buttons["cards.close"].exists, "对话下方的收起卡片按钮不应拦截菜单")
+        let actions = app.buttons["chat.actions"]
+        XCTAssertTrue(actions.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        capture("history-narrow-reply")
+        actions.tap()
+        let edit = app.buttons["编辑卡片"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)).tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(badge.isHittable)
+        badge.tap()
+        XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        app.buttons["chat.back"].tap()
+        XCTAssertTrue(app.buttons["cards.close"].wait(for: \.isHittable, toEqual: true, timeout: 4))
+    }
+
+    func testReadingHistoryDoesNotJumpOnReplyOrFocusAndBadgeReturnsToLatest() {
+        let app = longConversation()
+        let first = historyStart(app)
+        let y = first.frame.minY
+        app.buttons["sample.reply"].tap()
+        let badge = app.buttons["chat.newReply"]
+        XCTAssertTrue(badge.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(first.frame.minY, y, accuracy: 3)
+        capture("history-new-reply")
+        assertReplyButtonClearOfHistory(app)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("draft")
+        // 等键盘与候选栏就位，再核对顶栏、消息区和输入栏的实际边界。
+        XCTAssertTrue(app.buttons["chat.send"].wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        XCTAssertEqual(draft.value as? String, "draft")
+        XCTAssertTrue(badge.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertLessThanOrEqual(draft.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        XCTAssertLessThanOrEqual(badge.frame.maxY, draft.frame.minY)
+        XCTAssertTrue(app.buttons["chat.source"].isHittable)
+        capture("history-with-draft")
+        assertFirstAnswerReadable(first, in: app)
+        assertReplyButtonClearOfHistory(app)
+        badge.tap()
+        XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertFalse(badge.exists)
+        XCTAssertEqual(draft.value as? String, "draft")
+        app.buttons["chat.back"].tap()
+        XCTAssertTrue(app.staticTexts["有草稿"].exists || app.buttons["card.open"].label.contains("有草稿"))
+    }
+
+    func testHistoryFollowsAtEndAndOwnSendReturnsToLatest() {
+        let app = longConversation()
+        let lastQuestion = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "问题 14 ·")).firstMatch
+        XCTAssertTrue(lastQuestion.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        app.buttons["sample.reply"].tap()
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertFalse(app.buttons["chat.newReply"].exists)
+        let first = historyStart(app)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        let text = "步长是 2 呢？"
+        draft.typeText(text)
+        let send = app.buttons["chat.send"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        assertFirstAnswerReadable(first, in: app)
+        XCTAssertEqual(draft.value as? String, text)
+        XCTAssertTrue(send.isEnabled && send.isHittable)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
+        send.tap()
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 4))
+        let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "窗口向前移动两个位置")).firstMatch
+        XCTAssertTrue(newest.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["chat.newReply"].exists)
+    }
+
+    func testNewReplyWhileTypingKeepsKeyboardAndReadingPosition() {
+        let app = longConversation()
+        let first = historyStart(app)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("stride 2")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertEqual(draft.value as? String, "stride 2")
+        assertFirstAnswerReadable(first, in: app)
+        let source = app.buttons["chat.source"]
+        XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        let y = source.frame.minY
+        app.buttons["sample.reply"].tap()
+        XCTAssertTrue(app.buttons["chat.newReply"].wait(for: \.isHittable, toEqual: true, timeout: 4))
+        assertReplyButtonClearOfHistory(app)
+        XCTAssertEqual(source.frame.minY, y, accuracy: 3)
+        XCTAssertTrue(keyboard.exists)
+        // 不再次点输入框，直接给当前焦点输入，防止漏掉收到回复时丢失焦点的回归。
+        app.typeText("0")
+        XCTAssertEqual(draft.value as? String, "stride 20")
+        assertFirstAnswerReadable(first, in: app)
+        XCTAssertTrue(app.buttons["chat.newReply"].isHittable)
+        capture("history-reply-while-typing")
+    }
+
+    func testLassoCopiesOnceToLocatedCardAndOffersAnotherTarget() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-loop"])
+        let card = app.buttons["card.sample"]
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        card.tap()
+        app.buttons["mode.write"].tap()
+        let lasso = app.buttons["ink.lasso"]
+        XCTAssertTrue(lasso.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        lasso.tap()
+        let quick = app.buttons["attachment.quickCopy"]
+        XCTAssertTrue(quick.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(app.staticTexts["已选 2 笔"].exists)
+        XCTAssertTrue(quick.label.hasPrefix("复制到第 1 页 · The targets"))
+        XCTAssertTrue(app.buttons["换一张"].isHittable)
+        XCTAssertEqual(app.buttons["attachment.save"].label, "生成卡片")
+        XCTAssertTrue(app.buttons["attachment.save"].isHittable)
+        capture("quick-copy")
+        quick.tap()
+        XCTAssertTrue(quick.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        let attachments = app.buttons.matching(identifier: "attachment.actions")
+        XCTAssertTrue(attachments.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertEqual(attachments.count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
+        XCTAssertFalse(lasso.isSelected)
+        lasso.tap()
+        let choose = app.buttons["加入已有卡片"]
+        XCTAssertTrue(choose.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertFalse(quick.exists)
+        choose.tap()
+        app.buttons["attachment.target"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["第 1 页 · The targets are shifted by one token."].exists)
+        XCTAssertEqual(app.buttons["attachment.save"].label, "复制到这张卡")
+        app.buttons["attachment.compare"].firstMatch.tap()
+        XCTAssertEqual(app.buttons["attachment.save"].label, "替换这份手写")
+        XCTAssertTrue(app.staticTexts["原附件"].exists)
+        XCTAssertTrue(app.staticTexts["本次圈选"].exists)
+        app.buttons["取消"].tap()
+        XCTAssertTrue(choose.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(attachments.count, 1)
     }
 
     func testInkChoicesAppearUnderThePenButton() {

@@ -5,6 +5,19 @@ import PencilKit
 
 @MainActor
 final class ReaderJourneyTests: XCTestCase {
+    func testAutomationResumesItsOwnSampleWithoutChangingManualReadingCopy() throws {
+        let suite = "vr.test." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manual = try XCTUnwrap(DebugFixture.open(arguments: ["-vr-fixture", "fresh"], defaults: defaults))
+        let auto = try XCTUnwrap(DebugFixture.open(arguments: ["-vr-fixture", "fresh", "-vr-automation"], defaults: defaults))
+        XCTAssertNotEqual(manual.root, auto.root)
+        XCTAssertEqual(DebugFixture.open(arguments: ["-vr-fixture", "resume"], defaults: defaults)?.root, manual.root)
+        XCTAssertEqual(DebugFixture.open(arguments: ["-vr-fixture", "resume", "-vr-automation"], defaults: defaults)?.root,
+                       auto.root)
+        XCTAssertNil(DebugFixture.open(arguments: ["-vr-automation"], defaults: defaults))
+    }
+
     func testAppTargetsOneIPadReadingWindow() throws {
         let info = try XCTUnwrap(Bundle.main.infoDictionary)
         XCTAssertEqual(info["UIDeviceFamily"] as? [Int], [2])

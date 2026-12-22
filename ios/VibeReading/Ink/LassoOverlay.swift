@@ -91,8 +91,10 @@ final class LassoOverlay: UIView {
                 session.attachmentAnchor = convert(outline.boundingBoxOfPath, to: pdf).intersection(pdf.bounds)
             }
             session.finishLoop(drawing: drawing, polygon: loop, page: owner.key, geometry: geometry)
-            if let copy = session.attachmentPreview { highlight(copy, in: owner) }
-            self.drawing = nil
+            if let copy = session.attachmentPreview {
+                highlight(copy, in: owner)
+                self.drawing = nil
+            } else { clear() }
         case .cancelled: abandonStroke()
         }
     }

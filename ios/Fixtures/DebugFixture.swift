@@ -1,11 +1,20 @@
 #if DEBUG
 import PDFKit
+import PencilKit
 
 /// 只有带显式参数的调试进程才会走这里。每次 fresh 都新建独立目录，绝不重置用户书库。
 @MainActor
 struct DebugFixture {
     let root: URL
     let fresh: Bool
+    var hasDelayedReply: Bool { fresh && ProcessInfo.processInfo.arguments.contains("-vr-chat-history") }
+
+    func deliverReply(_ session: ReaderSession, card: ReadingCard) {
+        guard hasDelayedReply, session.library.root == root, let id = card.conversation.pendingID else { return }
+        let request = ExplanationRequest(bookID: card.source.page.bookID, cardID: card.id, requestID: id,
+                                         quote: card.source.title, question: card.conversation.messages.last?.text)
+        session.receive(request, reply: "刚收到的章节说明。这个例子中，每一次都向前移动一个词元。")
+    }
 
     // 连续快速滑动会把原来的文字送出视口。只在自制等高页上用阅读位置核对跨页位移。
     static func scrollMarker(_ session: ReaderSession) -> String {
@@ -15,18 +24,39 @@ struct DebugFixture {
         return "sample.scroll.\(Int(distance.rounded()))"
     }
 
-    static let current: DebugFixture? = {
-        let args = ProcessInfo.processInfo.arguments
+    static let current = open(arguments: ProcessInfo.processInfo.arguments, defaults: .standard)
+
+    static func open(arguments args: [String], defaults: UserDefaults) -> DebugFixture? {
         guard let index = args.firstIndex(of: "-vr-fixture"), args.indices.contains(index + 1) else { return nil }
         let mode = args[index + 1]
         guard mode == "fresh" || mode == "resume" else { return nil }
-        let key = "vr.fixture.currentID"
-        let recent = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:))
+        // 自动化频繁新建和重开样书，不能覆盖机主实笔走查的上次打开记录。
+        let key = args.contains("-vr-automation") ? "vr.fixture.automationID" : "vr.fixture.currentID"
+        let recent = defaults.string(forKey: key).flatMap(UUID.init(uuidString:))
         let id = mode == "fresh" ? UUID() : (recent ?? UUID())
-        if mode == "fresh" { UserDefaults.standard.set(id.uuidString, forKey: key) }
+        if mode == "fresh" { defaults.set(id.uuidString, forKey: key) }
         let root = URL.cachesDirectory.appending(path: "ReaderJourney/\(id.uuidString)/Books", directoryHint: .isDirectory)
         return DebugFixture(root: root, fresh: mode == "fresh")
-    }()
+    }
+
+    /// 仅在独立样书的显式测试中合成两笔和圈线，后续走正常的预览和保存界面。
+    func sampleLoop(_ session: ReaderSession) {
+        guard fresh, session.library.root == root, ProcessInfo.processInfo.arguments.contains("-vr-loop"),
+              let book = session.book, session.tools.current == .lasso else { return }
+        let strokes = [36.0, 68.0].map { y in
+            let points = [32.0, 52.0, 74.0].enumerated().map { index, x in
+                PKStrokePoint(location: CGPoint(x: x, y: y + Double(index) * 4), timeOffset: Double(index) / 30,
+                              size: .init(width: 3, height: 3), opacity: 1, force: 0.5, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: .init(.pen, color: .systemBlue), path: .init(controlPoints: points, creationDate: .now))
+        }
+        session.attachmentAnchor = CGRect(x: 160, y: 200, width: 90, height: 90)
+        session.finishLoop(drawing: PKDrawing(strokes: strokes),
+                           polygon: [.zero, CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 100), CGPoint(x: 0, y: 100)],
+                           page: PageKey(bookID: book.id, index: session.page),
+                           geometry: PageGeometry(canvasToPage: .identity, crop: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                                  rotation: 0))
+    }
 
     func prepare(_ session: ReaderSession) async {
         guard session.book == nil, session.library.root == root else { return }
@@ -42,7 +72,19 @@ struct DebugFixture {
                 throw LibraryError.damaged
             }
             session.showsSidebar = true
-            session.apply(.mark(.yellow), to: anchor)
+            // 预置卡来自样书，首次保存提示留给测试里的真实选文。
+            let id = session.record.cards.upsert(anchor, action: .mark(.yellow))
+            if hasDelayedReply {
+                session.record.cards.update(id) { card in
+                    for n in 1...14 {
+                        card.conversation.append(.assistant, text: "历史解答 \(n) · 每个位置都要预测下一个词元。", quote: anchor.quote)
+                        card.conversation.append(.reader, text: "问题 \(n) · 下一行怎么变化？", quote: anchor.quote)
+                    }
+                    card.conversation.pendingID = UUID()
+                    card.conversation.pendingQuote = anchor.quote
+                }
+            }
+            session.changed(immediate: true)
             if ProcessInfo.processInfo.arguments.contains("-vr-prior-highlights"),
                let original = session.chapterItems.first {
                 // 首卡在原列表顶部。随后在章首和章末加入长短不一的真实选段，原首卡不再位于零偏移。

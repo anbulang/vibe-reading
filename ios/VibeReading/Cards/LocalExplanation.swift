@@ -12,6 +12,17 @@ protocol ExplanationProviding: Sendable {
     func reply(to request: ExplanationRequest) async throws -> String
 }
 
+extension ReadingCard {
+    /// 仅在展示本地占位消息时补充当前标记状态，不改动原始会话。
+    func displayText(for message: CardConversation.Message, saveFailed: Bool) -> String {
+        guard message.role == .assistant, message.text == LocalExplanation.missingExcerpt else { return message.text }
+        guard source.text != nil else { return "这份手写暂无示例" }
+        if saveFailed { return "本段暂无示例，修改尚未保存" }
+        if displayHighlight != nil { return "本段暂无示例，标记已保留" }
+        return highlightPreference == .removed ? "本段暂无示例，高亮已去掉" : "本段暂无示例，未添加高亮"
+    }
+}
+
 struct LocalExplanation: ExplanationProviding {
     static let missingExcerpt = "此选段暂无模拟解释"
     static let missingAnswer = "这个问题暂无模拟解答"

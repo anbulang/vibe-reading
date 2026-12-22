@@ -34,16 +34,19 @@ struct CardList: View {
         let cards = session.chapterItems
         return VStack(spacing: 0) {
             HStack(spacing: 9) {
-                Text("本章卡片").font(.title3.bold())
-                Text("\(cards.count)").font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .foregroundStyle(.secondary).background(.quaternary, in: Capsule())
-                Spacer()
-                Button { session.showsSidebar = false } label: {
-                    Image(systemName: "xmark").font(.callout.bold()).frame(width: 44, height: 44)
+                // 保留列表的高度和滚动位置，避免透明的关闭按钮与对话菜单共用点按区域。
+                if session.activeCardID == nil {
+                    Text("本章卡片").font(.title3.bold())
+                    Text("\(cards.count)").font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .foregroundStyle(.secondary).background(.quaternary, in: Capsule())
+                    Spacer()
+                    Button { session.showsSidebar = false } label: {
+                        Image(systemName: "xmark").font(.callout.bold()).frame(width: 44, height: 44)
+                    }
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("收起卡片").accessibilityIdentifier("cards.close")
                 }
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("收起卡片").accessibilityIdentifier("cards.close")
             }
             .padding(.leading, 20).padding(.trailing, 8).frame(height: 64)
             if cards.isEmpty {
@@ -173,7 +176,7 @@ struct CardList: View {
             } label: {
                 HStack {
                     Image(systemName: card.chat == nil ? "sparkles" : "bubble.left.and.text.bubble.right")
-                    Text(card.chat == nil ? "解释" : "继续对话")
+                    Text(card.menuState.conversationTitle)
                     Spacer()
                     if !card.conversation.draft.isEmpty { Text("有草稿").foregroundStyle(.secondary) }
                     Image(systemName: "chevron.right").font(.caption)

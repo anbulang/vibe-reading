@@ -76,7 +76,7 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
         let available = canSelect
         if !available && temporary != nil { cancel() }
         if available, !menu.isHidden, token == nil, let card = selectedCard,
-           card.hasExplanation != menu.hasExplanation { showMenu() }
+           card.menuState != menu.state { showMenu() }
         for gesture in [pencil as UIGestureRecognizer, finger, tap] where gesture.isEnabled != available {
             gesture.isEnabled = available
         }
@@ -311,8 +311,8 @@ final class SelectionController: NSObject, UIGestureRecognizerDelegate {
             if marked { shade.marks = [] }
             reader.session.tools.activity = .idle
         }
-        menu.display(frames, color: card?.displayHighlight ?? markingColor, marked: marked,
-                     hasExplanation: card?.hasExplanation == true, sliding: sliding, deleteID: deleteID)
+        menu.display(frames, state: CardMenuState(card), fallback: markingColor,
+                     sliding: sliding, deleteID: deleteID)
         if temporary.needsReview && !sliding { reader.session.notice("请核对原文") }
     }
 
