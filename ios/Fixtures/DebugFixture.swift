@@ -57,8 +57,10 @@ struct DebugFixture {
             session.apply(.mark(.yellow), to: anchor)
             if ProcessInfo.processInfo.arguments.contains("-vr-prior-highlights"),
                let original = session.chapterItems.first {
-                // 首卡在原列表顶部。随后在章首和章末加入长短不一的真实选段，原首卡不再位于零偏移。
-                session.rememberList(top: original.id, offset: 0)
+                // 先保存首卡位置，再在前后插入长短不同的选段。另测首卡滚出 32 点的情形。
+                let inset = args.contains("-vr-inset-card")
+                session.rememberList(top: original.id, offset: inset ? 32 : 0)
+                if inset { session.focus(on: original.id) }
                 let selection = SelectionController()
                 for index in 0...1 {
                     guard let page = doc.page(at: index), let text = page.string as NSString? else { continue }
