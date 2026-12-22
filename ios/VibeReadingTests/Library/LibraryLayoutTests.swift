@@ -25,6 +25,18 @@ final class LibraryLayoutTests: XCTestCase {
         }
     }
 
+    func testListMovesMenusAwayFromTheScreenEdgeWithoutCrowdingNarrowWindows() {
+        for width: CGFloat in [575, 595, 920, 1194] {
+            let margin = LibraryLayout.list.sideMargin(available: width)
+            XCTAssertGreaterThanOrEqual(margin + LibraryLayout.listRowInset, 90)
+            XCTAssertGreaterThanOrEqual(width - margin * 2, 410)
+            XCTAssertEqual(LibraryLayout.grid.sideMargin(available: width), 20)
+        }
+        for width: CGFloat in [0, 320, 390, 450, .nan, .infinity] {
+            XCTAssertEqual(LibraryLayout.list.sideMargin(available: width), 20)
+        }
+    }
+
     func testGridAdaptsToTheAvailableWidthAndTextSize() {
         let grid = LibraryLayout.grid
         XCTAssertEqual(grid.columnCount(width: 500, minimum: 148), 3)

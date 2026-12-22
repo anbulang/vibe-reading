@@ -438,6 +438,15 @@ final class LibraryJourneyTests: XCTestCase {
         for layout in ["列表", "网格"] {
             switchTo(layout, in: app)
             let unavailable = row(app, "第二本样书", containing: "副本不可用")
+            if layout == "列表" {
+                let id = unavailable.identifier.replacingOccurrences(of: "library.book.", with: "library.actions.")
+                let actions = app.buttons[id]
+                capture("Pages-UnavailableList")
+                if app.frame.width >= 800 {
+                    XCTAssertGreaterThanOrEqual(app.frame.maxX - actions.frame.maxX, 90)
+                }
+                XCTAssertTrue(actions.isHittable)
+            }
             choose("重命名", on: unavailable, in: app)
             tap(app.buttons["library.rename.cancel"])
             tap(unavailable)
@@ -748,8 +757,8 @@ final class LibraryJourneyTests: XCTestCase {
         return app
     }
 
-    private func tap(_ button: XCUIElement) {
-        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    private func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 6), file: file, line: line)
         button.tap()
     }
 

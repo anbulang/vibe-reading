@@ -169,6 +169,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 4))
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertLessThan(card.frame.minY - close.frame.maxY, 100)
+        capture("Pages-CardPosition")
     }
 
     func testEditCardAndUnmarkPreservesSourceAfterRelaunch() {

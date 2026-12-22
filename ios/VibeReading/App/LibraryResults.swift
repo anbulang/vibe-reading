@@ -89,7 +89,8 @@ struct LibraryResults<Actions: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let count = layout.columnCount(width: proxy.size.width - 40, minimum: minimumWidth)
+            let margin = layout.sideMargin(available: proxy.size.width)
+            let count = layout.columnCount(width: proxy.size.width - 2 * margin, minimum: minimumWidth)
             let column = GridItem(.flexible(minimum: 0), spacing: LibraryLayout.spacing, alignment: .topLeading)
             ScrollView {
                 LazyVGrid(columns: Array(repeating: column, count: count), spacing: layout == .grid ? 24 : 8) {
@@ -111,7 +112,7 @@ struct LibraryResults<Actions: View>: View {
                                     actions(book)
                                 }
                             }
-                            .padding(.horizontal, layout == .grid ? 0 : 12)
+                            .padding(.horizontal, layout == .grid ? 0 : LibraryLayout.listRowInset)
                             .padding(.vertical, layout == .grid ? 0 : 10)
                             .background {
                                 if layout == .list {
@@ -126,7 +127,7 @@ struct LibraryResults<Actions: View>: View {
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, 20)
+                .padding(.horizontal, margin)
                 .padding(.top, 6)
                 .padding(.bottom, 28)
             }

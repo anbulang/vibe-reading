@@ -5,6 +5,13 @@ enum LibraryLayout: String, CaseIterable, Sendable {
 
     static let spacing: CGFloat = 16
     static let menuTarget: CGFloat = 44
+    static let listRowInset: CGFloat = 12
+
+    /// 宽列表居中，连同行内留白让「更多」避开贴边的辅助触控。缩窄时优先保留书名空间。
+    func sideMargin(available width: CGFloat) -> CGFloat {
+        guard self == .list, width.isFinite else { return 20 }
+        return min(80, max(20, (width - 410) / 2))
+    }
 
     /// 分屏时给书目留出至少三列常规封面的空间。辅助字号改用菜单，避免压缩组名。
     static func sidebarWidth(available width: CGFloat, accessibility: Bool) -> CGFloat {
