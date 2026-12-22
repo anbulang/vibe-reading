@@ -50,11 +50,16 @@
 - [x] 两页共用保存重试按钮。给调试样书加一次写入失败的可选参数，在 `LibraryJourneyTests` 检查书库重试后重启、章节管理往返后继续输入。分别记录编译和实际执行结果。
 - [x] 对照真机截图修正宽屏工具栏和空库「打开 PDF」标签。新增按钮尺寸断言，覆盖普通字号、最大辅助字号及旋转。
 - [x] 核对辅助触控贴在右边时的列表操作。原布局中菜单距边缘只有 32 点。用 `LibraryLayoutTests` 重现，给 `LibraryResults` 的宽列表增加左右留白，窄窗口优先保留书名宽度。原真机用例保留点按「重命名」的步骤，新增菜单边距和可点按检查。
+- [x] 在 `ReaderJourneyTests`、`DebugFixture` 和 `LibraryOpenTests` 重现长列表首卡及卡内滚动距离偏移。在 `CardList`、`CardConversation` 中根据实际位置找卡，等容器与卡片坐标一致再校正，手动滚动时停止跟随。检查旋转、打开对话、跨书切换和手动滚动后重新打开侧栏。
+- [x] 在 `LibraryJourneyTests` 重现选中新书后键盘重新出现、第一次点「分组」未进入页面，补查普通「完成」返回后搜索词与筛选结果。在 `LibraryView` 进入导入页前保存关键词并结束搜索，`LibraryImportView` 区分「完成」和「选中新书」的返回行为。两条路径均要收起键盘。
+- [x] 用系统「文件」实选样本，核对键盘先收起时搜索框与实际筛选是否一致。增加 `testImportDoneRestoresVisibleQueryWhenKeyboardHasAlreadyClosed` 复现与复测，并重走实选原件修复、多选导入、单选新增、批量分组、取消与重启续读。
+- [x] 查看一键续读超时的屏幕录像和点按日志。两条草稿测试在输入前先核对系统软键盘与输入框的相对位置，保留草稿、搜索和重启恢复的全部断言，再次在真机运行。
 
 ## 验证命令
 
 ```sh
 swift test --package-path ios --disable-swift-testing
+swift test --package-path ios --disable-swift-testing -c release
 xcodegen generate --spec ios/project.yml
 xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$PWD/ios/.build/ReaderNext" \
@@ -66,4 +71,4 @@ git diff --check
 ```
 
 - [x] 两组独立测试零失败，Debug 和 Release 分别显示 `TEST BUILD SUCCEEDED`、`BUILD SUCCEEDED`，Release 不含调试样书。核对中文文档的相对链接。
-- [ ] 设备空闲且可用时按[独立安装步骤](../../research/2026-12-21-ipad-library.md#验证方法)用 `xcodebuild test-without-building` 核对 iPad 页面，覆盖搜索、切组、隐藏计数、软键盘、新建分组后取消、批量编辑与删除、导入后勾选新书、分章预览保存、聊天与草稿。若设备正由其他工作占用或锁定，单独记录尚未验证的内容。
+- [x] 等设备空闲后按[独立安装步骤](../../research/2026-12-21-ipad-library.md#验证方法)用 `xcodebuild test-without-building` 核对 iPad 页面，覆盖搜索、切组、隐藏计数、软键盘、新建分组后取消、批量编辑与删除、导入后勾选新书、分章预览保存、聊天与草稿。见[本次真机记录、修复与复测范围](../../research/2026-12-22-ipad-library-pages.md)。

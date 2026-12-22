@@ -42,7 +42,7 @@
 
 - 文件内容完全相同，即使换过文件名也会跳过。结果页区分「书库已有」和本次重复，保留原书名、分组、置顶、进度和笔记。内容不同的同名书分别保留，用短标识区分。
 - 损坏、加密、无法读取或保存失败的文件会列出原因，其他文件继续。点「停止」后，可能需要等当前文件下载或复制结束。已导入的书保留，剩余文件列为「未处理」。可以重新选择整批，已导入的会自动跳过。
-- 结果页会显示「导入 2 本 · 跳过 2 份 · 失败 1 份」这样的汇总和逐份明细。点「完成」返回原筛选。点「选中新书」回到全部书籍，只勾选本次新增的书，方便接着分组。
+- 结果页会显示「导入 2 本 · 跳过 2 份 · 失败 1 份」这样的汇总和逐份明细。点「完成」返回原筛选。点「选中新书」结束搜索并收起键盘，回到全部书籍，只勾选本次新增的书。点底部「分组」即可整理新书。
 
 新书先放在「未分组」。按最近阅读排序时，无论时间方向如何，未打开的新书都按入库顺序排在各自置顶或普通区段的阅读记录之后。想先看新书，可以按「导入时间」从新到旧排。旧版没存下的书名会用 PDF 标题或「本地 PDF」加短标识代替。详见[批量导入设计](docs/superpowers/specs/2026-12-20-library-pdf-import-design.md)。
 
@@ -91,9 +91,11 @@ xcodegen generate --spec ios/project.yml
 open ios/VibeReading.xcodeproj
 ```
 
-调试时可在启动参数中添加 `-vr-fixture fresh`，用隔离目录新建三章五页的样例与一张高亮卡。追加 `-vr-library` 可测试两本书来回切换，追加 `-vr-empty-library` 可测试空书库。用 `-vr-fail-draft-once` 可模拟隔离样书首次保存非空对话草稿失败，点重试后会真正写入。若需检查长列表在横竖屏切换后能否找回原卡，追加 `-vr-prior-highlights`。改用 `-vr-fixture resume` 可续读上次的隔离样例。移除参数即可回到普通书库。调试样例不会进入 Release。
+调试时可在启动参数中添加 `-vr-fixture fresh`，用隔离目录新建三章五页的样例与一张高亮卡。追加 `-vr-library` 可测试两本书来回切换，追加 `-vr-empty-library` 可测试空书库。用 `-vr-fail-draft-once` 可模拟隔离样书首次保存非空对话草稿失败，点重试后会真正写入。改用 `-vr-fixture resume` 可续读上次的隔离样例。移除参数即可回到普通书库。调试样例不会进入 Release。
 
-在 `-vr-fixture fresh -vr-library` 下加 `-vr-import-mixed`，点「导入 PDF」会使用两本新书、两份重复和一份损坏样例。加 `-vr-import-single` 改用单份样例。这两个参数只替代文件选择器。验证真实系统多选时去掉这两个参数，使用自制样书。参见[书库与分章真机记录](docs/research/2026-12-21-ipad-library.md)。
+在 `-vr-fixture fresh` 下加 `-vr-prior-highlights` 可检查长列表的第 15 张卡。进入对话再返回，收起卡片，转到竖屏后重新展开，确认原卡仍在顶部。再加 `-vr-inset-card` 可检查卡片上端滚出 32 点的情况。手动向下阅读后，收起重开应保留新位置。
+
+在 `-vr-fixture fresh -vr-library` 下加 `-vr-import-mixed`，点「导入 PDF」会使用两本新书、两份重复和一份损坏样例。加 `-vr-import-single` 改用单份样例。这两个参数只替代文件选择器。验证真实系统多选时去掉这两个参数，使用自制样书。参见[独立页面真机记录](docs/research/2026-12-22-ipad-library-pages.md)和[书库与分章真机记录](docs/research/2026-12-21-ipad-library.md)。
 
 真机调试使用 [Debug.xcconfig](ios/Debug.xcconfig) 自动签名。选用自己的开发团队时，在本机的 `ios/Signing.local.xcconfig` 写入 `DEVELOPMENT_TEAM[sdk=iphoneos*] = 你的团队标识`。这个文件由 Git 忽略，重新生成工程后仍然生效。模拟器和 Release 不依赖该团队配置。
 
