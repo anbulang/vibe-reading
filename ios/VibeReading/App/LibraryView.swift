@@ -17,7 +17,7 @@ struct LibraryView: View {
         case rename(String)
         case groups(LibraryGroupRoute)
         case review(LibraryDeletionReview)
-        case importing(LibraryImportRequest)
+        case importing(LibraryImportRequest, previousQuery: String)
     }
 
     private struct Failure {
@@ -42,6 +42,7 @@ struct LibraryView: View {
     @State private var failure: Failure?
     @State private var deleting: Target?
     @State private var query = ""
+    @State private var searchPresented = false
     @FocusState private var searchFocused: Bool
     @State private var scope = LibraryScope.all
     @State private var selection: LibrarySelection?
@@ -115,8 +116,9 @@ struct LibraryView: View {
 
     @ViewBuilder private func destinationView(_ page: Destination) -> some View {
         switch page {
-        case .importing(let request):
-            LibraryImportView(request: request, library: session.library, update: display, select: selectImported)
+        case .importing(let request, let previousQuery):
+            LibraryImportView(request: request, library: session.library, update: display,
+                              select: selectImported, done: { query = previousQuery })
         case .rename(let id):
             if case .loaded(let catalog) = shelf, let book = catalog.books.first(where: { $0.id == id }) {
                 LibraryRenameView(book: book, code: catalog.codes[id], session: session, didSave: replaceBooks)
@@ -233,8 +235,9 @@ struct LibraryView: View {
                 }
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
-        // 从输入切到整理时只收起键盘，保留搜索词、分组和已勾选的书。
+        .searchable(text: $query, isPresented: $searchPresented,
+                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
+        // 普通切换只收起键盘，保留搜索词、分组和已勾选的书。
         .searchFocused($searchFocused)
         .onChange(of: destination) { if destination != nil { searchFocused = false } }
         .onChange(of: scope) { searchFocused = false }
@@ -365,7 +368,10 @@ struct LibraryView: View {
             if openDirectly {
                 open(.file(first))
             } else {
-                destination = .importing(LibraryImportRequest(files: files))
+                // 结束搜索会清空文字。离开前先记住原筛选，仅「完成」时恢复，不重新唤起键盘。
+                let previousQuery = query
+                searchPresented = false
+                destination = .importing(LibraryImportRequest(files: files), previousQuery: previousQuery)
             }
         case .failure(let error):
             guard !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled else { return }
