@@ -44,8 +44,18 @@ struct ConversationExcerptBar: View {
                     if needsReview {
                         Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15)).foregroundStyle(.orange)
                     }
-                    Text(expanded ? "收起摘录" : card.source.title)
-                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Group {
+                        if expanded {
+                            ViewThatFits(in: .horizontal) {
+                                Text("收起摘录")
+                                Text("收起").minimumScaleFactor(0.8)
+                            }
+                        } else {
+                            Text(card.source.title)
+                        }
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 }
@@ -62,7 +72,13 @@ struct ConversationExcerptBar: View {
                         Text("第 \(page) 页")
                         Image(systemName: "arrow.up.right")
                     }
-                    Image(systemName: "arrow.up.right").font(.system(size: 17, weight: .medium))
+                    HStack(spacing: 3) {
+                        Text(verbatim: String(page))
+                            .font(.caption2.monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .medium))
+                    }
                 }
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())

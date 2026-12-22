@@ -64,16 +64,47 @@ final class CardConversationTests: XCTestCase {
         XCTAssertFalse(layout.compact)
     }
 
-    func testExcerptBarLeavesRoomForAnAnswerWithLongQuoteAndLargeText() throws {
+    private func longExcerptBar(page: Int, expanded: Bool) throws -> ConversationExcerptBar {
         var cards = ChapterCards()
-        var anchor = CardSample.anchor(at: 10, page: 1086, text: String(repeating: "长选段跨行\n", count: 70))
+        var anchor = CardSample.anchor(page: page - 1, text: String(repeating: "长选段跨行\n", count: 70))
         anchor.needsReview = true
         let id = cards.upsert(anchor, action: .mark(.yellow))
-        let card = try XCTUnwrap(cards[id])
+        return ConversationExcerptBar(card: try XCTUnwrap(cards[id]), expanded: expanded, toggle: {}, locate: {})
+    }
+
+    func testCompactExcerptShowsPageDigitsWithLargestTextInNarrowSidebar() throws {
+        func renderedBar(page: Int, expanded: Bool) throws -> UIImage {
+            let bar = try longExcerptBar(page: page, expanded: expanded)
+                .frame(width: 280)
+                .dynamicTypeSize(.accessibility5)
+                .environment(\.colorScheme, .light)
+                .background(Color.white)
+            let renderer = ImageRenderer(content: bar)
+            renderer.scale = 2
+            return try XCTUnwrap(renderer.uiImage)
+        }
+
+        for expanded in [false, true] {
+            let image = try renderedBar(page: 1087, expanded: expanded)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = expanded ? "page-1087-expanded" : "page-1087-collapsed"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+
+            // 朗读标签始终有页码。保持其他内容不变，逐位改数字，检查实际画面。
+            let pixels = try XCTUnwrap(image.pngData())
+            XCTAssertEqual(pixels, try XCTUnwrap(renderedBar(page: 1087, expanded: expanded).pngData()))
+            for other in [2087, 1187, 1097, 1088] {
+                let changed = try XCTUnwrap(renderedBar(page: other, expanded: expanded).pngData())
+                XCTAssertNotEqual(pixels, changed, "窄栏最大字号下，1087 与 \(other) 应能区分，展开状态 \(expanded)")
+            }
+        }
+    }
+
+    func testExcerptBarLeavesRoomForAnAnswerWithLongQuoteAndLargeText() throws {
         for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
             for open in [false, true] {
-                let bar = ConversationExcerptBar(card: card, expanded: open, toggle: {}, locate: {})
-                    .dynamicTypeSize(size)
+                let bar = try longExcerptBar(page: 1087, expanded: open).dynamicTypeSize(size)
                 // 320 点侧栏减去消息区两侧各 20 点。高度不设限，避免测量时强制压扁。
                 let actual = UIHostingController(rootView: bar).sizeThatFits(in: .init(width: 280, height: 1600))
                 XCTAssertLessThanOrEqual(actual.width, 280)
