@@ -3,13 +3,20 @@ import UniformTypeIdentifiers
 
 struct LibraryView: View {
     let session: ReaderSession
-    @Environment(\.dismiss) private var dismiss
+    let showReader: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private enum Shelf {
         case loading
         case failed
         case loaded(LibraryCatalog)
+    }
+
+    private enum Destination: Hashable {
+        case rename(String)
+        case groups(LibraryGroupRoute)
+        case review(LibraryDeletionReview)
+        case importing(LibraryImportRequest)
     }
 
     private struct Failure {
@@ -28,67 +35,50 @@ struct LibraryView: View {
     @State private var shelf = Shelf.loading
     @State private var reload = 0
     @State private var importing = false
-    @State private var importRequest: LibraryImportRequest?
+    @State private var openDirectly = false
+    @State private var destination: Destination?
     @State private var activity: String?
     @State private var failure: Failure?
-    @State private var renaming: Target?
-    @State private var draftTitle = ""
     @State private var deleting: Target?
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     @State private var scope = LibraryScope.all
     @State private var selection: LibrarySelection?
-    @State private var deletionReview: LibraryDeletionReview?
-    @State private var editingGroups: LibraryGroupRoute?
     @State private var visibleBook: String?
     @AppStorage private var layout: LibraryLayout
     @AppStorage private var sort: LibrarySort
     @ScaledMetric(relativeTo: .title2) private var menuIconSize: CGFloat = 24
 
-    init(session: ReaderSession) {
+    init(session: ReaderSession, showReader: @escaping () -> Void) {
         self.session = session
+        self.showReader = showReader
         _layout = AppStorage(wrappedValue: .grid, LibraryLayout.preferenceKey(for: session.library.root))
         _sort = AppStorage(wrappedValue: LibrarySort(), LibrarySort.preferenceKey(for: session.library.root))
     }
 
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle(selection.map { "已选 \($0.ids.count) 本" } ?? "书库")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        if selection != nil {
-                            Button("取消") { selection = nil }
-                                .accessibilityLabel("取消选择")
-                                .accessibilityIdentifier("library.selection.cancel")
-                        } else {
-                            Button("关闭") { dismiss() }
-                                .accessibilityIdentifier("library.close")
-                        }
-                    }
+        VStack(spacing: 0) { content }
+        .navigationTitle(selection.map { "已选 \($0.ids.count) 本" } ?? "书库")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if selection != nil {
+                    Button("取消") { selection = nil }
+                        .accessibilityLabel("取消选择")
+                        .accessibilityIdentifier("library.selection.cancel")
+                } else if let book = session.book {
+                    Button("继续阅读", systemImage: "book") { resume() }
+                        .labelStyle(.titleAndIcon)
+                        .accessibilityValue("\(book.title)，第 \(session.page + 1) 页")
+                        .accessibilityIdentifier("library.resume")
                 }
-                .navigationDestination(item: $importRequest) { request in
-                    LibraryImportView(request: request, library: session.library, update: display, select: selectImported)
-                }
+            }
+        }
+        .navigationDestination(item: $destination) { page in
+            destinationView(page)
         }
         .task(id: reload) { await load() }
         .disabled(activity != nil)
-        .interactiveDismissDisabled(activity != nil || importRequest != nil || selection?.ids.isEmpty == false)
-        .sheet(item: $editingGroups) { route in
-            if case .loaded(let catalog) = shelf {
-                LibraryGroupEditor(route: route, catalog: catalog, library: session.library, sort: sort) { updated in
-                    display(updated)
-                    if case .batch = route { selection = nil }
-                }
-            }
-        }
-        .sheet(item: $deletionReview) { review in
-            LibraryBatchDeletionSheet(review: review, session: session) { books in
-                selection = nil
-                replaceBooks(books)
-            }
-        }
         .overlay {
             if let activity {
                 ProgressView(activity)
@@ -97,18 +87,7 @@ struct LibraryView: View {
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf],
-                      allowsMultipleSelection: true, onCompletion: receiveFiles)
-        .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
-               presenting: renaming) { target in
-            TextField("书名", text: $draftTitle)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("library.title")
-            Button("取消", role: .cancel) { }
-            Button("保存") { rename(target.book, to: draftTitle) }
-                .disabled(target.book.newTitle(draftTitle) == nil)
-        } message: { target in
-            Text("只更改\(target.name)在本机的显示名称。")
-        }
+                      allowsMultipleSelection: !openDirectly, onCompletion: receiveFiles)
         .alert("删除\(deleting?.name ?? "书籍")？",
                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                presenting: deleting) { target in
@@ -130,6 +109,29 @@ struct LibraryView: View {
         } message: { issue in Text(issue.message) }
     }
 
+    @ViewBuilder private func destinationView(_ page: Destination) -> some View {
+        switch page {
+        case .importing(let request):
+            LibraryImportView(request: request, library: session.library, update: display, select: selectImported)
+        case .rename(let id):
+            if case .loaded(let catalog) = shelf, let book = catalog.books.first(where: { $0.id == id }) {
+                LibraryRenameView(book: book, code: catalog.codes[id], session: session, didSave: replaceBooks)
+            }
+        case .groups(let route):
+            if case .loaded(let catalog) = shelf {
+                LibraryGroupEditor(route: route, catalog: catalog, library: session.library, sort: sort) { updated in
+                    display(updated)
+                    if case .batch = route { selection = nil }
+                }
+            }
+        case .review(let review):
+            LibraryBatchDeletionView(review: review, session: session) { books in
+                selection = nil
+                replaceBooks(books)
+            }
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch shelf {
         case .loading:
@@ -138,9 +140,10 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("书库暂时无法读取", systemImage: "exclamationmark.triangle")
             } description: {
-                Text("请稍后重试，或直接导入 PDF。")
+                Text("请稍后重试，或直接打开 PDF。")
             } actions: {
                 Button("重试") { reload += 1 }.buttonStyle(.borderedProminent)
+                openButton
                 importButton
             }
         case .loaded(let catalog):
@@ -208,6 +211,7 @@ struct LibraryView: View {
                 } else if !catalog.books.isEmpty {
                     Button("选择") { selection = LibrarySelection() }
                         .accessibilityIdentifier("library.select")
+                    openButton
                     importButton
                 }
             }
@@ -215,10 +219,11 @@ struct LibraryView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let selection, let summary {
                 LibraryBatchBar(count: selection.ids.count, hiddenCount: summary.hiddenCount) {
-                    editingGroups = .batch(selection.ids, hiddenCount: summary.hiddenCount)
+                    destination = .groups(.batch(selection.ids, hiddenCount: summary.hiddenCount))
                 } review: {
-                    deletionReview = selection.review(in: catalog, visible: books, sort: sort, currentID: session.book?.id)
-                    if deletionReview == nil {
+                    if let review = selection.review(in: catalog, visible: books, sort: sort, currentID: session.book?.id) {
+                        destination = .review(review)
+                    } else {
                         failure = Failure(title: "无法删除", message: LibraryEditError.stale.localizedDescription)
                     }
                 }
@@ -227,6 +232,7 @@ struct LibraryView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
         // 从输入切到整理时只收起键盘，保留搜索词、分组和已勾选的书。
         .searchFocused($searchFocused)
+        .onChange(of: destination) { if destination != nil { searchFocused = false } }
         .onChange(of: scope) { searchFocused = false }
         .onChange(of: layout) { searchFocused = false }
         .searchPresentationToolbarBehavior(.avoidHidingContent)
@@ -234,7 +240,7 @@ struct LibraryView: View {
 
     private func scopes(_ catalog: LibraryCatalog, compact: Bool) -> some View {
         LibrarySidebar(catalog: catalog, scope: $scope, compact: compact, selecting: selection != nil) {
-            editingGroups = .manage
+            destination = .groups(.manage)
         }
     }
 
@@ -248,9 +254,14 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("书库还没有书", systemImage: "books.vertical")
             } description: {
-                Text("导入 PDF 后，可以从上次读到的位置继续。")
+                Text("打开一本 PDF 开始阅读，或一次导入多本书。")
             } actions: {
-                importButton.buttonStyle(.borderedProminent).controlSize(.large)
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    openButton.buttonStyle(.borderedProminent)
+                    importButton.buttonStyle(.bordered)
+                }
+                .controlSize(.large)
             }
         } else if searching {
             ContentUnavailableView {
@@ -272,7 +283,7 @@ struct LibraryView: View {
                 if selection != nil {
                     Button("查看全部") { scope = .all }
                 } else {
-                    Button("添加书籍") { editingGroups = .books(id) }
+                    Button("添加书籍") { destination = .groups(.books(id)) }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("library.addBooks")
                 }
@@ -286,6 +297,18 @@ struct LibraryView: View {
         }
     }
 
+    private var openButton: some View {
+        Button("打开 PDF", systemImage: "folder") {
+            guard !importing, destination == nil else { return }
+            searchFocused = false
+            openDirectly = true
+            importing = true
+        }
+        .labelStyle(.titleAndIcon)
+        .accessibilityHint("打开一本 PDF 开始阅读，也可以重新选择原件修复副本")
+        .accessibilityIdentifier("book.open")
+    }
+
     private var importButton: some View {
         Button("导入 PDF", systemImage: "plus", action: chooseFiles)
             .labelStyle(.titleAndIcon)
@@ -294,7 +317,9 @@ struct LibraryView: View {
     }
 
     private func chooseFiles() {
-        guard !importing, importRequest == nil else { return }
+        guard !importing, destination == nil else { return }
+        searchFocused = false
+        openDirectly = false
         #if DEBUG
         do {
             if let files = try DebugFixture.importFiles(for: session.library.root) {
@@ -312,8 +337,12 @@ struct LibraryView: View {
     private func receiveFiles(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let files):
-            guard !files.isEmpty, importRequest == nil else { return }
-            importRequest = LibraryImportRequest(files: files)
+            guard let first = files.first, destination == nil else { return }
+            if openDirectly {
+                open(.file(first))
+            } else {
+                destination = .importing(LibraryImportRequest(files: files))
+            }
         case .failure(let error):
             guard !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled else { return }
             failure = Failure(title: "未能选择文件", message: "请检查文件是否可用，再选择要导入的 PDF。")
@@ -336,10 +365,9 @@ struct LibraryView: View {
         Menu {
             Button(target.book.isPinned ? "取消置顶" : "置顶",
                    systemImage: target.book.isPinned ? "pin.slash" : "pin") { togglePin(target.book) }
-            Button("设置分组", systemImage: "folder") { editingGroups = .membership(target.book.id) }
+            Button("设置分组", systemImage: "folder") { destination = .groups(.membership(target.book.id)) }
             Button("重命名", systemImage: "pencil") {
-                draftTitle = target.book.title
-                renaming = target
+                destination = .rename(target.book.id)
             }
             Button("删除", systemImage: "trash", role: .destructive) { deleting = target }
         } label: {
@@ -357,7 +385,8 @@ struct LibraryView: View {
     }
 
     private func load() async {
-        shelf = .loading
+        // 从子页返回时保留现有列表，刷新刚读过的书与阅读顺序。
+        if case .failed = shelf { shelf = .loading }
         do {
             let catalog = try await session.library.catalog()
             try Task.checkCancellation()
@@ -380,13 +409,20 @@ struct LibraryView: View {
         display(LibraryCatalog(books: books, groups: catalog.groups))
     }
 
+    private func resume() {
+        guard session.book != nil else { return }
+        searchFocused = false
+        showReader()
+    }
+
     private func open(_ choice: BookChoice, allowReadOnly: Bool = false) {
         guard activity == nil else { return }
         activity = "正在打开…"
         Task {
             do {
                 try await session.open(choice, allowReadOnly: allowReadOnly)
-                dismiss()
+                activity = nil
+                resume()
             } catch {
                 activity = nil
                 guard !(error is CancellationError) else { return }
@@ -397,12 +433,6 @@ struct LibraryView: View {
                 }
                 failure = issue
             }
-        }
-    }
-
-    private func rename(_ book: ShelfBook, to title: String) {
-        edit(progress: "正在保存…", failureTitle: "未能重命名") {
-            replaceBooks(try await session.renameBook(book, to: title))
         }
     }
 
@@ -432,16 +462,18 @@ struct LibraryView: View {
             do { try await operation() }
             catch is CancellationError { }
             catch {
-                let message: String
-                if let reason = error as? LibraryEditError {
-                    message = reason.localizedDescription
-                } else if let reason = error as? LibraryError, reason == .busy || reason == .unsaved {
-                    message = reason.localizedDescription
-                } else {
-                    message = "书库未能更新，请检查本机可用空间和文件后再试。"
-                }
-                failure = Failure(title: failureTitle, message: message)
+                failure = Failure(title: failureTitle, message: LibraryEditError.message(for: error))
             }
         }
+    }
+}
+
+extension LibraryEditError {
+    static func message(for error: Error) -> String {
+        if let reason = error as? LibraryEditError { return reason.localizedDescription }
+        if let reason = error as? LibraryError, reason == .busy || reason == .unsaved {
+            return reason.localizedDescription
+        }
+        return "书库未能更新，请检查本机可用空间和文件后再试。"
     }
 }

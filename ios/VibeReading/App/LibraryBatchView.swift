@@ -121,7 +121,13 @@ extension LibraryDeletionReview {
     static let warning = "将删除所选书籍的本机 PDF 副本、分组归属、阅读进度、手动分章、卡片、对话、草稿和手写。原始 PDF 不受影响。此操作无法撤销。"
 }
 
-struct LibraryBatchDeletionSheet: View {
+// 每次确认使用一份不可变快照，同一批书再次发起核对时也是新页面。
+extension LibraryDeletionReview: Hashable {
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct LibraryBatchDeletionView: View {
     let review: LibraryDeletionReview
     let session: ReaderSession
     let didDelete: ([ShelfBook]) -> Void
@@ -131,42 +137,40 @@ struct LibraryBatchDeletionSheet: View {
     @State private var issue: String?
 
     var body: some View {
-        NavigationStack {
-            LibraryDeletionList(review: review)
-                .navigationTitle("确认删除")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { dismiss() }
-                            .accessibilityIdentifier("library.batch.delete.cancel")
-                    }
+        LibraryDeletionList(review: review)
+            .navigationTitle("确认删除")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .accessibilityIdentifier("library.batch.delete.cancel")
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    Button(role: .destructive, action: remove) {
-                        Text("删除 \(review.books.count) 本书")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .accessibilityIdentifier("library.batch.delete.confirm")
-                    .padding()
-                    .background(.bar)
-                }
-        }
-        .disabled(deleting || committed)
-        .interactiveDismissDisabled(deleting)
-        .overlay {
-            if deleting {
-                ProgressView("正在删除…")
-                    .padding(24)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 18))
             }
-        }
-        .alert(committed ? "清理尚未完成" : "未能删除",
-               isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
-            Button("知道了", role: .cancel) { if committed { dismiss() } }
-        } message: { Text(issue ?? "") }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button(role: .destructive, action: remove) {
+                    Text("删除 \(review.books.count) 本书")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .accessibilityIdentifier("library.batch.delete.confirm")
+                .padding()
+                .background(.bar)
+            }
+            .disabled(deleting || committed)
+            .navigationBarBackButtonHidden()
+            .overlay {
+                if deleting {
+                    ProgressView("正在删除…")
+                        .padding(24)
+                        .background(.regularMaterial, in: .rect(cornerRadius: 18))
+                }
+            }
+            .alert(committed ? "清理尚未完成" : "未能删除",
+                   isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+                Button("知道了", role: .cancel) { if committed { dismiss() } }
+            } message: { Text(issue ?? "") }
     }
 
     private func remove() {
@@ -185,12 +189,8 @@ struct LibraryBatchDeletionSheet: View {
                 issue = "所选书籍已发生变化。请重新打开书库，核对后再试。"
             } catch LibraryEditError.previousCleanupPending {
                 issue = "上次删除的文件仍在等待清理，本次所选书籍尚未删除。请稍后重新打开书库。"
-            } catch let error as LibraryEditError {
-                issue = error.localizedDescription
-            } catch let error as LibraryError where error == .busy || error == .unsaved {
-                issue = error.localizedDescription
             } catch {
-                issue = "书库未能更新，请检查本机可用空间和文件后重试。"
+                issue = LibraryEditError.message(for: error)
             }
         }
     }
@@ -205,7 +205,7 @@ private struct LibraryDeletionList: View {
                 Text(LibraryDeletionReview.warning)
                     .accessibilityIdentifier("library.batch.warning")
                 if review.currentID != nil {
-                    Label("包含正在读的书，删除后将关闭阅读器。", systemImage: "book")
+                    Label("包含正在读的书，删除后将留在书库。", systemImage: "book")
                 }
                 if !review.hiddenIDs.isEmpty {
                     Label("其中 \(review.hiddenIDs.count) 本不在当前结果中，也将删除。", systemImage: "eye.slash")

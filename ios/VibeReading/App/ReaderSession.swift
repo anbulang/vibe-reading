@@ -163,7 +163,7 @@ final class ReaderSession {
                 publishBook(restored, incoming: incoming)
             }
         } catch is CancellationError { }
-        catch { message = "上次的书未能打开。请在欢迎页点「打开 PDF」重新选择原件，或从书库选择其他书。" }
+        catch { message = "上次的书未能打开。请在书库点「打开 PDF」重新选择原件，或选择其他书。" }
     }
 
     func load(_ file: URL?, allowReadOnly: Bool = false) async {
@@ -319,9 +319,10 @@ final class ReaderSession {
     }
 
     func savePosition(_ position: ReadingPosition) {
-        guard position.isValid, !readOnly, position != record.position else { return }
+        guard position.isValid, position != record.position else { return }
+        // 从书库回来时 PDF 视图会重建。只读书使用本次会话的空白记录，保留视口但不写盘。
         record.position = position
-        changed()
+        if !readOnly { changed() }
     }
 
     func syncPreferences() {

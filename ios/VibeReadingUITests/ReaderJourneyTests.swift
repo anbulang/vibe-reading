@@ -11,13 +11,6 @@ final class ReaderJourneyTests: XCTestCase {
         return app
     }
 
-    private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     private func rotateToPortrait(_ app: XCUIApplication) {
         let portraitWidth = app.frame.height
         XCUIDevice.shared.orientation = .portrait
@@ -187,11 +180,19 @@ final class ReaderJourneyTests: XCTestCase {
         app.buttons["编辑卡片"].tap()
         let title = app.textFields["card.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 4))
+        assertPage("编辑卡片", in: app)
+        capture("Pages-CardEditor")
         title.tap()
         title.typeText("Window")
+        XCTAssertEqual(title.value as? String, "Window")
         let note = app.textViews["card.note"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThan(note.frame.midY, keyboard.frame.minY)
         note.tap()
         note.typeText("Step 2")
+        XCTAssertEqual(note.value as? String, "Step 2")
         app.buttons["card.save"].tap()
         XCTAssertTrue(app.staticTexts["Window"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons["card.sample"].label, "The targets are shifted by one token.")

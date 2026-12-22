@@ -37,41 +37,92 @@ struct ReaderScreen: View {
     #else
     @State private var session = ReaderSession()
     #endif
-    private enum Sheet: Identifiable {
-        case library
-        case chapters(Book)
 
-        var id: String {
-            switch self {
-            case .library: "library"
-            case .chapters(let book): book.id
+    private enum Page: Hashable {
+        case reading, chapters, editCard(UUID)
+    }
+
+    @State private var started = false
+    @State private var path: [Page] = []
+    @State private var choosingBook = false
+
+    var body: some View {
+        Group {
+            if started {
+                NavigationStack(path: $path) {
+                    LibraryView(session: session) { path = [.reading] }
+                        .navigationDestination(for: Page.self) { page in
+                            if let book = session.book {
+                                destination(page, book: book)
+                            }
+                        }
+                }
+            } else {
+                ProgressView("正在恢复阅读…")
+            }
+        }
+        .task {
+            guard !started else { return }
+            await restore()
+            // 恢复结束后再建立初始页面，避免续读时闪现空书库。
+            if session.book != nil { path = [.reading] }
+            started = true
+        }
+        .onChange(of: phase) { _, value in
+            if value != .active { session.saveBeforeSuspension() }
+        }
+        .onChange(of: session.tools.current) { session.syncPreferences() }
+        .onChange(of: session.tools.color) { session.syncPreferences() }
+        .onChange(of: session.showsSidebar) { _, open in
+            if !open && session.activeCardID != nil { session.closeConversation() }
+            session.syncPreferences()
+        }
+        .alert("阅读提示", isPresented: Binding(
+            get: { started && (path.isEmpty || path.last == .reading) && session.message != nil },
+            set: { if !$0 { session.message = nil } }
+        )) {
+            Button("知道了", role: .cancel) { session.message = nil }
+        } message: { Text(session.message ?? "") }
+    }
+
+    private func restore() async {
+        #if DEBUG
+        if let fixture = DebugFixture.current { await fixture.prepare(session); return }
+        #endif
+        await session.restore()
+    }
+
+    @ViewBuilder private func destination(_ page: Page, book: Book) -> some View {
+        switch page {
+        case .reading:
+            readingPage(book)
+                .navigationBarBackButtonHidden()
+                .toolbar(.hidden, for: .navigationBar)
+        case .chapters:
+            ChapterManager(session: session, book: book)
+        case .editCard(let id):
+            if let card = session.record.cards[id] {
+                CardEditor(session: session, card: card)
+                    .onAppear { session.tools.activity = .editing }
+                    .onDisappear {
+                        if session.tools.activity == .editing { session.tools.activity = .idle }
+                    }
             }
         }
     }
-    @State private var choosingBook = false
-    @State private var sheet: Sheet?
 
-    var body: some View {
-        // 删当前书时阅读页切换到欢迎页，保持同一个书库呈现节点和启动任务。
-        ZStack {
-            if let book = session.book {
-                VStack(spacing: 0) {
-                    header(book)
-                    if session.saveFailed {
-                        Button("未保存，重试", systemImage: "exclamationmark.arrow.triangle.2.circlepath") {
-                            Task { await session.retry() }
-                        }.foregroundStyle(.orange).padding(6)
-                    } else if session.readOnly {
-                        Text("阅读记录无法恢复 · 只读").font(.footnote).padding(6)
-                    }
-                    Divider()
-                    content(book)
-                }
-            } else if !session.busy {
-                welcome
-            } else {
-                Color(uiColor: .systemBackground)
+    private func readingPage(_ book: Book) -> some View {
+        VStack(spacing: 0) {
+            header(book)
+            if session.saveFailed {
+                Button("未保存，重试", systemImage: "exclamationmark.arrow.triangle.2.circlepath") {
+                    Task { await session.retry() }
+                }.foregroundStyle(.orange).padding(6)
+            } else if session.readOnly {
+                Text("阅读记录无法恢复 · 只读").font(.footnote).padding(6)
             }
+            Divider()
+            content(book)
         }
         .overlay {
             if session.busy {
@@ -91,21 +142,6 @@ struct ReaderScreen: View {
             .padding(.top, 64)
         }
         .disabled(session.busy)
-        .onChange(of: phase) { _, value in
-            if value != .active { session.saveBeforeSuspension() }
-        }
-        .onChange(of: session.tools.current) { session.syncPreferences() }
-        .onChange(of: session.tools.color) { session.syncPreferences() }
-        .onChange(of: session.showsSidebar) { _, open in
-            if !open && session.activeCardID != nil { session.closeConversation() }
-            session.syncPreferences()
-        }
-        .task {
-            #if DEBUG
-            if let fixture = DebugFixture.current { await fixture.prepare(session); return }
-            #endif
-            await session.restore()
-        }
         .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
             switch result {
             case .success(let url): Task { await session.load(url) }
@@ -120,46 +156,33 @@ struct ReaderScreen: View {
             Button("取消", role: .cancel) { }
             Button("只读打开") { Task { await session.load(url, allowReadOnly: true) } }
         } message: { _ in Text(LibraryError.damagedRecord.localizedDescription) }
-        .sheet(item: $sheet) { destination in
-            switch destination {
-            case .library: LibraryView(session: session)
-            case .chapters(let book): ChapterManager(session: session, book: book)
-            }
-        }
-        .alert("阅读提示", isPresented: Binding(get: { sheet == nil && session.message != nil },
-                                            set: { if !$0 { session.message = nil } })) {
-            Button("知道了", role: .cancel) { session.message = nil }
-        } message: { Text(session.message ?? "") }
     }
 
-    private var welcome: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "book.pages")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(.tint)
-            Text("Vibe Reading").font(.largeTitle.weight(.semibold))
-            Text("打开一本书，随手写下你的想法。").foregroundStyle(.secondary)
-            Button { choosingBook = true } label: {
-                Label("打开 PDF", systemImage: "folder").padding(.horizontal, 22)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .padding(.top, 12)
-            .accessibilityIdentifier("book.open")
-            libraryButton
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground))
+    private func prepareToLeaveReader() {
+        session.controller?.view.window?.endEditing(true)
+        session.controller?.selection.cancel()
+        session.controller?.captureState()
     }
 
-    private var libraryButton: some View {
-        Button("书库", systemImage: "books.vertical") {
-            session.controller?.selection.cancel()
-            sheet = .library
+    private func libraryButton(compact: Bool) -> some View {
+        Button {
+            prepareToLeaveReader()
+            path.removeAll()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                if compact {
+                    Image(systemName: "books.vertical")
+                } else {
+                    Text("书库").font(.body.weight(.medium))
+                }
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel("书库")
         .accessibilityIdentifier("library.open")
+        .disabled(!session.canNavigate || session.attachmentPreview != nil)
     }
 
     private func header(_ book: Book) -> some View {
@@ -173,13 +196,13 @@ struct ReaderScreen: View {
     }
 
     private func bar(_ book: Book, compact: Bool) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: compact ? 6 : 14) {
+            libraryButton(compact: compact)
             Menu {
-                libraryButton
                 Button("打开其他 PDF", systemImage: "folder") { choosingBook = true }
                 Button("管理章节", systemImage: "list.bullet.rectangle") {
-                    session.controller?.selection.cancel()
-                    sheet = .chapters(book)
+                    prepareToLeaveReader()
+                    path.append(.chapters)
                 }
                 .accessibilityIdentifier("chapters.manage")
                 .disabled(!session.canManageChapters)
@@ -199,13 +222,9 @@ struct ReaderScreen: View {
                 HStack(spacing: 10) {
                     Image(systemName: "book").font(.title2).foregroundStyle(Color.accentColor)
                     if !compact {
-                        Text("Vibe Reading").font(.headline)
-                        Divider().frame(height: 22).padding(.horizontal, 6)
-                    }
-                    Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(.secondary)
-                    if !compact {
                         Text(session.chapter?.title ?? book.title).lineLimit(1).frame(maxWidth: 320, alignment: .leading)
                     }
+                    Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(.secondary)
                 }
                 .foregroundStyle(Color(uiColor: .label)).frame(minHeight: 44)
             }
@@ -274,12 +293,15 @@ struct ReaderScreen: View {
                     }
                     .padding(.trailing, panel.wide && session.showsSidebar ? panel.width : 0)
                 if session.showsSidebar {
-                    CardList(session: session, wide: panel.wide)
-                        .id(book.id)
-                        .frame(width: panel.width, height: panel.height)
-                        .background(Color(uiColor: .secondarySystemBackground))
-                        .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5) }
-                        .shadow(color: .black.opacity(panel.height == nil ? 0 : 0.10), radius: 10)
+                    CardList(session: session, wide: panel.wide) { id in
+                        prepareToLeaveReader()
+                        path.append(.editCard(id))
+                    }
+                    .id(book.id)
+                    .frame(width: panel.width, height: panel.height)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                    .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5) }
+                    .shadow(color: .black.opacity(panel.height == nil ? 0 : 0.10), radius: 10)
                 }
             }
         }

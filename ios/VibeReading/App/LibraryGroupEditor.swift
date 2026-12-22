@@ -33,30 +33,27 @@ struct LibraryGroupEditor: View {
     }
 
     var body: some View {
-        NavigationStack {
-            page(route)
-                .navigationDestination(item: $detail) { page($0) }
-        }
-        .disabled(saving)
-        .interactiveDismissDisabled(saving || detail != nil || route != .manage)
-        .overlay {
-            if saving {
-                ProgressView("正在保存分组…")
-                    .padding(24)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 18))
+        editor(route)
+            .navigationDestination(item: $detail) { editor($0) }
+    }
+
+    private func editor(_ destination: LibraryGroupRoute) -> some View {
+        page(destination)
+            .navigationBarBackButtonHidden()
+            .disabled(saving)
+            .overlay {
+                if saving {
+                    ProgressView("正在保存分组…")
+                        .padding(24)
+                        .background(.regularMaterial, in: .rect(cornerRadius: 18))
+                }
             }
-        }
-        .alert("删除分组「\(deleting?.name ?? "")」？",
-               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-               presenting: deleting) { group in
-            Button("取消", role: .cancel) { }
-            Button("删除分组", role: .destructive) { save(.delete(group.id), closeEditor: false) }
-        } message: { group in
-            Text("只删除这个分组。组内的 \(group.bookIDs.count) 本书及其进度和笔记都会保留。其他分组不受影响。")
-        }
-        .alert("分组未保存", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("知道了", role: .cancel) { }
-        } message: { Text(failure ?? "") }
+            .alert("分组未保存", isPresented: Binding(
+                get: { (detail ?? route) == destination && failure != nil },
+                set: { if !$0 { failure = nil } }
+            )) {
+                Button("知道了", role: .cancel) { }
+            } message: { Text(failure ?? "") }
     }
 
     @ViewBuilder private func page(_ destination: LibraryGroupRoute) -> some View {
@@ -130,6 +127,14 @@ struct LibraryGroupEditor: View {
                     }
                 }
             }
+        }
+        .alert("删除分组「\(deleting?.name ?? "")」？",
+               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { group in
+            Button("取消", role: .cancel) { }
+            Button("删除分组", role: .destructive) { save(.delete(group.id), closeEditor: false) }
+        } message: { group in
+            Text("只删除这个分组。组内的 \(group.bookIDs.count) 本书及其进度和笔记都会保留。其他分组不受影响。")
         }
         .navigationTitle("管理分组")
         .navigationBarTitleDisplayMode(.inline)

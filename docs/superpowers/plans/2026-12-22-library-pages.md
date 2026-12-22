@@ -30,18 +30,18 @@
 
 **Files:** `ios/VibeReading/Books/LibraryLayout.swift`、`ios/VibeReading/Books/BookLibrary.swift`、`ios/VibeReading/App/LibraryView.swift`、`ios/VibeReading/App/LibraryResults.swift`，新增 `ios/VibeReading/App/LibrarySidebar.swift`。测试见 `ios/VibeReadingTests/Library/LibraryLayoutTests.swift`、`ios/VibeReadingTests/Library/LibraryImportTests.swift` 和 `ios/VibeReadingUITests/LibraryJourneyTests.swift`。
 
-- [ ] 为 `LibraryLayout.sidebarWidth(available:accessibility:)` 写宽度断言。1194 点显示分组栏，600 点、辅助字号及无效宽度返回零。缺失副本提示应指向「书库」的「打开 PDF」，不再指向「欢迎页」。
-- [ ] 运行 `swift test --package-path ios --disable-swift-testing --filter 'LibraryLayoutTests|LibraryImportTests'` 确认上述差异；用下文同一命令复测。
-- [ ] 复用 `LibraryCatalog` 和同一个 `Binding<LibraryScope>` 驱动分组栏与窄屏菜单。用现有搜索、排序及多选用例核对切组、切布局、隐藏计数和键盘焦点。
+- [x] 为 `LibraryLayout.sidebarWidth(available:accessibility:)` 写宽度断言。1194 点显示分组栏，600 点、辅助字号及无效宽度返回零。缺失副本提示应指向「书库」的「打开 PDF」，不再指向「欢迎页」。
+- [x] 运行 `swift test --package-path ios --disable-swift-testing --filter 'LibraryLayoutTests|LibraryImportTests'` 确认上述差异；用下文同一命令复测。
+- [x] 复用 `LibraryCatalog` 和同一个 `Binding<LibraryScope>` 驱动分组栏与窄屏菜单。为现有搜索、排序及多选用例补充分组栏及菜单检查。
 
 ### Task 2: 整页导航与续读
 
-**Files:** `ios/VibeReading/App/ReaderScreen.swift`、`ReaderSession.swift`、`LibraryView.swift`、`LibraryGroupEditor.swift`、`LibraryBatchView.swift`、`ChapterManager.swift`、`ios/VibeReading/Cards/CardList.swift`、`CardActions.swift`。测试见 `ios/VibeReadingUITests/LibraryJourneyTests.swift`、`ChapterManagementTests.swift`、`ReaderJourneyTests.swift` 及 `ios/VibeReadingTests/LibraryManagementSessionTests.swift`。
+**Files:** `ios/VibeReading/App/ReaderScreen.swift`、`ReaderSession.swift`、`LibraryView.swift`、`LibraryRenameView.swift`、`LibraryGroupEditor.swift`、`LibraryBatchView.swift`、`ChapterManager.swift`、`ios/VibeReading/Cards/CardList.swift`、`CardActions.swift`。测试见 `ios/VibeReadingUITests/LibraryJourneyTests.swift`、`ChapterManagementTests.swift`、`ReaderJourneyTests.swift` 及 `ios/VibeReadingTests/LibraryManagementSessionTests.swift`。
 
-- [ ] 先更新旧欢迎页与关闭弹窗相关断言，增加整页尺寸检查。空库应有 `book.open`、`library.import`，不应有虚假的续读目标；阅读时应直接可点 `library.open`。检查旧实现仍使用 sheet 及二级入口。
-- [ ] 让应用在恢复完成后再显示首页，复用一个会话及原生导航。离开阅读前收起选文与键盘并捕获位置，只有成功打开才进入阅读。修正空库、删书、恢复失败和只读打开的返回路径。
-- [ ] 把管理章节、卡片编辑、管理分组、分组成员、导入结果和批量删除核对放到导航层级里。保留保存中禁用和取消边界，子页错误就地展示。复测新建分组后取消、批量编辑与删除、导入后勾选新书、分章预览保存、聊天与草稿。
-- [ ] 更新 [README](../../../README.md)、[现行产品规格](../../product/mvp-v0.3.md)、[项目状态](../../../PROJECT_STATUS.md)，按相关路径提交应用、测试和文档。
+- [x] 先更新旧欢迎页与关闭弹窗相关断言，增加整页尺寸检查。空库应有 `book.open`、`library.import`，不应有虚假的续读目标；阅读时应直接可点 `library.open`。检查旧实现仍使用 sheet 及二级入口。
+- [x] 让应用在恢复完成后再显示首页，复用一个会话及原生导航。离开阅读前收起选文与键盘并捕获位置，只有成功打开才进入阅读。修正空库、删书、恢复失败和只读打开的返回路径。
+- [x] 把管理章节、卡片编辑、书籍改名、管理分组、分组成员、导入结果和批量删除核对放到导航层级里。保留保存中禁用和取消边界，子页错误就地展示。
+- [x] 更新 [README](../../../README.md)、[现行产品规格](../../product/mvp-v0.3.md)、[项目状态](../../../PROJECT_STATUS.md)，按相关路径提交应用、测试和文档。
 
 ## 验证命令
 
@@ -57,5 +57,5 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 git diff --check
 ```
 
-- [ ] 两组独立测试零失败，Debug 和 Release 分别显示 `TEST BUILD SUCCEEDED`、`BUILD SUCCEEDED`，Release 不含调试样书。核对中文文档的相对链接。
-- [ ] 设备空闲且可用时按[独立安装步骤](../../research/2026-12-21-ipad-library.md#验证方法)用 `xcodebuild test-without-building` 核对 iPad 页面。若设备正由其他工作占用或锁定，单独记录尚未验证的内容。
+- [x] 两组独立测试零失败，Debug 和 Release 分别显示 `TEST BUILD SUCCEEDED`、`BUILD SUCCEEDED`，Release 不含调试样书。核对中文文档的相对链接。
+- [ ] 设备空闲且可用时按[独立安装步骤](../../research/2026-12-21-ipad-library.md#验证方法)用 `xcodebuild test-without-building` 核对 iPad 页面，覆盖搜索、切组、隐藏计数、软键盘、新建分组后取消、批量编辑与删除、导入后勾选新书、分章预览保存、聊天与草稿。若设备正由其他工作占用或锁定，单独记录尚未验证的内容。

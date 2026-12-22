@@ -5,7 +5,7 @@ struct ChapterManager: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var draft: ChapterDraft
-    @State private var path: [Int] = []
+    @State private var editing: Int?
     @State private var positioned = false
     @State private var saving = false
     @State private var failure: String?
@@ -16,52 +16,51 @@ struct ChapterManager: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                if !typeSize.isAccessibilitySize {
-                    summary
-                    Divider()
-                }
-                chapterList
+        VStack(spacing: 0) {
+            if !typeSize.isAccessibilitySize {
+                summary
+                Divider()
             }
-            .navigationTitle(typeSize.isAccessibilitySize && draft.hasChanges ? "章节预览" : "管理章节")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .accessibilityIdentifier("chapters.cancel")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView("正在保存章节")
-                    } else {
-                        Button("保存", action: save)
-                            .disabled(!draft.hasChanges || !session.canManageChapters)
-                            .accessibilityIdentifier("chapters.save")
-                    }
-                }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Button("撤销上一步", systemImage: "arrow.uturn.backward") { draft.undo() }
-                        .disabled(!draft.canUndo)
-                        .accessibilityIdentifier("chapters.undo")
-                    Spacer()
-                    Button("恢复自动目录") { draft.reset() }
-                        .disabled(!draft.canReset)
-                        .accessibilityIdentifier("chapters.reset")
+            chapterList
+        }
+        .navigationTitle(typeSize.isAccessibilitySize && draft.hasChanges ? "章节预览" : "管理章节")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden()
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { dismiss() }
+                    .accessibilityIdentifier("chapters.cancel")
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if saving {
+                    ProgressView("正在保存章节")
+                } else {
+                    Button("保存", action: save)
+                        .disabled(!draft.hasChanges || !session.canManageChapters)
+                        .accessibilityIdentifier("chapters.save")
                 }
             }
-            .navigationDestination(for: Int.self) { start in
-                if let index = draft.chapters.firstIndex(where: { $0.id == start }),
-                   let form = ChapterForm(draft: draft, index: index, readingPageIndex: session.page) {
-                    ChapterEditor(form: form) { preview in
-                        path.removeAll()
-                        draft = preview
-                    }
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button("撤销上一步", systemImage: "arrow.uturn.backward") { draft.undo() }
+                    .disabled(!draft.canUndo)
+                    .accessibilityIdentifier("chapters.undo")
+                Spacer()
+                Button("恢复自动目录") { draft.reset() }
+                    .disabled(!draft.canReset)
+                    .accessibilityIdentifier("chapters.reset")
+            }
+        }
+        .navigationDestination(item: $editing) { start in
+            if let index = draft.chapters.firstIndex(where: { $0.id == start }),
+               let form = ChapterForm(draft: draft, index: index, readingPageIndex: session.page) {
+                ChapterEditor(form: form) { preview in
+                    editing = nil
+                    draft = preview
                 }
             }
         }
         .disabled(saving)
-        .interactiveDismissDisabled(draft.hasChanges || !path.isEmpty || saving)
         .alert("章节未保存", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("知道了", role: .cancel) { failure = nil }
         } message: { Text(failure ?? "") }
@@ -106,7 +105,7 @@ struct ChapterManager: View {
                 ForEach(Array(draft.chapters.enumerated()), id: \.element.id) { index, chapter in
                     let current = chapter.pages.contains(session.page)
                     let changed = !original.contains(chapter)
-                    Button { path.append(chapter.id) } label: {
+                    Button { editing = chapter.id } label: {
                         ChapterRow(chapter: chapter, count: counts[index], current: current, changed: changed)
                     }
                     .buttonStyle(.plain)

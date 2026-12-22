@@ -3,12 +3,12 @@ import SwiftUI
 struct CardList: View {
     let session: ReaderSession
     let wide: Bool
+    let edit: (UUID) -> Void
     @State private var position = ScrollPosition(idType: UUID.self)
     @State private var firstVisible: UUID?
     @State private var scrollOffset: CGFloat = 0
     @State private var frames: [UUID: CGRect] = [:]
     @State private var restoring: CardListPosition?
-    @State private var editingCard: ReadingCard?
 
     var body: some View {
         ZStack {
@@ -17,17 +17,11 @@ struct CardList: View {
                 .allowsHitTesting(session.activeCardID == nil)
                 .accessibilityHidden(session.activeCardID != nil)
             if case let .conversation(id) = session.sidebar, let card = session.record.cards[id] {
-                ConversationPane(session: session, card: card, wide: wide) { editingCard = card }
+                ConversationPane(session: session, card: card, wide: wide) { edit(card.id) }
                     .id(id)
             }
         }
         .disabled(session.tools.activity == .drawing)
-        .sheet(item: $editingCard, onDismiss: {
-            if session.tools.activity == .editing { session.tools.activity = .idle }
-        }) { card in
-            CardEditor(session: session, card: card)
-                .onAppear { session.tools.activity = .editing }
-        }
     }
 
     private var list: some View {
@@ -145,7 +139,7 @@ struct CardList: View {
                     .onTapGesture { locate() }
                 Spacer()
                 CardActions(session: session, card: card, wide: wide, inConversation: false) {
-                    editingCard = card
+                    edit(card.id)
                 }
             }
             if let title = card.customTitle {

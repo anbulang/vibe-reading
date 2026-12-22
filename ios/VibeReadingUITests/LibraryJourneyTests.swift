@@ -8,6 +8,7 @@ final class LibraryJourneyTests: XCTestCase {
         tap(app.buttons["library.import"])
         let counts = app.staticTexts["library.import.summary"]
         XCTAssertTrue(counts.waitForExistence(timeout: 10))
+        assertPage("导入结果", in: app)
         XCTAssertEqual(counts.label, summary)
     }
 
@@ -17,6 +18,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["chat.back"].waitForExistence(timeout: 6))
         showLibrary(app)
         importBooks(app, expecting: "导入 2 本 · 跳过 2 份 · 失败 1 份")
+        capture("Pages-Import")
         let items = app.descendants(matching: .any)
         for (index, file, detail) in [(3, "无效.pdf", "无法读取"), (0, "滑动窗口.pdf", "书库已有"),
                                       (2, "教材副本.pdf", "本次导入")] {
@@ -60,9 +62,9 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertFalse(old.label.contains("imported"))
     }
 
-    func testLibraryImportSingleAndRepeatKeepWelcomePageAndFilters() {
+    func testLibraryImportSingleAndRepeatKeepLibraryHomeAndFilters() {
         let app = launch(extra: ["-vr-empty-library", "-vr-import-single"])
-        tap(app.buttons["library.open"])
+        assertLibraryHome(app)
         importBooks(app, expecting: "导入 1 本 · 跳过 0 份 · 失败 0 份")
         tap(app.buttons["library.import.done"])
         XCTAssertTrue(row(app, "教材", containing: "第 1 页").exists)
@@ -72,14 +74,11 @@ final class LibraryJourneyTests: XCTestCase {
         importBooks(app, expecting: "导入 0 本 · 跳过 1 份 · 失败 0 份")
         XCTAssertFalse(app.buttons["library.import.select"].exists)
         tap(app.buttons["library.import.done"])
-        XCTAssertTrue(app.buttons["library.close"].waitForExistence(timeout: 6))
+        assertLibraryHome(app)
         XCTAssertEqual(search.value as? String, "missing")
-        tap(app.buttons["library.close"])
-        XCTAssertTrue(app.buttons["book.open"].waitForExistence(timeout: 6))
         app.terminate()
         let resumed = launch(resume: true)
-        XCTAssertTrue(resumed.buttons["book.open"].waitForExistence(timeout: 6))
-        tap(resumed.buttons["library.open"])
+        assertLibraryHome(resumed)
         XCTAssertTrue(row(resumed, "教材", containing: "第 1 页").exists)
     }
 
@@ -108,6 +107,7 @@ final class LibraryJourneyTests: XCTestCase {
         tap(app.buttons["library.batch.delete"])
         let warning = app.staticTexts["library.batch.warning"]
         XCTAssertTrue(warning.waitForExistence(timeout: 6))
+        assertPage("确认删除", in: app)
         for text in ["无法撤销", "本机 PDF 副本", "分组归属", "阅读进度", "手动分章", "卡片",
                      "对话", "草稿", "手写", "原始 PDF 不受影响"] {
             XCTAssertTrue(warning.label.contains(text), text)
@@ -119,6 +119,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(hidden.label.contains("正在读"))
         XCTAssertTrue(hidden.label.contains("不在当前结果"))
         XCTAssertTrue(app.buttons["library.batch.delete.confirm"].label.contains("2 本"))
+        capture("Pages-Delete")
         tap(app.buttons["library.batch.delete.cancel"])
         XCTAssertTrue(app.buttons[otherID].wait(for: \.isSelected, toEqual: true, timeout: 6))
         XCTAssertEqual(search.value as? String, "atlas")
@@ -198,11 +199,10 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["library.import"].isHittable)
         XCTAssertFalse(app.buttons["library.select"].exists)
-        tap(app.buttons["library.close"])
-        XCTAssertTrue(app.buttons["book.open"].waitForExistence(timeout: 6))
+        assertLibraryHome(app)
         app.terminate()
         let resumed = launch(resume: true)
-        tap(resumed.buttons["library.open"])
+        assertLibraryHome(resumed)
         XCTAssertTrue(resumed.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
     }
 
@@ -321,10 +321,7 @@ final class LibraryJourneyTests: XCTestCase {
         // 横屏时键盘会挡住网格第一行的「⋯」。排序后应能直接管理匹配的书。
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(search.value as? String, "atla")
-        let result = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        result.name = "Shelf-filter-sorted"
-        result.lifetime = .keepAlways
-        add(result)
+        capture("Shelf-filter-sorted")
         choose("置顶", on: app.buttons[other], in: app)
         XCTAssertEqual(row(app, "atlas", containing: "已置顶").identifier, other)
         XCTAssertEqual(search.value as? String, "atla")
@@ -357,11 +354,13 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(layoutButton("网格", in: app).isSelected)
         XCTAssertGreaterThan(other.frame.minX, active.frame.minX)
         let gridWidth = active.frame.width
+        capture("Pages-Grid")
         switchTo("列表", in: app)
         XCTAssertGreaterThan(active.frame.width, gridWidth)
         XCTAssertGreaterThan(other.frame.minY, active.frame.minY)
         XCTAssertEqual(active.identifier, id)
-        tap(app.buttons["library.close"])
+        capture("Pages-List")
+        tap(app.buttons["library.resume"])
         showLibrary(app)
         XCTAssertTrue(layoutButton("列表", in: app).wait(for: \.isSelected, toEqual: true, timeout: 6))
         app.terminate()
@@ -383,6 +382,7 @@ final class LibraryJourneyTests: XCTestCase {
         showLibrary(app)
         XCTAssertTrue(app.buttons["library.scope"].wait(for: \.isHittable, toEqual: true, timeout: 6))
         XCTAssertFalse(app.buttons["library.scope.all"].exists)
+        capture("Pages-Accessibility")
         selectScope("ungrouped", in: app)
         assertScope("ungrouped", named: "未分组", in: app)
         tap(app.buttons["library.manageGroups"])
@@ -419,7 +419,7 @@ final class LibraryJourneyTests: XCTestCase {
             XCTAssertTrue(book.label.contains("reading"))
             choose("删除", on: book, in: app)
             tap(app.alerts.firstMatch.buttons["取消"])
-            XCTAssertTrue(app.buttons["library.close"].exists)
+            XCTAssertTrue(app.buttons["library.resume"].exists)
             XCTAssertTrue(app.buttons[id].exists)
         }
     }
@@ -433,7 +433,7 @@ final class LibraryJourneyTests: XCTestCase {
             switchTo(layout, in: app)
             let unavailable = row(app, "第二本样书", containing: "副本不可用")
             choose("重命名", on: unavailable, in: app)
-            tap(app.alerts["重命名"].buttons["取消"])
+            tap(app.buttons["library.rename.cancel"])
             tap(unavailable)
             tap(app.alerts["无法打开"].buttons["知道了"])
         }
@@ -444,8 +444,9 @@ final class LibraryJourneyTests: XCTestCase {
 
     func testEmptyLibraryAllowsGroupSetupAndStillOffersImport() {
         let app = launch(extra: ["-vr-empty-library"])
-        tap(app.buttons["library.open"])
+        assertLibraryHome(app)
         tap(app.buttons["library.manageGroups"])
+        assertPage("管理分组", in: app)
         newGroup("reading", in: app)
         let group = groupRow("reading", in: app)
         let id = String(group.identifier.dropFirst("groups.row.".count))
@@ -453,11 +454,12 @@ final class LibraryJourneyTests: XCTestCase {
         selectScope(id, in: app)
         XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["library.import"].isHittable)
-        tap(app.buttons["library.close"])
-        tap(app.buttons["library.open"])
-        assertScope("all", named: "全部", in: app)
-        tap(app.buttons["library.manageGroups"])
-        XCTAssertTrue(groupRow("reading", in: app).identifier.hasSuffix(id))
+        app.terminate()
+        let restarted = launch(resume: true)
+        assertLibraryHome(restarted)
+        assertScope("all", named: "全部", in: restarted)
+        tap(restarted.buttons["library.manageGroups"])
+        XCTAssertTrue(groupRow("reading", in: restarted).identifier.hasSuffix(id))
     }
 
     private func fillName(_ field: XCUIElement, with name: String) {
@@ -478,6 +480,7 @@ final class LibraryJourneyTests: XCTestCase {
 
     private func newGroup(_ name: String, in app: XCUIApplication) {
         tap(app.buttons["groups.new"])
+        assertPage("新建分组", in: app)
         enterGroupName(name, in: app)
     }
 
@@ -507,10 +510,10 @@ final class LibraryJourneyTests: XCTestCase {
     private func rename(_ target: XCUIElement, to title: String, in app: XCUIApplication) {
         let bookID = target.identifier
         choose("重命名", on: target, in: app)
-        let alert = app.alerts["重命名"]
-        fillName(alert.textFields.firstMatch, with: title)
-        tap(alert.buttons["保存"])
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
+        let field = app.textFields["library.title"]
+        fillName(field, with: title)
+        tap(app.buttons["library.rename.save"])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6))
         let renamed = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", bookID, title)
         XCTAssertTrue(app.buttons.matching(renamed).firstMatch.waitForExistence(timeout: 6))
     }
@@ -595,7 +598,7 @@ final class LibraryJourneyTests: XCTestCase {
         tap(app.buttons["library.addBooks"])
         let member = first.replacingOccurrences(of: "library.book.", with: "groups.member.")
         tap(app.buttons[member])
-        // iPad 弹窗下方的书库也保留着同名搜索框。
+        assertPage("选择书籍", in: app)
         let search = app.navigationBars["选择书籍"].searchFields.firstMatch
         tap(search)
         search.typeText("atla")
@@ -660,15 +663,21 @@ final class LibraryJourneyTests: XCTestCase {
         let first = row(app, "滑动窗口", containing: "正在读")
         let identity = first.identifier
         choose("重命名", on: first, in: app)
-        let alert = app.alerts["重命名"]
-        let field = alert.textFields.firstMatch
+        assertPage("重命名书籍", in: app)
+        let field = app.textFields["library.title"]
         XCTAssertTrue(field.waitForExistence(timeout: 6))
         XCTAssertEqual(field.value as? String, "滑动窗口")
-        XCTAssertFalse(alert.buttons["保存"].isEnabled)
-        tap(alert.buttons["取消"])
+        let save = app.buttons["library.rename.save"]
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertLessThan(field.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        capture("Pages-Rename")
+        fillName(field, with: "draft")
+        tap(app.buttons["library.rename.cancel"])
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
         choose("重命名", on: first, in: app)
         fillName(field, with: "A")
-        tap(alert.buttons["保存"])
+        tap(save)
         let changed = row(app, "A", containing: "正在读")
         XCTAssertEqual(changed.identifier, identity)
         let label = changed.label
@@ -713,13 +722,11 @@ final class LibraryJourneyTests: XCTestCase {
         tap(app.alerts["删除《滑动窗口》？"].buttons["删除"])
         XCTAssertTrue(first.waitForNonExistence(timeout: 6))
         XCTAssertFalse(row(app, "第二本样书", containing: "第 3 页").label.contains("正在读"))
-        tap(app.buttons["library.close"])
-        XCTAssertTrue(app.buttons["book.open"].waitForExistence(timeout: 6))
+        assertLibraryHome(app)
         app.terminate()
 
         let restarted = launch(resume: true)
-        XCTAssertTrue(restarted.buttons["book.open"].waitForExistence(timeout: 6))
-        tap(restarted.buttons["library.open"])
+        assertLibraryHome(restarted)
         choose("删除", on: row(restarted, "第二本样书", containing: "第 3 页"), in: restarted)
         tap(restarted.alerts["删除《第二本样书》？"].buttons["删除"])
         XCTAssertTrue(restarted.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
@@ -741,10 +748,17 @@ final class LibraryJourneyTests: XCTestCase {
     }
 
     private func showLibrary(_ app: XCUIApplication) {
-        tap(app.buttons["book.chapters"])
-        XCTAssertTrue(app.buttons["library.open"].waitForExistence(timeout: 6))
         tap(app.buttons["library.open"])
-        XCTAssertTrue(app.buttons["library.close"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["library.resume"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        assertPage("书库", in: app)
+    }
+
+    private func assertLibraryHome(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["book.open"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        assertPage("书库", in: app)
+        XCTAssertTrue(app.buttons["library.import"].isHittable)
+        XCTAssertFalse(app.buttons["library.resume"].exists)
+        XCTAssertFalse(app.buttons["book.chapters"].exists)
     }
 
     private func row(_ app: XCUIApplication, _ title: String, containing detail: String) -> XCUIElement {
@@ -756,7 +770,8 @@ final class LibraryJourneyTests: XCTestCase {
     }
 
     private func waitForReader(_ app: XCUIApplication) {
-        XCTAssertTrue(app.buttons["library.close"].waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["library.open"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertFalse(app.buttons["library.resume"].exists)
         XCTAssertTrue(app.buttons["book.chapters"].wait(for: \.isHittable, toEqual: true, timeout: 6))
     }
 
@@ -829,12 +844,65 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["阅读记录无法恢复 · 只读"].waitForExistence(timeout: 6))
     }
 
-    func testWelcomeAlwaysOffersLibraryAndEmptyStateOffersImport() {
+    func testEmptyLaunchShowsLibraryWithoutAnIntermediateWelcomePage() {
         let app = launch(extra: ["-vr-empty-library"])
-        tap(app.buttons["library.open"])
+        assertLibraryHome(app)
         XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["library.import"].isHittable)
-        tap(app.buttons["library.close"])
-        XCTAssertTrue(app.buttons["book.open"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertFalse(app.buttons["library.open"].exists)
+        capture("Pages-Empty")
+    }
+
+    func testPortraitReturnToBookKeepsThePageAndSidebarFitsBesideResults() {
+        let app = launch()
+        showLibrary(app)
+        tap(row(app, "第二本样书", containing: "第 3 页"))
+        waitForReader(app)
+        XCTAssertTrue(app.staticTexts["3 / 4"].waitForExistence(timeout: 6))
+        let portraitWidth = app.frame.height
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.wait(for: \.frame.width, toEqual: portraitWidth, timeout: 6))
+        showLibrary(app)
+        let current = row(app, "第二本样书", containing: "正在读")
+        XCTAssertTrue(current.label.contains("第 3 页"))
+        if app.frame.width >= 800 {
+            let all = app.buttons["library.scope.all"]
+            XCTAssertTrue(all.isHittable)
+            XCTAssertLessThan(all.frame.maxX, current.frame.minX)
+        } else {
+            XCTAssertTrue(app.buttons["library.scope"].isHittable)
+        }
+        capture("Pages-Portrait")
+        tap(app.buttons["library.resume"])
+        waitForReader(app)
+        showLibrary(app)
+        XCTAssertTrue(row(app, "第二本样书", containing: "正在读").label.contains("第 3 页"))
+    }
+
+    func testReturnFromReaderAndResumeInOneTapKeepsConversationAndSearch() {
+        let app = launch()
+        waitForReader(app)
+        let entry = app.buttons["library.open"]
+        XCTAssertLessThan(entry.frame.midX, app.buttons["book.chapters"].frame.midX)
+        capture("Pages-Reader")
+        tap(app.buttons["card.open"])
+        let draft = app.textFields["chat.draft"]
+        tap(draft)
+        draft.typeText("stride 2")
+        XCTAssertEqual(draft.value as? String, "stride 2")
+        showLibrary(app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("missing")
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        tap(app.buttons["library.resume"])
+        waitForReader(app)
+        XCTAssertTrue(draft.waitForExistence(timeout: 6))
+        XCTAssertEqual(draft.value as? String, "stride 2")
+        showLibrary(app)
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        XCTAssertEqual(search.value as? String, "missing")
+        tap(app.buttons["library.clearSearch"])
+        XCTAssertTrue(row(app, "滑动窗口", containing: "正在读").exists)
     }
 }

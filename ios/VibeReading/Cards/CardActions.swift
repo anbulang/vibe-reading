@@ -85,42 +85,41 @@ struct CardEditor: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("标题") {
-                    TextField("给这张卡起个名字", text: $title)
-                        .accessibilityIdentifier("card.title")
-                }
-                Section("我的备注") {
-                    TextEditor(text: $note)
-                        .frame(minHeight: 124)
-                        .accessibilityLabel("我的备注")
-                        .accessibilityIdentifier("card.note")
-                }
-                Section("第 \(card.source.page.index + 1) 页 · \(card.source.text == nil ? "手写" : "原文")") {
-                    if let source = card.source.text {
-                        Text(source.quote).lineSpacing(4).foregroundStyle(.secondary)
-                    } else if let ink = card.attachments.first {
-                        InkPreview(copy: ink, height: 108)
-                    }
+        Form {
+            Section("标题") {
+                TextField("给这张卡起个名字", text: $title)
+                    .accessibilityIdentifier("card.title")
+            }
+            Section("我的备注") {
+                TextEditor(text: $note)
+                    .frame(minHeight: 124)
+                    .accessibilityLabel("我的备注")
+                    .accessibilityIdentifier("card.note")
+            }
+            Section("第 \(card.source.page.index + 1) 页 · \(card.source.text == nil ? "手写" : "原文")") {
+                if let source = card.source.text {
+                    Text(source.quote).lineSpacing(4).foregroundStyle(.secondary)
+                } else if let ink = card.attachments.first {
+                    InkPreview(copy: ink, height: 108)
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("编辑卡片")
-            .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(changed)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }.accessibilityIdentifier("card.cancel")
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("编辑卡片")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden()
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { dismiss() }.accessibilityIdentifier("card.cancel")
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    session.editCard(card.id, title: title, note: note)
+                    dismiss()
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        session.editCard(card.id, title: title, note: note)
-                        dismiss()
-                    }
-                    .disabled(!changed || session.editableCard(card.id) == nil)
-                    .accessibilityIdentifier("card.save")
-                }
+                .disabled(!changed || session.editableCard(card.id) == nil)
+                .accessibilityIdentifier("card.save")
             }
         }
     }

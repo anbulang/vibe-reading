@@ -33,6 +33,7 @@ final class ChapterManagementTests: XCTestCase {
         tap(app.buttons["book.chapters"])
         tap(app.buttons["chapters.manage"])
         XCTAssertTrue(app.buttons["chapters.row.1"].waitForExistence(timeout: 4))
+        assertPage("管理章节", in: app)
     }
 
     private func save(_ app: XCUIApplication) {
@@ -45,6 +46,7 @@ final class ChapterManagementTests: XCTestCase {
     private func previewSplit(_ app: XCUIApplication) {
         tap(app.buttons["chapters.row.1"])
         tap(app.segmentedControls.buttons["拆分"])
+        assertPage("调整章节", in: app)
         let field = app.textFields["chapters.newTitle"]
         tap(field)
         field.typeText("Part B")
@@ -64,7 +66,9 @@ final class ChapterManagementTests: XCTestCase {
         let app = launch("fresh")
         manage(app)
         XCTAssertFalse(app.buttons["chapters.save"].isEnabled)
+        capture("Pages-Chapters")
         previewSplit(app)
+        capture("Pages-ChapterPreview")
         tap(app.buttons["chapters.undo"])
         XCTAssertTrue(app.buttons["chapters.row.2"].waitForNonExistence(timeout: 3))
         XCTAssertFalse(app.buttons["chapters.save"].isEnabled)
@@ -137,7 +141,7 @@ final class ChapterManagementTests: XCTestCase {
         let second = app.buttons["chapters.row.3"]
         let list = app.collectionViews["chapters.list"]
         // 第二章可能只露出一行且被底部工具栏覆盖。
-        list.swipeUp(velocity: .slow)
+        if !second.isHittable { list.swipeUp(velocity: .slow) }
         tap(second)
         let title = app.textFields["chapters.title"]
         focusForTyping(title, in: app)
@@ -153,15 +157,23 @@ final class ChapterManagementTests: XCTestCase {
         list.swipeDown(velocity: .slow)
         XCTAssertTrue(first.waitForExistence(timeout: 4))
         XCTAssertTrue(first.label.contains("第 1–3 页"))
-        // 最大字号下两段说明都需要换行。仅断言无障碍文案无法发现屏幕上的截断。
+        // 整页显示时一行可能放得下。空间不足时仍需完整换行，不能只核对辅助功能文案。
         let heading = app.staticTexts["sample"]
         let position = app.staticTexts["PDF 共 5 页 · 3 章 · 当前第 1 页"]
         let notice = app.staticTexts["预览中，保存后生效。原书和批注保持不变。"]
         XCTAssertTrue(heading.exists && position.exists && notice.exists)
-        XCTAssertGreaterThan(position.frame.height, heading.frame.height)
-        XCTAssertGreaterThan(notice.frame.height, heading.frame.height)
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        for (item, style) in [(position, UIFont.TextStyle.subheadline), (notice, .footnote)] {
+            let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
+            let width = (item.label as NSString).size(withAttributes: [.font: font]).width
+            if width > item.frame.width + 4 {
+                XCTAssertGreaterThan(item.frame.height, heading.frame.height)
+            } else {
+                XCTAssertGreaterThanOrEqual(item.frame.height, font.lineHeight - 3)
+            }
+        }
         let moved = app.buttons["chapters.row.4"]
-        list.swipeUp(velocity: .slow)
+        if !moved.isHittable { list.swipeUp(velocity: .slow) }
         XCTAssertTrue(moved.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertTrue(moved.label.contains("Next"))
     }

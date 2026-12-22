@@ -52,7 +52,10 @@ final class LibraryManagementSessionTests: LibraryTestCase {
         let session = ReaderSession(root: root)
         await session.restore()
         XCTAssertNil(session.book)
-        XCTAssertTrue(try XCTUnwrap(session.message).contains("打开 PDF"))
+        let message = try XCTUnwrap(session.message)
+        XCTAssertTrue(message.contains("书库"))
+        XCTAssertTrue(message.contains("打开 PDF"))
+        XCTAssertFalse(message.contains("欢迎页"))
         let result = await session.library.importPDFs([file])
         XCTAssertEqual(result.skipped.count, 1)
         XCTAssertNil(session.book)
@@ -359,6 +362,26 @@ final class LibraryManagementSessionTests: LibraryTestCase {
         }
         let after = try await session.library.shelf()
         XCTAssertEqual(after, books)
+    }
+
+    func testReadOnlyPositionSurvivesReturnFromLibraryWithoutOverwritingBrokenRecord() async throws {
+        let session = ReaderSession(root: root)
+        try await session.open(.file(sample("只读样书", pages: 4)))
+        let book = try XCTUnwrap(session.book)
+        let bytes = Data("保留这份记录".utf8)
+        try bytes.write(to: recordURL(book))
+        let restart = ReaderSession(root: root)
+        await restart.restore()
+        XCTAssertTrue(restart.readOnly)
+        let position = ReadingPosition(pageIndex: 2, pagePoint: .init(x: 100, y: 200), fitRatio: 2)
+        restart.savePosition(position)
+        try await restart.open(.shelf(book.id))
+        XCTAssertEqual(restart.record.position, position)
+        await restart.flush()
+        XCTAssertEqual(try Data(contentsOf: recordURL(book)), bytes)
+        let next = ReaderSession(root: root)
+        await next.restore()
+        XCTAssertNil(next.record.position)
     }
 
     func testDeletingReadOnlyCurrentDoesNotAutoOpenRemainingBook() async throws {
