@@ -935,13 +935,21 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(row(app, "第二本样书", containing: "正在读").label.contains("第 3 页"))
     }
 
+    private func enterDraft(_ text: String, in app: XCUIApplication) {
+        let draft = app.textFields["chat.draft"]
+        tap(draft)
+        // 真机录屏中，点到输入框时键盘仍在展开。等输入框移到软键盘上方再打字。
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+        XCTAssertLessThanOrEqual(draft.frame.maxY, keyboard.frame.minY)
+        draft.typeText(text)
+        XCTAssertEqual(draft.value as? String, text)
+    }
+
     func testRetryDraftSaveFromLibraryAndReadItAfterRestart() {
         let app = launch(extra: ["-vr-fail-draft-once"])
         tap(app.buttons["card.open"])
-        let draft = app.textFields["chat.draft"]
-        tap(draft)
-        draft.typeText("save this draft")
-        XCTAssertEqual(draft.value as? String, "save this draft")
+        enterDraft("save this draft", in: app)
         showLibrary(app)
         let retry = app.buttons["reader.retry"]
         XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 6))
@@ -964,10 +972,8 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertLessThan(entry.frame.midX, app.buttons["book.chapters"].frame.midX)
         capture("Pages-Reader")
         tap(app.buttons["card.open"])
+        enterDraft("stride 2", in: app)
         let draft = app.textFields["chat.draft"]
-        tap(draft)
-        draft.typeText("stride 2")
-        XCTAssertEqual(draft.value as? String, "stride 2")
         tap(app.buttons["book.chapters"])
         tap(app.buttons["chapters.manage"])
         assertPage("管理章节", in: app)
