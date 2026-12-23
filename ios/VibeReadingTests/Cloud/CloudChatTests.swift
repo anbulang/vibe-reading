@@ -100,24 +100,33 @@ final class CloudChatTests: CloudPDFTestCase {
         let original = "D:/PRIVATE-FOLDER/chapter"
         let selection = "~/selected.txt"
         let question = "../example.txt 和这个例子有什么区别？"
-        var book = try makeBook(lines: [original + "\n" + selection, "采购记录。"],
-                                pdfTitle: original, lineStep: 17)
-        book.title = "新书名"
-        let anchor = try text(selection, in: book)
-        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: question)
-        let input = CloudChat.Input(root: "https://books.invalid", model: "reader", context: context,
-                                    question: question, history: [])
-        let request = try CloudChat.request(for: input, key: "synthetic")
-        let data = try XCTUnwrap(request.httpBody)
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE-FOLDER"))
-        let messages = try XCTUnwrap(json(data)["messages"] as? [[String: String]])
-        let material = try json(Data(try XCTUnwrap(messages.last?["content"]).utf8))
-        XCTAssertEqual(material["title"] as? String, "新书名")
-        XCTAssertEqual(material["author"] as? String, "Lin")
-        XCTAssertEqual(material["chapter"] as? String, "控制")
-        XCTAssertEqual(material["question"] as? String, question)
-        let sources = try XCTUnwrap(material["sources"] as? [[String: Any]])
-        XCTAssertEqual(sources.compactMap { $0["text"] as? String }, [selection])
+        for (pdfTitle, printed) in [
+            (original, original), (original, original + "/"), (original + "/", original),
+            ("D:/PRIVATE-FOLDER/第一行\n第二行", "D:/PRIVATE-FOLDER/第一行 第二行/"),
+            ("D:/PRIVATE-FOLDER/第一行\n第二行/", "D:/PRIVATE-FOLDER/第一行 第二行")
+        ] {
+            var book = try makeBook(lines: [printed + "\n" + selection, "采购记录。"],
+                                    pdfTitle: pdfTitle, lineStep: 17)
+            let anchor = try text(selection, in: book)
+            let placeholder = "本地 PDF · \(book.id.prefix(6).uppercased())"
+            for (title, expected) in [(placeholder, "未命名书籍"), ("新书名", "新书名")] {
+                book.title = title
+                let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: question)
+                let input = CloudChat.Input(root: "https://books.invalid", model: "reader", context: context,
+                                            question: question, history: [])
+                let request = try CloudChat.request(for: input, key: "synthetic")
+                let data = try XCTUnwrap(request.httpBody)
+                XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE-FOLDER"), "\(printed) \(title)")
+                let messages = try XCTUnwrap(json(data)["messages"] as? [[String: String]])
+                let material = try json(Data(try XCTUnwrap(messages.last?["content"]).utf8))
+                XCTAssertEqual(material["title"] as? String, expected)
+                XCTAssertEqual(material["author"] as? String, "Lin")
+                XCTAssertEqual(material["chapter"] as? String, "控制")
+                XCTAssertEqual(material["question"] as? String, question)
+                let sources = try XCTUnwrap(material["sources"] as? [[String: Any]])
+                XCTAssertEqual(sources.compactMap { $0["text"] as? String }, [selection])
+            }
+        }
     }
 
     func testVersionedCustomServiceOnlyReceivesSixRecentCompletePairsAndNoUnknownMetadata() throws {

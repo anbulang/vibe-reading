@@ -335,7 +335,7 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
 
     func testRenamingDoesNotExcludeOrdinaryPassagesMatchingTheOldPDFTitle() throws {
         let body = "连接需要三次握手。"
-        for original in [body, "/" + body, "./" + body] {
+        for original in [body, "/" + body, "./" + body, "../" + body + "/", "\\" + body + "\\"] {
             var book = try makeBook(lines: [body, "采购记录。"], pdfTitle: original)
             book.title = "网络手册"
             let anchor = try text("握手", in: book)
@@ -343,6 +343,30 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
             XCTAssertEqual(context.title, "网络手册")
             XCTAssertEqual(context.sources, [anchor, try text(body, in: book)], original)
         }
+    }
+
+    func testPathHeadingIgnoresTrailingSeparatorsWithoutChangingADirectSelection() throws {
+        for (metadata, printed) in [
+            ("/PRIVATE-FOLDER", "/PRIVATE-FOLDER/"),
+            ("../PRIVATE-FOLDER/", "../PRIVATE-FOLDER"),
+            ("D:/", "D://"),
+            (#"C:\PRIVATE-FOLDER"#, #"C:\PRIVATE-FOLDER\"#)
+        ] {
+            let book = try makeBook(lines: [printed + "\n选段", "采购记录。"], pdfTitle: metadata, lineStep: 17)
+            for quote in ["选段", printed] {
+                let anchor = try text(quote, in: book)
+                let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+                XCTAssertEqual(context.sources, [anchor], printed)
+            }
+        }
+    }
+
+    func testDriveRootDoesNotHideTheNumeratorOfAWrappedRatio() throws {
+        let body = "D/\nE 表示负债与权益之比。"
+        let book = try makeBook(lines: [body, "采购记录。"], pdfTitle: "D:/", lineStep: 17)
+        let anchor = try text("负债", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.sources, [anchor, try text(body, in: book)])
     }
 
     func testSlashesAndPunctuationSurviveRenamingAndInvalidChapters() throws {

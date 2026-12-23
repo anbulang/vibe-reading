@@ -52,8 +52,8 @@ enum ChapterRetrieval {
             }.map(matchingText))
             // 书库改名后仍要识别印在页上的路径型原题，避免随相邻段落发出。
             let paths = Set([title.path, pdfTitle.path, author.path, chapterTitle.path].compactMap {
-                $0?.trimmingCharacters(in: pathMargins)
-            }.map(matchingText))
+                $0.flatMap(pathHeadingKey)
+            })
             sources += try retrieve(pdf: pdf, chapter: chapter, headings: (names, paths), anchor: anchor, question: question)
         }
         try Task.checkCancellation()
@@ -219,8 +219,16 @@ enum ChapterRetrieval {
     }
 
     private static let headingMargins = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-    // 路径匹配必须保留开头的 /、./ 和 ../，否则普通正文也会被当成标题。
-    private static let pathMargins = headingMargins.subtracting(CharacterSet(charactersIn: "/\\.~"))
+    private static let pathLeadingMargins = headingMargins.subtracting(CharacterSet(charactersIn: "/\\.~"))
+
+    // 保留路径前缀，忽略末尾的标点和分隔符。根目录 D:/ 仍须保留首个分隔符。
+    private static func pathHeadingKey(_ raw: String) -> String? {
+        let scalars = raw.unicodeScalars
+        guard let separator = scalars.firstIndex(where: { $0 == "/" || $0 == "\\" }),
+              let start = scalars.firstIndex(where: { !pathLeadingMargins.contains($0) }) else { return nil }
+        let last = scalars.lastIndex(where: { !headingMargins.contains($0) }) ?? separator
+        return matchingText(String(scalars[start...max(separator, last)]))
+    }
 
     private static func resemblesPageLabel(_ line: String) -> Bool {
         let pattern = #/(?:page\s*|第\s*)?\d+\s*页?(?:\s*(?:/|of|共)\s*\d+\s*页?)?/#.ignoresCase()
@@ -278,7 +286,7 @@ enum ChapterRetrieval {
             let isPageLabel = resemblesPageLabel(line) &&
                 (edge || line.hasSuffix("页") || line.lowercased().hasPrefix("page"))
             let pathHeading = !headings.paths.isEmpty &&
-                headings.paths.contains(matchingText(text[range].trimmingCharacters(in: pathMargins)))
+                pathHeadingKey(String(text[range])).map(headings.paths.contains) == true
             if line.isEmpty || headings.names.contains(matchingText(line)) || pathHeading || isPageLabel {
                 if let paragraph { append(paragraph) }
                 paragraph = nil
