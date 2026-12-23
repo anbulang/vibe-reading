@@ -172,7 +172,8 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
     func testChapterHeadingAndPageLabelsDoNotCountAsUnsentBody() throws {
         let body = "温室暖风机的阈值为12度。"
         for page in ["控制\n" + body, body + "\n1", body + "\n第 1 页", "实验手册\n" + body + "\n— 1 —",
-                     body + "\n1 / 1", body + "\nPage 1 of 1", body + "\n第 1 页 共 1 页"] {
+                     body + "\n1 / 1", body + "\nPage 1 of 1", body + "\n第 1 页 共 1 页",
+                     body + "\n1 / 1\n实验手册", "控制\n7\n" + body, body + "\n1 of 1\n控制"] {
             let book = try makeBook(lines: [page])
             let anchor = try text("阈值", in: book)
             let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)

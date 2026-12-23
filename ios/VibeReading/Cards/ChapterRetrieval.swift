@@ -177,6 +177,8 @@ enum ChapterRetrieval {
             for gap in IndexSet(integersIn: offsets).subtracting(sent).rangeView {
                 let range = NSRange(location: gap.lowerBound - item.range.location, length: gap.count)
                 let unsent = (item.text as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+                // 允许引用折行数字，但只剩疑似页码时不能据此认定仍有未提供的正文。
+                if resemblesPageLabel(unsent.trimmingCharacters(in: headingMargins)) { continue }
                 // 另一页出现的短句也可能已包含在选段或某个补充段落里。
                 if unsent.contains(where: { $0.isLetter || $0.isNumber }),
                    !excerpts.contains(where: { $0.contains(unsent) }) { return false }
@@ -186,6 +188,11 @@ enum ChapterRetrieval {
     }
 
     private static let headingMargins = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+
+    private static func resemblesPageLabel(_ line: String) -> Bool {
+        let pattern = #/(?:page\s*|第\s*)?\d+\s*页?(?:\s*(?:/|of|共)\s*\d+\s*页?)?/#.ignoresCase()
+        return line.wholeMatch(of: pattern) != nil
+    }
 
     // PDFKit 的换行也可能是排版折行。仅连接相邻、未结句的两行，引用仍使用含换行的原始范围。
     private static func split(_ text: String, on page: PDFPage, index: Int, headings: Set<String>) -> [Passage] {
@@ -228,14 +235,13 @@ enum ChapterRetrieval {
         }
         var paragraph: Range<String.Index>?
         var priorLine: Range<String.Index>?
-        let pageLabel = #/(?:page\s*|第\s*)?\d+\s*页?(?:\s*(?:/|of|共)\s*\d+\s*页?)?/#.ignoresCase()
         text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byLines) { _, range, enclosing, stop in
             if Task.isCancelled { stop = true; return }
             // 章题、书目信息和独立页码不是可补充的正文，也不能充当未提供的正文。
             let line = text[range].trimmingCharacters(in: headingMargins)
             // 纯数字或分数也可能是折行的正文，只在页首、页末或有明确页码标记时排除。
             let edge = range.lowerBound == text.startIndex || enclosing.upperBound == text.endIndex
-            let isPageLabel = line.wholeMatch(of: pageLabel) != nil &&
+            let isPageLabel = resemblesPageLabel(line) &&
                 (edge || line.hasSuffix("页") || line.lowercased().hasPrefix("page"))
             if line.isEmpty || headings.contains(line) || isPageLabel {
                 if let paragraph { append(paragraph) }
