@@ -105,6 +105,17 @@ final class CloudSettings {
     var service: CloudService? { preferences.credentialID.map { CloudService(root: root, credentialID: $0) } }
     var credentialForDeletion: CloudService? { service ?? unpairedCredential }
 
+    enum Status { case missingKey, unpairedKey, ready, enabled, localOnly, disablePending }
+
+    /// 展示已保存的设置。密钥存在、字段正在编辑都不能代替发送授权。
+    var status: Status {
+        if needsDisableRetry { return .disablePending }
+        if authorization != nil { return .enabled }
+        if unpairedCredential != nil { return .unpairedKey }
+        if localOnly { return .localOnly }
+        return hasKey ? .ready : .missingKey
+    }
+
     /// 正常应用显式选用设备存储与真实传输。默认初始化只使用进程内配置，不能联网。
     static func live() -> CloudSettings {
         CloudSettings(storage: DeviceCloudStorage()) { try await CloudChat.transfer($0) }

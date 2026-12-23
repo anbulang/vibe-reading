@@ -7,6 +7,7 @@ struct LibrarySidebar: View {
     let compact: Bool
     let selecting: Bool
     let manage: () -> Void
+    let settings: () -> Void
 
     private var title: String {
         switch scope {
@@ -18,34 +19,49 @@ struct LibrarySidebar: View {
 
     var body: some View {
         if compact {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    scopeMenu
-                    Spacer(minLength: 8)
-                    if !selecting { manageButton.fixedSize() }
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    scopeMenu
-                    if !selecting { manageButton }
+            HStack(spacing: 8) {
+                scopeMenu
+                Spacer(minLength: 0)
+                if !selecting {
+                    manageButton.labelStyle(.iconOnly)
+                    settingsButton.labelStyle(.iconOnly)
                 }
             }
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    options
-                    if !selecting { manageButton.padding(.horizontal, 12) }
+            VStack(spacing: 0) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        options
+                        if !selecting { manageButton.padding(.horizontal, 12) }
+                    }
+                    .padding(12)
                 }
-                .padding(12)
+                if !selecting {
+                    Divider().padding(.horizontal, 16)
+                    settingsButton
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 8)
+                }
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground))
         }
+    }
+
+    private var settingsButton: some View {
+        Button(action: settings) {
+            Label("设置", systemImage: "gearshape")
+                .frame(minWidth: 44, maxWidth: compact ? 44 : .infinity, minHeight: 44,
+                       alignment: compact ? .center : .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("library.settings")
     }
 
     private var manageButton: some View {
         Button(action: manage) {
             Label("管理分组", systemImage: "slider.horizontal.3")
                 .font(.subheadline.weight(.medium))
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier("library.manageGroups")

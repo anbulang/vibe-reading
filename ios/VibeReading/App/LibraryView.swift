@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct LibraryView: View {
     let session: ReaderSession
+    let showSettings: () -> Void
     let showReader: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -37,7 +38,6 @@ struct LibraryView: View {
     @State private var reload = 0
     @State private var importing = false
     @State private var pdfAction = LibraryPDFAction.open
-    @State private var showingCloudSettings = false
     @State private var destination: Destination?
     @State private var activity: String?
     @State private var failure: Failure?
@@ -52,8 +52,9 @@ struct LibraryView: View {
     @ScaledMetric(relativeTo: .title2) private var menuIconSize: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var actionIconWidth: CGFloat = 26
 
-    init(session: ReaderSession, showReader: @escaping () -> Void) {
+    init(session: ReaderSession, showSettings: @escaping () -> Void, showReader: @escaping () -> Void) {
         self.session = session
+        self.showSettings = showSettings
         self.showReader = showReader
         _layout = AppStorage(wrappedValue: .grid, LibraryLayout.preferenceKey(for: session.library.root))
         _sort = AppStorage(wrappedValue: LibrarySort(), LibrarySort.preferenceKey(for: session.library.root))
@@ -78,21 +79,15 @@ struct LibraryView: View {
                         .accessibilityIdentifier("library.resume")
                 }
             }
-            if selection == nil {
-                ToolbarItem(placement: .topBarLeading) {
-                    actionButton("云端文字辅助", icon: "cloud", compact: compactToolbar) {
-                        searchFocused = false
-                        showingCloudSettings = true
-                    }
-                    .accessibilityIdentifier("library.cloudSettings")
+            if case .failed = shelf, selection == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("设置", systemImage: "gearshape", action: showSettings)
+                        .accessibilityIdentifier("library.settings")
                 }
             }
         }
         .navigationDestination(item: $destination) { page in
             destinationView(page)
-        }
-        .sheet(isPresented: $showingCloudSettings) {
-            CloudSettingsView(settings: session.cloudSettings)
         }
         .task(id: reload) { await load() }
         .disabled(activity != nil)
@@ -242,6 +237,9 @@ struct LibraryView: View {
     private func scopes(_ catalog: LibraryCatalog, compact: Bool) -> some View {
         LibrarySidebar(catalog: catalog, scope: $scope, compact: compact, selecting: selection != nil) {
             destination = .groups(.manage)
+        } settings: {
+            searchFocused = false
+            showSettings()
         }
     }
 

@@ -118,7 +118,7 @@ final class CardConversationTests: XCTestCase {
         let session = ReaderSession(root: books)
         let id = session.record.cards.upsert(CardSample.anchor(), action: .mark(.yellow))
         let card = try XCTUnwrap(session.record.cards[id])
-        let pane = ConversationPane(session: session, card: card, wide: false, edit: {})
+        let pane = ConversationPane(session: session, card: card, wide: false, openSettings: {}, edit: {})
         let proposal = CGSize(width: 320, height: 800)
         for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
             func measure(showReply: Bool) -> CGSize {

@@ -6,6 +6,26 @@ final class CloudSettingsTests: CloudPDFTestCase {
     private let storage = IsolatedStorage()
     private let root = "https://books.invalid/v2"
 
+    func testSettingsDistinguishSavedCredentialsFromPermissionToSend() throws {
+        let settings = CloudSettings(storage: storage) { _ in XCTFail("浏览设置时不应联网"); throw CloudError.offline }
+        XCTAssertEqual(settings.status, .missingKey)
+        try settings.save(root: root, model: "one", key: "synthetic-A")
+        XCTAssertEqual(settings.status, .ready)
+        XCTAssertNil(settings.authorization)
+        try settings.enable()
+        XCTAssertEqual(settings.status, .enabled)
+        XCTAssertEqual(CloudSettings(storage: storage).status, .enabled)
+        try settings.save(root: root, model: "two")
+        XCTAssertEqual(settings.status, .ready)
+        try settings.enable()
+        try settings.deleteKey()
+        XCTAssertEqual(settings.status, .missingKey)
+        try settings.disable()
+        XCTAssertEqual(settings.status, .localOnly)
+        try settings.save(root: root, model: "two", key: "synthetic-B")
+        XCTAssertEqual(CloudSettings(storage: storage).status, .localOnly)
+    }
+
     func testSavingAndEnablingNeverSendAndOnlyLocalIsADistinctChoice() throws {
         let settings = CloudSettings(storage: storage) { _ in XCTFail("意外请求"); throw CloudError.offline }
         XCTAssertEqual(settings.root, "https://api.deepseek.com")
@@ -163,6 +183,7 @@ final class CloudSettingsTests: CloudPDFTestCase {
             XCTAssertNil(current.service)
             XCTAssertFalse(current.hasKey)
             XCTAssertNotNil(current.credentialForDeletion)
+            XCTAssertEqual(current.status, .unpairedKey)
             XCTAssertNotEqual(current.credentialForDeletion, original.service)
             XCTAssertThrowsError(try current.enable())
         }
@@ -305,11 +326,13 @@ final class CloudSettingsTests: CloudPDFTestCase {
         XCTAssertNil(settings.authorization)
         XCTAssertTrue(settings.localOnly)
         XCTAssertTrue(settings.needsDisableRetry, "重新打开设置仍须提供手动保存入口")
+        XCTAssertEqual(settings.status, .disablePending)
         XCTAssertEqual(revoked, 1)
         await expectFailure(.disabled, from: settings, context: context, grant: grant)
         storage.preferenceWritesRemaining = nil
         try settings.disable()
         XCTAssertFalse(settings.needsDisableRetry)
+        XCTAssertEqual(settings.status, .localOnly)
         XCTAssertNil(CloudSettings(storage: storage).authorization)
         XCTAssertEqual(revoked, 1)
     }

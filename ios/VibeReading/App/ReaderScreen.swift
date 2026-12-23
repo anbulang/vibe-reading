@@ -62,25 +62,20 @@ struct ReaderScreen: View {
     #endif
 
     private enum Page: Hashable {
-        case reading, chapters, editCard(UUID)
+        case reading, chapters, editCard(UUID), settings
     }
 
     @State private var started = false
     @State private var readerHost = PDFReaderHost()
     @State private var path: [Page] = []
     @State private var choosingBook = false
-    @State private var showingCloudSettings = false
 
     var body: some View {
         Group {
             if started {
                 NavigationStack(path: $path) {
-                    LibraryView(session: session) { path = [.reading] }
-                        .navigationDestination(for: Page.self) { page in
-                            if let book = session.book {
-                                destination(page, book: book)
-                            }
-                        }
+                    LibraryView(session: session, showSettings: openSettings) { path = [.reading] }
+                        .navigationDestination(for: Page.self, destination: destination)
                 }
             } else {
                 ProgressView("正在恢复阅读…")
@@ -125,14 +120,18 @@ struct ReaderScreen: View {
         await session.restore()
     }
 
-    @ViewBuilder private func destination(_ page: Page, book: Book) -> some View {
+    @ViewBuilder private func destination(_ page: Page) -> some View {
         switch page {
+        case .settings:
+            ReaderSettingsView(settings: session.cloudSettings)
         case .reading:
-            readingPage(book)
-                .navigationBarBackButtonHidden()
-                .toolbar(.hidden, for: .navigationBar)
+            if let book = session.book {
+                readingPage(book)
+                    .navigationBarBackButtonHidden()
+                    .toolbar(.hidden, for: .navigationBar)
+            }
         case .chapters:
-            ChapterManager(session: session, book: book)
+            if let book = session.book { ChapterManager(session: session, book: book) }
         case .editCard(let id):
             if let card = session.record.cards[id] {
                 CardEditor(session: session, card: card)
@@ -174,10 +173,7 @@ struct ReaderScreen: View {
             .padding(.top, 64)
         }
         .disabled(session.busy)
-        .sheet(isPresented: $showingCloudSettings) {
-            CloudSettingsView(settings: session.cloudSettings)
-        }
-        .sheet(isPresented: Binding(
+        .navigationDestination(isPresented: Binding(
             get: { session.cloudConfirmation != nil },
             set: { if !$0 { session.cloudConfirmation = nil } }
         )) {
@@ -203,6 +199,14 @@ struct ReaderScreen: View {
         session.controller?.view.window?.endEditing(true)
         session.controller?.selection.cancel()
         session.controller?.captureState()
+    }
+
+    private func openSettings() {
+        if path.last == .reading {
+            guard session.canNavigate, session.attachmentPreview == nil else { return }
+            prepareToLeaveReader()
+        }
+        path.append(.settings)
     }
 
     private func libraryButton(compact: Bool) -> some View {
@@ -248,11 +252,8 @@ struct ReaderScreen: View {
                 }
                 .accessibilityIdentifier("chapters.manage")
                 .disabled(!session.canManageChapters)
-                Button("云端文字辅助", systemImage: "cloud") {
-                    prepareToLeaveReader()
-                    showingCloudSettings = true
-                }
-                .accessibilityIdentifier("cloud.settings")
+                Button("设置", systemImage: "gearshape", action: openSettings)
+                    .accessibilityIdentifier("reader.settings")
                 Section(book.title) {
                     ForEach(book.chapters) { chapter in
                         Button {
@@ -352,7 +353,7 @@ struct ReaderScreen: View {
                     }
                     .padding(.trailing, panel.wide && session.showsSidebar ? panel.width : 0)
                 if session.showsSidebar {
-                    CardList(session: session, wide: panel.wide) { id in
+                    CardList(session: session, wide: panel.wide, openSettings: openSettings) { id in
                         prepareToLeaveReader()
                         path.append(.editCard(id))
                     }

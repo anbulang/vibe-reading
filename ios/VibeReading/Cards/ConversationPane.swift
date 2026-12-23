@@ -95,6 +95,7 @@ struct ConversationPane: View {
     let session: ReaderSession
     let card: ReadingCard
     let wide: Bool
+    let openSettings: () -> Void
     let edit: () -> Void
     @FocusState private var editing: Bool
     @State private var expanded = false
@@ -102,7 +103,6 @@ struct ConversationPane: View {
     @State private var follow = ConversationScroll()
     @State private var scroll = ScrollPosition(edge: .bottom)
     @State private var scrolling = false
-    @State private var settingsOpen = false
     @State private var citation: ConversationCitation?
     private var chat: CardConversation { card.conversation }
     private var mode: ReadingCard.ConversationMode { card.conversationMode(session.cloudSettings) }
@@ -123,7 +123,6 @@ struct ConversationPane: View {
             composer
         }
         .background(Color(uiColor: .secondarySystemBackground))
-        .sheet(isPresented: $settingsOpen) { CloudSettingsView(settings: session.cloudSettings) }
         .sheet(item: $citation) { item in citationPreview(item.anchor) }
         .onChange(of: editing) { _, focused in
             excerpt.update(excerpt.space, editing: focused)
@@ -169,13 +168,13 @@ struct ConversationPane: View {
 
     private func showSettings() {
         editing = false
-        settingsOpen = true
+        openSettings()
     }
 
     private var modeButton: some View {
         let label: (title: String, short: String, id: String) = switch mode {
         case .local: ("离线模拟", "模拟", "chat.local")
-        case .choose: ("选择模式", "设置", "chat.choose")
+        case .choose: ("设置", "设置", "chat.choose")
         case .cloud: ("AI 解释", "AI", "chat.cloud")
         case .closed: ("AI 已关闭", "已关", "chat.closed")
         case .newService: ("地址已变更", "变更", "chat.newService")
@@ -194,7 +193,7 @@ struct ConversationPane: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label.title)
-        .accessibilityHint("打开云端文字辅助设置")
+        .accessibilityHint("打开设置，管理 AI 与模型")
         .accessibilityIdentifier(label.id)
         .layoutPriority(2)
     }
@@ -291,7 +290,7 @@ struct ConversationPane: View {
         } else if !session.readOnly && card.source.text != nil {
             switch mode {
             case .closed:
-                Text("云端文字辅助已关闭。可以查看历史、编辑草稿。").font(.callout)
+                Text("AI 解释已关闭。可以查看历史、编辑草稿。").font(.callout)
                 enableButton
             case .newService:
                 Text("服务地址已更换，请先重新解释当前选段。").font(.callout)
@@ -314,7 +313,7 @@ struct ConversationPane: View {
     }
 
     private var enableButton: some View {
-        Button("核对并开启云端文字辅助", systemImage: "cloud", action: showSettings)
+        Button("前往设置开启 AI", systemImage: "gearshape", action: showSettings)
             .frame(minHeight: 44)
             .accessibilityIdentifier("chat.enable")
     }

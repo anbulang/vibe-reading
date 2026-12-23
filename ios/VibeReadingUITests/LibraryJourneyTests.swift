@@ -267,7 +267,7 @@ final class LibraryJourneyTests: XCTestCase {
         rename(other, to: "atlas", in: app)
         tap(app.buttons["library.select"])
         tap(app.buttons["library.selectAll"])
-        XCTAssertFalse(app.buttons["library.cloudSettings"].exists)
+        XCTAssertFalse(app.buttons["library.settings"].exists)
         tap(app.buttons["library.batch.delete"])
         for id in ids {
             let key = id.replacingOccurrences(of: "library.book.", with: "library.batch.review.")
@@ -425,7 +425,7 @@ final class LibraryJourneyTests: XCTestCase {
         showLibrary(app)
         if app.frame.width >= 800 {
             checkAction("library.resume", title: "继续阅读", in: app)
-            checkAction("library.cloudSettings", title: "云端文字辅助", in: app)
+            checkAction("library.settings", title: "设置", in: app)
             checkAction("library.addPDF", title: "添加 PDF", in: app)
         }
         let active = row(app, "滑动窗口", containing: "正在读")
@@ -961,17 +961,44 @@ final class LibraryJourneyTests: XCTestCase {
         checkAction("library.addPDF", title: "添加 PDF", in: app, large: true)
     }
 
+    func testSettingsAreInTheSidebarAndReturnToTheFilteredLibrary() {
+        let app = launch(extra: ["-vr-cloud"])
+        showLibrary(app)
+        let search = app.textFields["library.search"]
+        tap(search)
+        search.typeText("missing")
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        tap(app.buttons["library.sort"])
+        tap(app.buttons["library.sort.title"])
+        let settings = app.buttons["library.settings"]
+        XCTAssertLessThan(settings.frame.maxX, search.frame.minX)
+        XCTAssertGreaterThan(settings.frame.minY, app.buttons["library.manageGroups"].frame.maxY)
+        tap(settings)
+        assertPage("设置", in: app)
+        XCTAssertTrue(app.textFields["cloud.root"].exists)
+        XCTAssertTrue(app.textFields["cloud.model"].exists)
+        XCTAssertTrue(app.secureTextFields["cloud.key"].exists)
+        XCTAssertFalse(app.buttons["cloud.save"].isEnabled)
+        capture("Pages-Settings")
+        tap(app.buttons["cloud.done"])
+        assertPage("书库", in: app)
+        XCTAssertEqual(search.value as? String, "missing")
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+    }
+
     func testEmptyLibraryCanRevokeCloudAccessAndDeleteTheSavedKey() {
         let app = launch(extra: ["-vr-cloud", "-vr-empty-library"])
         assertLibraryHome(app)
         XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
-        let settings = app.buttons["library.cloudSettings"]
+        let settings = app.buttons["library.settings"]
         tap(settings)
+        assertPage("设置", in: app)
         let receiver = app.staticTexts["cloud.receiver"]
         guard receiver.waitForExistence(timeout: 6), receiver.label.contains("books.invalid") else {
             return XCTFail("未进入隔离的云端测试配置")
         }
         let enable = app.buttons["cloud.enable"]
+        if !enable.isHittable { app.swipeUp() }
         tap(enable)
         XCTAssertTrue(enable.waitForNonExistence(timeout: 6))
         tap(app.buttons["cloud.done"])
@@ -1092,12 +1119,12 @@ final class LibraryJourneyTests: XCTestCase {
                                  "UICTContentSizeCategoryAccessibilityXXXL"])
         assertLibraryHome(app)
         let add = app.buttons["library.addPDF"]
-        let settings = app.buttons["library.cloudSettings"]
+        let settings = app.buttons["library.settings"]
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
             XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 6))
             XCTAssertTrue(settings.isHittable)
-            XCTAssertEqual(settings.label, "云端文字辅助")
+            XCTAssertEqual(settings.label, "设置")
             capture(orientation.isPortrait ? "Pages-Empty-Large-Portrait" : "Pages-Empty-Large")
             XCTAssertFalse(settings.frame.intersects(add.frame))
             for button in [settings, add] {

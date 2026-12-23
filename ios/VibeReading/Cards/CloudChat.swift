@@ -29,7 +29,7 @@ enum CloudError: String, Error, Codable, Sendable, LocalizedError {
         case .invalidModel: "请填写模型名称。"
         case .invalidKey: "请检查或重新输入 API 密钥。"
         case .storage: "无法读写本机设置或钥匙串，请解锁设备后重试。"
-        case .disabled: "云端文字辅助已关闭或配置已更换，请核对服务后重新开启。"
+        case .disabled: "AI 解释已关闭或模型配置已更换，请在「设置」中核对并重新开启。"
         case .invalidInput: "请核对选段和问题后重试。"
         case .invalidResponse: "回答不完整或依据无效，请重试。"
         case .authentication: "服务认证失败，请检查密钥和访问权限。"

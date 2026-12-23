@@ -372,6 +372,8 @@ final class ReaderJourneyTests: XCTestCase {
 
     private func cloudTap(_ identifier: String, in app: XCUIApplication) {
         let button = app.buttons[identifier]
+        if identifier == "cloud.enable", app.navigationBars["设置"].waitForExistence(timeout: 4),
+           !button.isHittable { app.swipeUp() }
         XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 6), identifier)
         XCTAssertTrue(button.isEnabled, identifier)
         button.tap()
@@ -386,12 +388,20 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertFalse(confirm.isEnabled)
         XCTAssertTrue(app.staticTexts["cloud.selectionScope"].label.contains("整章"))
         cloudTap("cloud.configure", in: app)
+        assertPage("设置", in: app)
+        XCTAssertFalse(app.buttons["cloud.enable"].exists)
+        XCTAssertFalse(app.buttons["cloud.confirm"].exists)
+        let model = app.textFields["cloud.model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 4))
+        model.tap()
+        model.typeText("123")
         let key = app.secureTextFields["cloud.key"]
         XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 4))
         key.tap()
         key.typeText("synthetic")
         cloudTap("cloud.save", in: app)
         XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        XCTAssertTrue(app.staticTexts["cloud.receiver"].label.contains("123"))
         XCTAssertFalse(app.staticTexts["chat.reply"].exists)
         cloudTap("cloud.confirm", in: app)
         XCTAssertTrue(app.staticTexts["chat.reply"].waitForExistence(timeout: 6))
@@ -442,7 +452,8 @@ final class ReaderJourneyTests: XCTestCase {
         draft.typeText("123")
         cloudTap("chat.back", in: app)
         cloudTap("book.chapters", in: app)
-        cloudTap("cloud.settings", in: app)
+        cloudTap("reader.settings", in: app)
+        assertPage("设置", in: app)
         XCTAssertTrue(app.staticTexts["cloud.selectionScope"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["cloud.selectionScope"].label.contains("整章"))
         cloudTap("cloud.enable", in: app)
@@ -468,6 +479,7 @@ final class ReaderJourneyTests: XCTestCase {
         draft.tap()
         draft.typeText("123")
         cloudTap("chat.local", in: app)
+        assertPage("设置", in: app)
         cloudTap("cloud.enable", in: app)
         cloudTap("cloud.done", in: app)
         XCTAssertTrue(app.buttons["chat.local"].waitForExistence(timeout: 4))
@@ -494,7 +506,7 @@ final class ReaderJourneyTests: XCTestCase {
         cloudTap("cloud.confirm", in: app)
         XCTAssertTrue(app.buttons["chat.cloud"].waitForExistence(timeout: 6))
         cloudTap("book.chapters", in: app)
-        cloudTap("cloud.settings", in: app)
+        cloudTap("reader.settings", in: app)
         cloudTap("cloud.disable", in: app)
         cloudTap("cloud.done", in: app)
         XCTAssertTrue(app.buttons["chat.closed"].waitForExistence(timeout: 4))
