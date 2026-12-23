@@ -1,0 +1,265 @@
+import XCTest
+@testable import VibeReading
+
+@MainActor
+final class CloudSettingsTests: CloudPDFTestCase {
+    private let storage = IsolatedStorage()
+    private let root = "https://books.invalid/v2"
+
+    func testSavingAndEnablingNeverSendAndOnlyLocalIsADistinctChoice() throws {
+        let settings = CloudSettings(storage: storage) { _ in XCTFail("意外请求"); throw CloudError.offline }
+        XCTAssertEqual(settings.root, "https://api.deepseek.com")
+        XCTAssertEqual(settings.model, "deepseek-flash")
+        XCTAssertNil(settings.authorization)
+        XCTAssertFalse(settings.localOnly)
+        XCTAssertFalse(settings.hasKey)
+        XCTAssertThrowsError(try settings.enable())
+        try settings.disable()
+        XCTAssertTrue(CloudSettings(storage: storage).localOnly)
+        try settings.save(root: " HTTPS://BOOKS.invalid:443/v2/ ", model: " reader ", key: "synthetic-A")
+        XCTAssertEqual(settings.root, root)
+        XCTAssertEqual(settings.model, "reader")
+        XCTAssertTrue(settings.hasKey)
+        XCTAssertNil(settings.authorization)
+        XCTAssertNil(CloudSettings(storage: storage).authorization)
+        let prefs = try XCTUnwrap(storage.preferences)
+        XCTAssertFalse(String(decoding: prefs, as: UTF8.self).contains("synthetic-A"))
+        let grant = try settings.enable()
+        XCTAssertFalse(settings.localOnly)
+        XCTAssertEqual(settings.authorization, grant)
+        let restored = CloudSettings(storage: storage)
+        XCTAssertEqual(restored.authorization?.service, grant.service)
+        XCTAssertEqual(restored.authorization?.model, "reader")
+        XCTAssertNotEqual(restored.authorization, grant)
+    }
+
+    func testModelChangeKeepsIdentityButCredentialOrAddressChangeDoesNot() throws {
+        let settings = CloudSettings(storage: storage)
+        try settings.save(root: root, model: "one", key: "synthetic-A")
+        let first = try settings.enable()
+        var revoked = 0
+        settings.onRevoke = { revoked += 1 }
+        try settings.save(root: root + "/", model: "two")
+        XCTAssertEqual(revoked, 1)
+        XCTAssertNil(settings.authorization)
+        XCTAssertEqual(settings.service, first.service)
+        XCTAssertEqual(try settings.enable().service, first.service)
+        try settings.save(root: root, model: "two", key: "synthetic-B")
+        XCTAssertNil(settings.authorization)
+        let second = try settings.enable()
+        XCTAssertEqual(second.service.root, first.service.root)
+        XCTAssertNotEqual(second.service.credentialID, first.service.credentialID)
+        try settings.save(root: root + "/other", model: "two")
+        XCTAssertEqual(revoked, 3)
+        XCTAssertNil(settings.authorization)
+        XCTAssertNil(settings.service)
+        XCTAssertFalse(settings.hasKey)
+        XCTAssertThrowsError(try settings.enable())
+        XCTAssertNil(storage.secret)
+        XCTAssertThrowsError(try CloudSettings(storage: storage).enable())
+        try settings.save(root: root, model: "one", key: "synthetic-C")
+        _ = try settings.enable()
+        try settings.deleteKey()
+        XCTAssertNil(settings.authorization)
+        XCTAssertNil(storage.secret)
+        XCTAssertFalse(CloudSettings(storage: storage).hasKey)
+    }
+
+    func testInvalidEditsDoNotOverwriteAnExistingConfiguration() throws {
+        let settings = CloudSettings(storage: storage)
+        try settings.save(root: root, model: "valid", key: "synthetic-A")
+        let original = try settings.enable()
+        for invalid in ["http://x.invalid", "https://y@x.invalid", "https://x.invalid?key", "https://x.invalid#fragment"] {
+            XCTAssertThrowsError(try settings.save(root: invalid, model: "m"))
+        }
+        XCTAssertThrowsError(try settings.save(root: root, model: " \u{200b}"))
+        XCTAssertThrowsError(try settings.save(root: root, model: "m", key: "x\ny"))
+        XCTAssertEqual(settings.authorization, original)
+        XCTAssertEqual(settings.root, root)
+    }
+
+    func testCredentialsCannotCrossServicesEvenWhenStoresAreOutOfSync() async throws {
+        let context = try sample()
+        let settings = CloudSettings(storage: storage) { _ in XCTFail("意外使用旧密钥"); throw CloudError.offline }
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        let original = try settings.enable()
+        let oldSecret = storage.secret
+        let oldPreferences = storage.preferences
+        storage.failWrite = true
+        XCTAssertThrowsError(try settings.save(root: "https://other.invalid", model: "new"))
+        XCTAssertNil(settings.authorization)
+        XCTAssertNil(CloudSettings(storage: storage).authorization)
+        await expectFailure(.disabled, from: settings, context: context, grant: original)
+        storage.failWrite = false
+        try settings.save(root: "https://other.invalid", model: "new", key: "synthetic-B")
+        let replacement = try settings.enable()
+        let newSecret = storage.secret
+        storage.secret = oldSecret
+        await expectFailure(.invalidKey, from: settings, context: context, grant: replacement)
+        let stale = CloudSettings(storage: storage)
+        XCTAssertNil(stale.authorization)
+        XCTAssertThrowsError(try stale.enable())
+        storage.preferences = oldPreferences
+        storage.secret = newSecret
+        XCTAssertNil(CloudSettings(storage: storage).authorization)
+    }
+
+    func testFailedDisableIsReportedButRevokesTheRunningProcessImmediately() async throws {
+        let context = try sample()
+        let settings = CloudSettings(storage: storage) { _ in XCTFail("关闭后不能发送"); throw CloudError.offline }
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        let grant = try settings.enable()
+        var revoked = 0
+        settings.onRevoke = { revoked += 1 }
+        storage.ignorePreferences = true
+        XCTAssertThrowsError(try settings.disable()) {
+            XCTAssertEqual($0 as? CloudError, .storage)
+        }
+        XCTAssertNil(settings.authorization)
+        XCTAssertTrue(settings.localOnly)
+        XCTAssertEqual(revoked, 1)
+        await expectFailure(.disabled, from: settings, context: context, grant: grant)
+        storage.ignorePreferences = false
+        try settings.disable()
+        XCTAssertNil(CloudSettings(storage: storage).authorization)
+        XCTAssertEqual(revoked, 1)
+    }
+
+    func testDisabledReenabledAndPrecancelledRequestsNeverReachTransport() async throws {
+        let context = try sample()
+        let settings = CloudSettings(storage: storage) { _ in XCTFail("意外请求"); throw CloudError.offline }
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        let first = try settings.enable()
+        try settings.disable()
+        await expectFailure(.disabled, from: settings, context: context, grant: first)
+        let current = try settings.enable()
+        XCTAssertNotEqual(current, first)
+        XCTAssertEqual(current.service, first.service)
+        await expectFailure(.disabled, from: settings, context: context, grant: first)
+        let task = Task { try await settings.send(context: context, question: nil, history: [], authorization: current) }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("取消后不能发送")
+        } catch is CancellationError {}
+    }
+
+    func testOnlyExplicitSendUsesTheCurrentKeyAndReturnsLocalSource() async throws {
+        let context = try sample()
+        var requests: [URLRequest] = []
+        let settings = CloudSettings(storage: storage) { request in
+            requests.append(request)
+            return (Self.reply, 200)
+        }
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        try settings.save(root: root, model: "reader", key: "synthetic-B")
+        let grant = try settings.enable()
+        XCTAssertTrue(requests.isEmpty)
+        let answer = try await settings.send(context: context, question: "解释？", history: [], authorization: grant)
+        XCTAssertEqual(answer, .explanation(text: "低于才启动。", sources: context.sources))
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.url?.absoluteString, "https://books.invalid/v2/chat/completions")
+        XCTAssertEqual(requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-B")
+        try settings.disable()
+        _ = try settings.enable()
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    func testTimeoutAndOfflineDoNotRetryOrFallBackToExamples() async throws {
+        let context = try sample()
+        for (code, expected) in [(URLError.timedOut, CloudError.timeout), (.notConnectedToInternet, .offline)] {
+            var sent = 0
+            let settings = CloudSettings { _ in
+                sent += 1
+                throw URLError(code)
+            }
+            try settings.save(root: root, model: "reader", key: "synthetic-A")
+            let grant = try settings.enable()
+            await expectFailure(expected, from: settings, context: context, grant: grant)
+            XCTAssertEqual(sent, 1)
+        }
+    }
+
+    func testRevocationCancelsInFlightTransportAndRejectsLateSuccess() async throws {
+        let context = try sample()
+        let started = expectation(description: "已开始受控传输")
+        let finish = AsyncStream<Void>.makeStream()
+        var cancelled = false
+        let settings = CloudSettings { _ in
+            started.fulfill()
+            for await _ in finish.stream { break }
+            cancelled = Task.isCancelled
+            return (Self.reply, 200)
+        }
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        let grant = try settings.enable()
+        let task = Task { try await settings.send(context: context, question: nil, history: [], authorization: grant) }
+        await fulfillment(of: [started], timeout: 3)
+        try settings.disable()
+        _ = try settings.enable()
+        finish.continuation.finish()
+        do {
+            _ = try await task.value
+            XCTFail("撤销后不能接收回答")
+        } catch is CancellationError {}
+        XCTAssertTrue(cancelled)
+    }
+
+    func testCallerCancellationOverridesLateTransportFailureWithoutRevokingOtherCards() async throws {
+        let context = try sample()
+        let started = expectation(description: "已开始受控传输")
+        let finish = AsyncStream<Void>.makeStream()
+        let settings = CloudSettings { _ in
+            started.fulfill()
+            for await _ in finish.stream { break }
+            throw URLError(.timedOut)
+        }
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        let grant = try settings.enable()
+        let task = Task { try await settings.send(context: context, question: nil, history: [], authorization: grant) }
+        await fulfillment(of: [started], timeout: 3)
+        task.cancel()
+        finish.continuation.finish()
+        do {
+            _ = try await task.value
+            XCTFail("取消后的请求不能接收结果")
+        } catch is CancellationError {}
+        XCTAssertEqual(settings.authorization, grant)
+    }
+
+    private static let reply = Data(#"""
+    {"choices":[{"finish_reason":"stop","message":{"role":"assistant",
+    "content":"{\"type\":\"explanation\",\"text\":\"低于才启动。\",\"sources\":[1]}"}}]}
+    """#.utf8)
+
+    private func sample() throws -> ChapterContext {
+        let book = try makeBook(lines: ["低于阈值才启动。"])
+        return try ChapterContext(title: "示例", author: nil, chapter: nil, sources: [text("低于阈值才启动。", in: book)])
+    }
+
+    private func expectFailure(_ expected: CloudError, from settings: CloudSettings,
+                               context: ChapterContext, grant: CloudAuthorization) async {
+        do {
+            _ = try await settings.send(context: context, question: nil, history: [], authorization: grant)
+            XCTFail("无效授权或传输失败不应有回答")
+        } catch { XCTAssertEqual(error as? CloudError, expected) }
+    }
+}
+
+@MainActor
+private final class IsolatedStorage: CloudStorage {
+    var ignorePreferences = false
+    private var savedPreferences: Data?
+    var preferences: Data? {
+        get { savedPreferences }
+        set { if !ignorePreferences { savedPreferences = newValue } }
+    }
+    var secret: Data?
+    var failWrite = false
+
+    func readCredential() throws -> Data? { secret }
+    func writeCredential(_ data: Data?) throws {
+        if failWrite { throw CloudError.storage }
+        secret = data
+    }
+}
