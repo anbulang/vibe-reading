@@ -341,8 +341,8 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 6))
         capture("02-cards")
         app.buttons["card.open"].tap()
-        XCTAssertTrue(app.staticTexts["chat.local"].waitForExistence(timeout: 4))
-        XCTAssertEqual(app.staticTexts["chat.local"].label, "模拟解释")
+        XCTAssertTrue(app.buttons["chat.local"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["chat.local"].label, "离线模拟")
         XCTAssertTrue(app.staticTexts["chat.reply"].firstMatch.waitForExistence(timeout: 4))
         capture("03-explanation")
         let draft = app.textFields["chat.draft"]
@@ -368,6 +368,132 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertEqual(value.value as? String, text)
         XCTAssertEqual(reopened.staticTexts.matching(identifier: "chat.reply").count, 1)
         capture("04-restored")
+    }
+
+    private func cloudTap(_ identifier: String, in app: XCUIApplication) {
+        let button = app.buttons[identifier]
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 6), identifier)
+        XCTAssertTrue(button.isEnabled, identifier)
+        button.tap()
+    }
+
+    func testCloudConfigurationReturnsToConsentAndReferenceReturnsToSameCard() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-cloud", "-vr-no-key"])
+        cloudTap("card.open", in: app)
+        let confirm = app.buttons["cloud.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        XCTAssertFalse(confirm.isEnabled)
+        cloudTap("cloud.configure", in: app)
+        let key = app.secureTextFields["cloud.key"]
+        XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        key.tap()
+        key.typeText("synthetic")
+        cloudTap("cloud.save", in: app)
+        XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        XCTAssertFalse(app.staticTexts["chat.reply"].exists)
+        cloudTap("cloud.confirm", in: app)
+        XCTAssertTrue(app.staticTexts["chat.reply"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["chat.cloud"].exists)
+        cloudTap("book.chapters", in: app)
+        cloudTap("chapters.jump.3", in: app)
+        XCTAssertTrue(app.staticTexts["3 / 5"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat.citation.1"].label.contains("选段"))
+        XCTAssertTrue(app.buttons["chat.citation.1"].label.contains("The targets are shifted by one token."))
+        cloudTap("chat.citation.1", in: app)
+        let quote = app.staticTexts["citation.quote"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 4))
+        XCTAssertEqual(quote.label, "The targets are shifted by one token.")
+        cloudTap("citation.locate", in: app)
+        XCTAssertTrue(app.staticTexts["1 / 5"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat.back"].isHittable)
+        cloudTap("chat.back", in: app)
+        XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
+    }
+
+    func testLocalCardKeepsDraftThroughSeparateAuthorizationAndExplicitSwitch() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-cloud"])
+        cloudTap("card.open", in: app)
+        cloudTap("cloud.local", in: app)
+        XCTAssertTrue(app.staticTexts["chat.reply"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["chat.local"].exists)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("123")
+        cloudTap("chat.local", in: app)
+        cloudTap("cloud.enable", in: app)
+        cloudTap("cloud.done", in: app)
+        XCTAssertTrue(app.buttons["chat.local"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "chat.reply").count, 1)
+        cloudTap("chat.explain", in: app)
+        XCTAssertTrue(app.buttons["chat.citation.1"].waitForExistence(timeout: 6))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "chat.reply").count, 2)
+        XCTAssertEqual(draft.value as? String, "123")
+        cloudTap("chat.send", in: app)
+        cloudTap("cloud.cancel", in: app)
+        XCTAssertTrue(draft.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(draft.value as? String, "123")
+        XCTAssertFalse(app.staticTexts["chat.question"].exists)
+        cloudTap("chat.send", in: app)
+        cloudTap("cloud.confirm", in: app)
+        XCTAssertTrue(app.staticTexts["chat.question"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["chat.question"].label, "123")
+    }
+
+    func testDisableWhileWaitingKeepsDraftAndEnablingDoesNotRetry() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-cloud", "-vr-hold-reply"])
+        cloudTap("card.open", in: app)
+        cloudTap("cloud.confirm", in: app)
+        XCTAssertTrue(app.buttons["chat.cloud"].waitForExistence(timeout: 6))
+        cloudTap("book.chapters", in: app)
+        cloudTap("cloud.settings", in: app)
+        cloudTap("cloud.disable", in: app)
+        cloudTap("cloud.done", in: app)
+        XCTAssertTrue(app.buttons["chat.closed"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["chat.reply"].exists)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("456")
+        XCTAssertFalse(app.buttons["chat.send"].isEnabled)
+        cloudTap("chat.closed", in: app)
+        cloudTap("cloud.enable", in: app)
+        cloudTap("cloud.done", in: app)
+        XCTAssertTrue(app.buttons["chat.retry"].waitForExistence(timeout: 4))
+        XCTAssertEqual(draft.value as? String, "456")
+        cloudTap("chat.abandon", in: app)
+        XCTAssertTrue(app.buttons["chat.send"].wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        XCTAssertEqual(draft.value as? String, "456")
+    }
+
+    func testPortraitRetryAndCitationReturnPreserveDraftAndHistory() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("fresh", extra: ["-vr-cloud", "-vr-fail-once"])
+        cloudTap("card.open", in: app)
+        cloudTap("cloud.confirm", in: app)
+        XCTAssertTrue(app.buttons["chat.retry"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["chat.reply"].exists)
+        cloudTap("chat.retry", in: app)
+        let citation = app.buttons["chat.citation.1"]
+        XCTAssertTrue(citation.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let originalY = citation.frame.minY
+        cloudTap("chat.citation.1", in: app)
+        cloudTap("citation.close", in: app)
+        XCTAssertTrue(citation.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(citation.frame.minY, originalY, accuracy: 3)
+        let draft = app.textFields["chat.draft"]
+        draft.tap()
+        draft.typeText("789")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        cloudTap("chat.citation.1", in: app)
+        cloudTap("citation.locate", in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        cloudTap("citation.return", in: app)
+        XCTAssertTrue(citation.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(draft.value as? String, "789")
+        XCTAssertEqual(app.staticTexts.matching(identifier: "chat.reply").count, 1)
     }
 
     func testFingerSelectThenExplainUsesTheSameCard() {
@@ -615,7 +741,7 @@ final class ReaderJourneyTests: XCTestCase {
         let sidebar = CGRect(x: viewport.minX, y: app.frame.minY, width: viewport.width, height: app.frame.height)
         XCTAssertTrue(sidebar.contains(button))
         XCTAssertGreaterThanOrEqual(min(button.width, button.height), 44)
-        for item in [app.buttons["chat.back"], app.staticTexts["chat.local"], app.buttons["chat.actions"]] {
+        for item in [app.buttons["chat.back"], app.buttons["chat.local"], app.buttons["chat.actions"]] {
             XCTAssertTrue(item.exists)
             XCTAssertTrue(sidebar.contains(item.frame))
             XCTAssertFalse(button.intersects(item.frame))

@@ -68,7 +68,11 @@ final class ReaderSession {
             focus(on: nil)
         }
     }
-    var activeCardID: UUID?
+    var activeCardID: UUID? {
+        didSet { if oldValue != activeCardID { viewingCitation = false } }
+    }
+    // 窄栏回看引用时暂时让出纸面，保留当前对话和消息位置。
+    var viewingCitation = false
     // 定位原文不发起解释。每次明确点选都允许把滚远的列表移回同一张卡。
     struct CardReveal: Equatable {
         let id: UUID

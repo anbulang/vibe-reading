@@ -117,10 +117,12 @@ final class CloudSettingsTests: CloudPDFTestCase {
         }
         XCTAssertNil(settings.authorization)
         XCTAssertTrue(settings.localOnly)
+        XCTAssertTrue(settings.needsDisableRetry, "重新打开设置仍须提供手动保存入口")
         XCTAssertEqual(revoked, 1)
         await expectFailure(.disabled, from: settings, context: context, grant: grant)
         storage.ignorePreferences = false
         try settings.disable()
+        XCTAssertFalse(settings.needsDisableRetry)
         XCTAssertNil(CloudSettings(storage: storage).authorization)
         XCTAssertEqual(revoked, 1)
     }

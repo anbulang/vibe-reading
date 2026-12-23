@@ -32,6 +32,21 @@ struct CloudPrompt: Codable, Equatable, Sendable {
 
 enum CloudAction: Equatable { case explain, draft, retry }
 
+extension ReadingCard {
+    enum ConversationMode { case local, choose, cloud, closed, newService }
+
+    @MainActor
+    func conversationMode(_ settings: CloudSettings) -> ConversationMode {
+        let chat = conversation
+        guard let cloud = chat.cloud else {
+            if source.text == nil || !chat.messages.isEmpty || chat.pendingID != nil || chat.failed { return .local }
+            return settings.localOnly ? .local : .choose
+        }
+        guard cloud.origin.service.root == settings.root else { return .newService }
+        return settings.authorization == nil ? .closed : .cloud
+    }
+}
+
 enum ConversationFailure: Error, Codable, Equatable, Sendable, LocalizedError {
     case service(CloudError), sourceChanged, selectionTooLong, interrupted
 
@@ -54,7 +69,23 @@ struct ConversationReply: Sendable {
     let result: Result
 }
 
+struct ConversationCitation: Identifiable {
+    let anchor: TextAnchor
+    let title: String
+    // 返回的引用可能只有第 2 段或顺序已变，显示顺序只用于区分操作控件。
+    let position: Int?
+    var id: TextKey { anchor.key }
+}
+
 extension CardConversation.Message {
+    var citations: [ConversationCitation] {
+        guard let cloud, let sources, isExplanation else { return [] }
+        return sources.enumerated().map { index, anchor in
+            let title = anchor == cloud.origin.source.anchor ? "选段" : "原文"
+            return ConversationCitation(anchor: anchor, title: title, position: index + 1)
+        }
+    }
+
     var isExplanation: Bool {
         guard role == .assistant else { return false }
         guard let cloud else {

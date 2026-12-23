@@ -114,6 +114,26 @@ final class CloudSessionTests: CloudPDFTestCase {
         await reader.flush()
     }
 
+    func testReturningFromConfigurationRefreshesOnlyTheVisiblePromptWithoutSending() async throws {
+        let (reader, _, id, _) = try await session(enabled: false)
+        reader.openExplanation(cardID: id)
+        let old = try XCTUnwrap(reader.cloudConfirmation)
+        try reader.cloudSettings.save(root: "https://new.invalid", model: "trial", key: "synthetic")
+        reader.refreshCloudConfirmation(old)
+        let current = try XCTUnwrap(reader.cloudConfirmation)
+        XCTAssertEqual(current.root, "https://new.invalid")
+        XCTAssertEqual(current.model, "trial")
+        XCTAssertNotEqual(old.service, current.service)
+        XCTAssertNil(reader.cloudSettings.authorization)
+        XCTAssertNil(reader.record.cards[id]?.conversation.pendingID)
+        XCTAssertThrowsError(try reader.confirmCloud(old))
+        reader.cloudConfirmation = nil
+        reader.refreshCloudConfirmation(current)
+        XCTAssertNil(reader.cloudConfirmation)
+        XCTAssertTrue(wire.bodies.isEmpty)
+        await reader.flush()
+    }
+
     func testLocalCardRequiresExplicitSwitchAndExistingDraftConfirmation() async throws {
         let (reader, _, a, _) = try await session(enabled: false)
         reader.openExplanation(cardID: a)

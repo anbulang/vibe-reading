@@ -22,6 +22,18 @@ struct CloudConfirmation: Identifiable, Equatable {
 enum CloudRetryState { case ready, confirm, enable, restart }
 
 extension ReaderSession {
+    /// 从首次配置返回时只更新接收方。不能重放「解释」或替换读者正在确认的内容。
+    func refreshCloudConfirmation(_ prompt: CloudConfirmation) {
+        guard cloudConfirmation == prompt, prompt.action == .explain else { return }
+        guard cloudSettings.authorization == nil,
+              let updated = cloudPrompt(for: prompt.cardID, action: .explain, id: prompt.id),
+              updated.source == prompt.source, updated.bookTitle == prompt.bookTitle else {
+            cloudConfirmation = nil
+            return
+        }
+        cloudConfirmation = updated
+    }
+
     func requestCloudExplanation(cardID id: UUID) {
         guard let prompt = cloudPrompt(for: id, action: .explain) else { return }
         if let grant = cloudSettings.authorization { startCloudReply(prompt, grant: grant) }

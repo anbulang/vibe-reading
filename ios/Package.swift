@@ -12,7 +12,8 @@ let package = Package(
             exclude: [
                 "App", "Info.plist",
                 "Cards/AttachmentEditor.swift", "Cards/AttachmentPane.swift", "Cards/CardActions.swift",
-                "Cards/CardList.swift", "Cards/CardManagement.swift", "Cards/ConversationPane.swift",
+                "Cards/CardList.swift", "Cards/CardManagement.swift", "Cards/CloudSettingsView.swift",
+                "Cards/ConversationPane.swift",
                 "Ink/InkCanvas.swift", "Ink/InkPalette.swift", "Ink/LassoOverlay.swift",
                 "Ink/PencilInteractionController.swift",
                 "Reader/HighlightLayer.swift", "Reader/PDFReader.swift", "Reader/PageOverlayProvider.swift",

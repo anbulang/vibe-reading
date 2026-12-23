@@ -5,6 +5,35 @@ import PencilKit
 
 @MainActor
 final class ReaderControllerTests: XCTestCase {
+    func testCitationValidatesHistoricalPageBeforeMovingAndPreservesTheOpenCard() async throws {
+        let reader = try await testReader(in: URL.temporaryDirectory.appending(path: UUID().uuidString), pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let document = try XCTUnwrap(reader.pdf.document)
+        let book = try XCTUnwrap(session.book)
+        let matches = document.findString("The targets are shifted by one token.", withOptions: [])
+        XCTAssertEqual(matches.count, 5)
+        let anchors = try matches.map { try XCTUnwrap(reader.selection.anchor(from: $0, in: document, bookID: book.id)) }
+        let id = session.record.cards.upsert(anchors[0], action: .mark(.yellow))
+        session.record.cards.update(id) { $0.conversation.append(.assistant, text: "原有回答", quote: anchors[0].quote) }
+        session.openExplanation(cardID: id)
+        session.setDraft("待发送", cardID: id)
+        var stale = anchors[1]
+        stale.rects[0].origin.y += 4
+        XCTAssertFalse(reader.locateCitation(stale))
+        XCTAssertEqual(session.page, 0)
+        XCTAssertTrue(reader.locateCitation(anchors[1]))
+        let second = try XCTUnwrap(document.page(at: 1))
+        try await waitForCurrentPage(second, in: reader)
+        XCTAssertTrue(reader.pdf.currentPage === second)
+        XCTAssertEqual(session.page, 1)
+        XCTAssertEqual(session.activeCardID, id)
+        XCTAssertEqual(session.record.cards[id]?.conversation.draft, "待发送")
+        XCTAssertEqual(session.record.cards[id]?.source.text, anchors[0])
+        XCTAssertEqual(session.record.cards[id]?.conversation.messages.count, 1)
+        await session.flush()
+    }
+
     func testSavedZoomFollowsTheRotatedAnchorPageNotTheCoverOnRemount() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let first = try await testReader(in: root, pages: 5)

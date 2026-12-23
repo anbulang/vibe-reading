@@ -92,6 +92,7 @@ final class CloudSettings {
     private let transport: CloudTransport
     private var preferences = Preferences()
     private(set) var authorization: CloudAuthorization?
+    private(set) var needsDisableRetry = false
     @ObservationIgnored private var pending: [UUID: Task<CloudAnswer, Error>] = [:]
     @ObservationIgnored var onRevoke: (() -> Void)?
 
@@ -179,7 +180,12 @@ final class CloudSettings {
         preferences.localOnly = localOnly
         for task in pending.values { task.cancel() }
         if wasEnabled { onRevoke?() }
-        try persist(preferences)
+        do { try persist(preferences) }
+        catch {
+            // 离开设置页后仍须保留重试入口。改配置或删密钥也会先撤销旧授权。
+            if wasEnabled || localOnly { needsDisableRetry = true }
+            throw error
+        }
     }
 
     private func persist(_ updated: Preferences) throws {
@@ -187,6 +193,7 @@ final class CloudSettings {
         storage.preferences = data
         guard storage.preferences == data else { throw CloudError.storage }
         preferences = updated
+        needsDisableRetry = false
     }
 
     private func key(for service: CloudService) throws -> String {
