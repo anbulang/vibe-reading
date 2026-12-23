@@ -117,6 +117,18 @@
 
 同类回归见 [CloudSessionTests](../../ios/VibeReadingTests/CloudSessionTests.swift) 和 [CloudConversationTests](../../ios/VibeReadingTests/Cloud/CloudConversationTests.swift)。临时工程的结果单列，不加入项目独立测试总数。
 
+## 回答不足和无效回复
+
+即使来源编号有效，回复也可能没有实质内容。对照[解析与历史编码](../../ios/VibeReadingTests/Cloud/CloudChatTests.swift)和[原卡接收](../../ios/VibeReadingTests/Cloud/CloudConversationTests.swift)，区分三种结果。
+
+| 返回内容 | 卡片与下一轮 |
+|---|---|
+| 正确标为 `insufficient` | 使用本机统一提示，不转紫，不把这轮当作有效问答 |
+| 标为 `explanation`，整条只有「正在解释，请稍候…」「[来源 1]」或「资料不足，无法回答。」等占位文案 | 按无效回答提示重试，不新增回答。旧记录保留，但不据此转紫，也不把该问答发给模型 |
+| 有依据的「12 ℃。」或「低于 12 ℃ 才启动。材料不足，无法确认安装时间。」 | 保留完整正文和引文。默认黄转紫，手选色和已移除的高亮保持原样 |
+
+对等待和缺少依据的判断限于明确的整条文案及其组合。新的说法可能未被识别。即使格式合格、引用可定位，也需读者核对答案。
+
 ## 配置写入中断
 
 在 `72211d2` 上，使用[可替换的配置存储](../../ios/VibeReadingTests/Cloud/CloudSettingsTests.swift)，让关闭授权的写入成功、最后保存配置时失败。另在 Mac 临时工程中交叉验证以下 15 种组合。
