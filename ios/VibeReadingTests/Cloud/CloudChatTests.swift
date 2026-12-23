@@ -133,10 +133,33 @@ final class CloudChatTests: CloudPDFTestCase {
 
     func testAUsefulAnswerMayMentionSpecificLimitations() throws {
         let context = try sample()
-        let body = "低于 12 度才启动。[1] 材料不足，无法核实具体安装时间。"
-        let data = try response(#"{"type":"explanation","text":"\#(body)","sources":[1]}"#)
-        XCTAssertEqual(try CloudChat.answer(data: data, status: 200, context: context),
-                       .explanation(text: body, sources: Array(context.sources.prefix(1))))
+        for body in [
+            "低于 12 度才启动。[1] 材料不足，无法核实具体安装时间。",
+            "低于 12 ℃ 才启动。材料不足，无法确认安装时间。", "12 ℃。安装时间根据本章提供的内容无法核实。",
+            "“加载中”表示任务还在执行。", "请稍候是礼貌提醒。",
+            "会。", "水。", "不会启动[1]。", "等于 0。", "12 ℃。", "温度上限是 1℃。【来源 1】"
+        ] {
+            let data = try response(#"{"type":"explanation","text":"\#(body)","sources":[1]}"#)
+            XCTAssertEqual(try CloudChat.answer(data: data, status: 200, context: context),
+                           .explanation(text: body, sources: Array(context.sources.prefix(1))), body)
+        }
+    }
+
+    func testWaitingAndInsufficientNoticesAreInvalidEvenWithValidSourceIDs() throws {
+        let context = try sample()
+        for body in [
+            "正在解释，请稍候…", "请稍候…", "加载中…", "[来源 1]", "资料不足，无法回答。", "本章没有足够信息，无法核实。",
+            "正在解释，请稍候… [1]", "【来源 1】", "[来源 1] 请稍候。", "资料不足，无法回答。 [1]",
+            "【来源 1、2】", "[1] 加载中…", "请稍等…", "正在生成…", "暂无答案。",
+            "根据本章提供的内容无法核实。 [来源 1]", "正在生成，请稍等。【来源 1、2】",
+            "［来源：1，2］材料不足，无法回答。", "证据不足，无法核实。", "本章没有足够的信息。",
+            "资料不足，根据本章提供的内容无法核实。", "正在加载，请稍候…"
+        ] {
+            let data = try response(#"{"type":"explanation","text":"\#(body)","sources":[1]}"#)
+            XCTAssertThrowsError(try CloudChat.answer(data: data, status: 200, context: context), body) {
+                XCTAssertEqual($0 as? CloudError, .invalidResponse)
+            }
+        }
     }
 
     func testCitationMarkersCannotTurnAnEmptyAnswerOrNoticeIntoAnExplanation() throws {
@@ -154,7 +177,11 @@ final class CloudChatTests: CloudPDFTestCase {
         let history = [
             CloudTurn(question: "何时启动？", answer: "低于 12 度才启动。[1]"),
             CloudTurn(question: "只有引用", answer: "[1]"),
-            CloudTurn(question: "只有提示", answer: "根据本章提供的内容无法核实。[1]")
+            CloudTurn(question: "只有提示", answer: "根据本章提供的内容无法核实。[1]"),
+            CloudTurn(question: "等待解释", answer: "[来源 1] 正在解释，请稍候…"),
+            CloudTurn(question: "只有来源", answer: "【来源 1、2】"),
+            CloudTurn(question: "无材料", answer: "资料不足，无法回答。 [1]"),
+            CloudTurn(question: "阈值呢？", answer: "12 ℃。【来源 1】")
         ]
         let input = CloudChat.Input(root: "https://books.invalid", model: "reader", context: context,
                                     question: "低一度呢？", history: history)
@@ -162,7 +189,7 @@ final class CloudChatTests: CloudPDFTestCase {
         let payload = try json(try XCTUnwrap(request.httpBody))
         let messages = try XCTUnwrap(payload["messages"] as? [[String: String]])
         XCTAssertEqual(messages.dropFirst().dropLast().compactMap { $0["content"] },
-                       ["何时启动？", "低于 12 度才启动。[1]"])
+                       ["何时启动？", "低于 12 度才启动。[1]", "阈值呢？", "12 ℃。【来源 1】"])
     }
 
     func testTruncatedBlankPlaceholderAndUnsupportedRepliesAreInvalid() throws {

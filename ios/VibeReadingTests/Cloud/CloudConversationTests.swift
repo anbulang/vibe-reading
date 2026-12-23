@@ -126,6 +126,43 @@ extension CloudConversationTests {
         XCTAssertEqual(card.conversation.messages.map(\.text), ["启动条件？"])
     }
 
+    func testMislabelledNoticesLeaveYellowCardsRetryableWithoutAddingHistory() throws {
+        let target = try origin(makeBook(lines: ["温室阈值是 12 度。"]))
+        let anchor = target.source.anchor
+        for notice in ["正在解释，请稍候…", "请稍候…", "加载中…", "[来源 1]", "资料不足，无法回答。",
+                       "本章没有足够信息，无法核实。", "【来源 1、2】请稍等…"] {
+            var card = ReadingCard(id: UUID(), source: .text(anchor), highlight: .yellow)
+            let request = try start(&card, target)
+            try finish(&card, request, .answer(.explanation(text: notice, sources: [anchor])))
+            XCTAssertEqual(card.displayHighlight, .yellow, notice)
+            XCTAssertEqual(card.conversation.cloudFailure, .service(.invalidResponse), notice)
+            XCTAssertTrue(card.conversation.messages.isEmpty, notice)
+            XCTAssertTrue(card.conversation.cloudHistory(for: target).isEmpty, notice)
+            XCTAssertNotNil(card.conversation.startCloud(cardID: card.id, origin: target, action: .retry), notice)
+        }
+    }
+
+    func testStoredCloudNoticesCannotHighlightOrBecomeFollowUpHistory() throws {
+        let target = try origin(makeBook(lines: ["温室阈值是 12 度。"]))
+        let anchor = target.source.anchor
+        let prompt = CloudPrompt(origin: target, readerID: nil, selectionOnly: false)
+        var card = ReadingCard(id: UUID(), source: .text(anchor), highlight: .yellow)
+        let notices = ["正在生成…", "【来源 1】", "暂无答案。", "本章没有足够信息，无法核实。"]
+        card.conversation.cloud = prompt
+        card.conversation.messages = notices.map {
+            .init(role: .assistant, text: $0, cloud: prompt, sources: [anchor])
+        }
+        card = try JSONDecoder().decode(ReadingCard.self, from: JSONEncoder().encode(card))
+        XCTAssertEqual(card.conversation.messages.map(\.text), notices)
+        XCTAssertEqual(card.displayHighlight, .yellow)
+        XCTAssertTrue(card.conversation.cloudHistory(for: target).isEmpty)
+
+        let request = try start(&card, target)
+        try finish(&card, request, .answer(.explanation(text: "12 ℃。", sources: [anchor])))
+        XCTAssertEqual(card.displayHighlight, .aurora)
+        XCTAssertEqual(card.conversation.cloudHistory(for: target), [CloudTurn(question: nil, answer: "12 ℃。")])
+    }
+
     func testEvidenceRequiredAndManualYellowBlueOrRemovedHighlightSurvive() throws {
         let book = try makeBook(lines: ["温室阈值"])
         let target = try origin(book)

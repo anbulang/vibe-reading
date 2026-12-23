@@ -1,4 +1,5 @@
 import Foundation
+import RegexBuilder
 
 /// 由原卡会话选出同服务、同选段的已完成轮次。初次解释没有读者问题。
 struct CloudTurn: Equatable, Sendable {
@@ -69,12 +70,21 @@ enum CloudChat {
 
     /// 只拦截整条都是提示的内容，正常解答中可以说明哪些细节仍无法核实。
     static func hasExplanation(_ text: String) -> Bool {
-        // 先去掉方括号引用再忽略标点，避免把 [1] 内的数字误当正文。保留原回答和正文中的数值。
-        let body = text.replacing(/[\[【［]\s*\d+(?:\s*[,，、-]\s*\d+)*\s*[\]】］]/, with: "")
+        // 仅在判断时去掉 [1]、【来源 1、2】等引用，保留回答原文和正文中的数值。
+        let citation = /[\[【［]\s*(?:来源(?:\s*[:：])?\s*)?\d+(?:\s*[,，、-]\s*\d+)*\s*[\]】］]/
+        let body = text.replacing(citation, with: "")
         let words = body.filter { $0.isLetter || $0.isNumber }
-        guard !words.isEmpty, LocalExplanation.providesContent(words) else { return false }
-        return !["正在解释", "暂无解释", "暂无回答", "解答及其依据", "材料不足", "无法核实",
-                 "材料不足无法核实", CloudAnswer.insufficient.text].contains(words)
+        guard LocalExplanation.providesContent(words) else { return false }
+        // 允许多句提示连用。只要还含有其他内容，就不能仅因出现提示词而拦截。
+        let notice = OneOrMore {
+            ChoiceOf {
+                /正在解释|正在生成|正在加载|加载中|请稍候|请稍等/
+                /暂无解释|暂无回答|暂无答案|解答及其依据/
+                /材料不足|资料不足|证据不足|信息不足|本章没有足够的?信息|无法核实|无法回答/
+                CloudAnswer.insufficient.text
+            }
+        }
+        return words.wholeMatch(of: notice) == nil
     }
 
     /// 仅列出允许外发的文字与编号，不能把卡、书或 TextAnchor 直接交给编码器。
