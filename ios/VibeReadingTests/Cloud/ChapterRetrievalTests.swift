@@ -317,6 +317,34 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         XCTAssertEqual(context.sources, [anchor])
     }
 
+    func testMultilinePathMetadataMatchesItsPrintedHeadingButNotTheSelectedText() throws {
+        let heading = "D:/PRIVATE-FOLDER/第一行 第二行"
+        let body = "连接需要三次握手。"
+        var book = try makeBook(lines: [heading + "\n" + body, "采购记录。"],
+                                pdfTitle: "D:/PRIVATE-FOLDER/第一行\n第二行", lineStep: 17)
+        book.title = "本地 PDF · \(book.id.prefix(6).uppercased())"
+        let anchor = try text("握手", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.title, "未命名书籍")
+        XCTAssertEqual(context.sources, [anchor, try text(body, in: book)])
+
+        let selectedHeading = try text(heading, in: book)
+        let direct = try ChapterRetrieval.context(book: book, anchor: selectedHeading, question: nil)
+        XCTAssertEqual(direct.sources, [selectedHeading])
+    }
+
+    func testRenamingDoesNotExcludeOrdinaryPassagesMatchingTheOldPDFTitle() throws {
+        let body = "连接需要三次握手。"
+        for original in [body, "/" + body, "./" + body] {
+            var book = try makeBook(lines: [body, "采购记录。"], pdfTitle: original)
+            book.title = "网络手册"
+            let anchor = try text("握手", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.title, "网络手册")
+            XCTAssertEqual(context.sources, [anchor, try text(body, in: book)], original)
+        }
+    }
+
     func testSlashesAndPunctuationSurviveRenamingAndInvalidChapters() throws {
         var book = try makeBook(lines: ["选段"], author: "甲/乙", pdfTitle: "原名")
         book.chapters = [Chapter(title: "A/B 假设", pages: 0..<1)]

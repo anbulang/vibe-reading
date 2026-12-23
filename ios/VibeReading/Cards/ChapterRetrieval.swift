@@ -14,6 +14,8 @@ enum RetrievalError: Error {
 }
 
 enum ChapterRetrieval {
+    private typealias Headings = (names: Set<String>, paths: Set<String>)
+
     private struct Passage {
         let page: Int
         let range: NSRange
@@ -38,18 +40,21 @@ enum ChapterRetrieval {
         }
         let attributes = pdf.documentAttributes
         let author = metadata(attributes?[PDFDocumentAttribute.authorAttribute] as? String)
+        let pdfTitle = metadata(attributes?[PDFDocumentAttribute.titleAttribute] as? String)
         // 旧书没有书名时，书库的显示占位包含摘要前缀，不能当作书名发出。
-        let title = metadata(book.title == "本地 PDF · \(book.id.prefix(6).uppercased())"
-            ? attributes?[PDFDocumentAttribute.titleAttribute] as? String : book.title)
+        let title = book.title == "本地 PDF · \(book.id.prefix(6).uppercased())" ? pdfTitle : metadata(book.title)
         let chapter = verifiedChapter(in: book, containing: pageIndex)
         let chapterTitle = metadata(chapter?.title)
         var sources = [anchor]
         if includeRelated, let chapter, zip(anchor.ranges, anchor.ranges.dropFirst()).allSatisfy({ NSMaxRange($0) == $1.location }) {
-            // 本地仍要识别印在页上的书目行，避免被过滤的路径随相邻段落发出。
-            let headings = Set([title.heading, author.heading, chapterTitle.heading].compactMap {
+            let names = Set([title.outbound, author.outbound, chapterTitle.outbound].compactMap {
                 $0?.trimmingCharacters(in: headingMargins)
             }.map(matchingText))
-            sources += try retrieve(pdf: pdf, chapter: chapter, headings: headings, anchor: anchor, question: question)
+            // 书库改名后仍要识别印在页上的路径型原题，避免随相邻段落发出。
+            let paths = Set([title.path, pdfTitle.path, author.path, chapterTitle.path].compactMap {
+                $0?.trimmingCharacters(in: pathMargins)
+            }.map(matchingText))
+            sources += try retrieve(pdf: pdf, chapter: chapter, headings: (names, paths), anchor: anchor, question: question)
         }
         try Task.checkCancellation()
         return ChapterContext(title: title.outbound ?? "未命名书籍", author: author.outbound,
@@ -69,14 +74,14 @@ enum ChapterRetrieval {
         return chapter
     }
 
-    private static func metadata(_ raw: String?) -> (heading: String?, outbound: String?) {
+    private static func metadata(_ raw: String?) -> (path: String?, outbound: String?) {
         guard let value = raw?.libraryNameKey, !value.isEmpty else { return (nil, nil) }
+        let line = value.split(whereSeparator: \.isNewline).joined(separator: " ")
         // 仅在开头识别文件 URL、盘符、主目录和相对路径，保留「TCP/IP」等书名。
         let pathPrefix = #/(?:file:|[a-z]:|~[^\s/]*|\.{1,2})[/]/#.ignoresCase()
         guard !value.hasPrefix("/"), !value.contains("://"), !value.contains("\\"),
-              value.prefixMatch(of: pathPrefix) == nil else { return (value, nil) }
-        let text = String(value.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))
-        return (text, text)
+              value.prefixMatch(of: pathPrefix) == nil else { return (line, nil) }
+        return (nil, String(line.prefix(160)))
     }
 
     // PDFKit 可能提取出部首，分词前仅在匹配副本上替换。引文、行框和范围始终取自原文。
@@ -96,7 +101,7 @@ enum ChapterRetrieval {
         return result
     }
 
-    private static func retrieve(pdf: PDFDocument, chapter: Chapter, headings: Set<String>,
+    private static func retrieve(pdf: PDFDocument, chapter: Chapter, headings: Headings,
                                  anchor: TextAnchor, question: String?) throws -> [TextAnchor] {
         func read(_ index: Int) -> [Passage] {
             autoreleasepool {
@@ -214,6 +219,8 @@ enum ChapterRetrieval {
     }
 
     private static let headingMargins = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+    // 路径匹配必须保留开头的 /、./ 和 ../，否则普通正文也会被当成标题。
+    private static let pathMargins = headingMargins.subtracting(CharacterSet(charactersIn: "/\\.~"))
 
     private static func resemblesPageLabel(_ line: String) -> Bool {
         let pattern = #/(?:page\s*|第\s*)?\d+\s*页?(?:\s*(?:/|of|共)\s*\d+\s*页?)?/#.ignoresCase()
@@ -221,7 +228,7 @@ enum ChapterRetrieval {
     }
 
     // PDFKit 的换行也可能是排版折行。仅连接相邻、未结句的两行，引用仍使用含换行的原始范围。
-    private static func split(_ text: String, on page: PDFPage, index: Int, headings: Set<String>) -> [Passage] {
+    private static func split(_ text: String, on page: PDFPage, index: Int, headings: Headings) -> [Passage] {
         var result = [Passage]()
         func append(_ range: Range<String.Index>) {
             var row = text[range]
@@ -270,7 +277,9 @@ enum ChapterRetrieval {
             let edge = range.lowerBound == text.startIndex || enclosing.upperBound == text.endIndex
             let isPageLabel = resemblesPageLabel(line) &&
                 (edge || line.hasSuffix("页") || line.lowercased().hasPrefix("page"))
-            if line.isEmpty || headings.contains(matchingText(line)) || isPageLabel {
+            let pathHeading = !headings.paths.isEmpty &&
+                headings.paths.contains(matchingText(text[range].trimmingCharacters(in: pathMargins)))
+            if line.isEmpty || headings.names.contains(matchingText(line)) || pathHeading || isPageLabel {
                 if let paragraph { append(paragraph) }
                 paragraph = nil
                 priorLine = nil
