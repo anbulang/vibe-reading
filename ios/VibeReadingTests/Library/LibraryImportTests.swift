@@ -6,6 +6,19 @@ import XCTest
 final class LibraryImportTests: LibraryTestCase {
     private let fm = FileManager.default
 
+    func testAddPDFUsesTheChosenActionEvenForOneFile() {
+        let file = folder.appending(path: "待阅读.pdf")
+        let other = folder.appending(path: "待整理.pdf")
+        XCTAssertFalse(LibraryPDFAction.open.allowsMultipleSelection)
+        XCTAssertTrue(LibraryPDFAction.batch.allowsMultipleSelection)
+        XCTAssertEqual(LibraryPDFAction.open.selection([file]), .open(file))
+        XCTAssertEqual(LibraryPDFAction.batch.selection([file]), .batch([file]))
+        XCTAssertEqual(LibraryPDFAction.batch.selection([file, other, file]), .batch([file, other, file]))
+        XCTAssertNil(LibraryPDFAction.batch.selection([]))
+        XCTAssertNil(LibraryPDFAction.open.selection([]))
+        XCTAssertNil(LibraryPDFAction.open.selection([file, other]))
+    }
+
     private func copy(_ source: URL, named name: String) throws -> URL {
         let directory = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -396,7 +409,7 @@ final class LibraryImportTests: LibraryTestCase {
         let detail = report.detail(for: unavailable)
         XCTAssertTrue(detail.contains("已有书"))
         XCTAssertTrue(detail.contains("副本不可用"))
-        XCTAssertTrue(detail.contains("书库的「打开 PDF」"))
+        XCTAssertTrue(detail.contains("「添加 PDF」→「打开一本」"))
         XCTAssertFalse(detail.contains("欢迎页"))
         XCTAssertTrue(detail.contains("打开其他 PDF"))
         XCTAssertEqual(report.imported.map(\.fileName), ["新书.pdf"])
@@ -406,7 +419,7 @@ final class LibraryImportTests: LibraryTestCase {
             XCTFail("副本缺失时不能直接从书库打开")
         } catch {
             let message = LibraryError.openingMessage(error)
-            XCTAssertTrue(message.contains("书库的「打开 PDF」"))
+            XCTAssertTrue(message.contains("「添加 PDF」→「打开一本」"))
             XCTAssertTrue(message.contains("打开其他 PDF"))
         }
         let repaired = try await library.importPDF(from: source)

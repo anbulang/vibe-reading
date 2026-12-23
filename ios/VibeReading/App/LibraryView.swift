@@ -36,7 +36,7 @@ struct LibraryView: View {
     @State private var shelf = Shelf.loading
     @State private var reload = 0
     @State private var importing = false
-    @State private var openDirectly = false
+    @State private var pdfAction = LibraryPDFAction.open
     @State private var showingCloudSettings = false
     @State private var destination: Destination?
     @State private var activity: String?
@@ -105,7 +105,7 @@ struct LibraryView: View {
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf],
-                      allowsMultipleSelection: !openDirectly, onCompletion: receiveFiles)
+                      allowsMultipleSelection: pdfAction.allowsMultipleSelection, onCompletion: receiveFiles)
         .alert("删除\(deleting?.name ?? "书籍")？",
                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                presenting: deleting) { target in
@@ -159,11 +159,10 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("书库暂时无法读取", systemImage: "exclamationmark.triangle")
             } description: {
-                Text("请稍后重试，或直接打开 PDF。")
+                Text("请稍后重试，或从「添加 PDF」打开一本书。")
             } actions: {
                 Button("重试") { reload += 1 }.buttonStyle(.borderedProminent)
-                openButton()
-                importButton()
+                addPDFMenu()
             }
         case .loaded(let catalog):
             loaded(catalog)
@@ -230,8 +229,7 @@ struct LibraryView: View {
                 } else if !catalog.books.isEmpty {
                     Button("选择") { selection = LibrarySelection() }
                         .accessibilityIdentifier("library.select")
-                    openButton(compact: compactToolbar)
-                    importButton(compact: compactToolbar)
+                    addPDFMenu(compact: compactToolbar)
                 }
             }
         }
@@ -276,14 +274,10 @@ struct LibraryView: View {
             } description: {
                 Text("打开一本 PDF 开始阅读，或一次导入多本书。")
             } actions: {
-                ViewThatFits(in: .horizontal) {
-                    if !typeSize.isAccessibilitySize {
-                        HStack(spacing: 12) { emptyActions }
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(spacing: 12) { emptyActions }
-                }
-                .controlSize(.large)
+                addPDFMenu()
+                    .menuStyle(.button)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
             }
         } else if searching {
             ContentUnavailableView {
@@ -319,14 +313,9 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var emptyActions: some View {
-        openButton().buttonStyle(.borderedProminent)
-        importButton().buttonStyle(.bordered)
-    }
-
     private var compactToolbar: Bool { sizeClass == .compact || typeSize.isAccessibilitySize }
 
-    // 原生工具栏会将带 systemImage 的按钮折叠为图标。宽屏直接显示动词，便于区分打开和批量导入。
+    // 宽屏保留动词，分屏只显示图标。
     private func actionButton(_ title: String, icon: String, compact: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
@@ -339,31 +328,40 @@ struct LibraryView: View {
         .accessibilityLabel(title)
     }
 
-    private func openButton(compact: Bool = false) -> some View {
-        actionButton("打开 PDF", icon: "folder", compact: compact) {
-            guard !importing, destination == nil else { return }
-            searchFocused = false
-            openDirectly = true
-            importing = true
-        }
-        .accessibilityHint("打开一本 PDF 开始阅读，也可以重新选择原件修复副本")
-        .accessibilityIdentifier("book.open")
-    }
-
-    private func importButton(compact: Bool = false) -> some View {
-        actionButton("导入 PDF", icon: "plus", compact: compact, action: chooseFiles)
-            .accessibilityHint("可选择多份 PDF。重复的书会自动跳过")
+    private func addPDFMenu(compact: Bool = false) -> some View {
+        Menu {
+            Button { chooseFiles(.open) } label: {
+                Label("打开一本", systemImage: "book")
+                Text("直接阅读，也可修复本机副本")
+            }
+            .accessibilityIdentifier("book.open")
+            Button { chooseFiles(.batch) } label: {
+                Label("批量导入", systemImage: "doc.on.doc")
+                Text("可多选，自动去重后留在书库")
+            }
             .accessibilityIdentifier("library.import")
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .frame(minWidth: compact ? nil : actionIconWidth)
+                if !compact { Text("添加 PDF") }
+            }
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("添加 PDF")
+        .accessibilityHint("打开一本或批量导入")
+        .accessibilityIdentifier("library.addPDF")
     }
 
-    private func chooseFiles() {
+    private func chooseFiles(_ action: LibraryPDFAction) {
         guard !importing, destination == nil else { return }
         searchFocused = false
-        openDirectly = false
+        pdfAction = action
         #if DEBUG
         do {
             if let files = try DebugFixture.importFiles(for: session.library.root) {
-                receiveFiles(.success(files))
+                receiveFiles(.success(action.allowsMultipleSelection ? files : Array(files.prefix(1))))
                 return
             }
         } catch {
@@ -377,10 +375,11 @@ struct LibraryView: View {
     private func receiveFiles(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let files):
-            guard let first = files.first, destination == nil else { return }
-            if openDirectly {
-                open(.file(first))
-            } else {
+            guard destination == nil, let choice = pdfAction.selection(files) else { return }
+            switch choice {
+            case .open(let file):
+                open(.file(file))
+            case .batch(let files):
                 // 搜索框失焦后，系统可能只清掉可见文字。同步清空绑定，让「完成」能恢复文字和书目。
                 let previousQuery = query
                 searchPresented = false
