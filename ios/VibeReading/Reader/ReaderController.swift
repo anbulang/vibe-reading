@@ -11,6 +11,7 @@ final class ReaderController: UIViewController {
     private var changingDocument = false
     private var viewport: ReadingPosition?
     private var positionTimer: Timer?
+    private var observing = false
     private var pendingLayout = false
     private let pencil = PencilInteractionController()
     private lazy var writingTouchGuard = WritingTouchGuard(session: session)
@@ -41,16 +42,29 @@ final class ReaderController: UIViewController {
             pdf.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         selection.attach(to: self)
+        resume()
+    }
+
+    func resume() {
+        guard isViewLoaded, !observing else { return }
+        observing = true
         pencil.attach(to: self)
         pdf.addGestureRecognizer(writingTouchGuard)
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
                                               name: .PDFViewPageChanged, object: pdf)
+        if pdf.document != nil {
+            startPositionTimer()
+            view.setNeedsLayout()
+        }
     }
 
     func stop() {
+        guard observing else { return }
         selection.cancel()
         captureState()
+        observing = false
         positionTimer?.invalidate()
+        positionTimer = nil
         pencil.detach()
         pdf.removeGestureRecognizer(writingTouchGuard)
         NotificationCenter.default.removeObserver(self)
@@ -77,7 +91,11 @@ final class ReaderController: UIViewController {
         pdf.autoScales = false
         view.setNeedsLayout()
         changingDocument = false
-        positionTimer?.invalidate()
+        startPositionTimer()
+    }
+
+    private func startPositionTimer() {
+        guard observing, positionTimer == nil else { return }
         positionTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.observePosition() }
         }
@@ -85,7 +103,7 @@ final class ReaderController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard pdf.bounds.width > 0, pdf.bounds.size != laidOutSize, let doc = pdf.document else { return }
+        guard observing, pdf.bounds.width > 0, pdf.bounds.size != laidOutSize, let doc = pdf.document else { return }
         if session.tools.activity == .drawing {
             pendingLayout = true
             return
@@ -129,6 +147,7 @@ final class ReaderController: UIViewController {
     }
 
     private func observePosition() {
+        guard observing else { return }
         selection.checkViewport()
         if pendingLayout && session.tools.activity != .drawing {
             pendingLayout = false
@@ -177,7 +196,7 @@ final class ReaderController: UIViewController {
     }
 
     @objc private func pageChanged() {
-        guard !changingDocument, let document = pdf.document, let current = pdf.currentPage,
+        guard observing, !changingDocument, let document = pdf.document, let current = pdf.currentPage,
               session.book?.id == bookID else { return }
         let number = document.index(for: current)
         guard number != NSNotFound else { return }

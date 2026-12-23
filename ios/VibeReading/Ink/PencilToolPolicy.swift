@@ -1,8 +1,10 @@
-import UIKit
 enum PenMode: String, Codable { case select, write }
 enum PenActivity { case idle, drawing, selecting, lasso, editing, inactive }
 enum ReaderTool: String, Codable { case select, pen, pencil, eraser, lasso }
 enum InkColor: String, Codable, CaseIterable { case black, blue, red, green }
+
+#if canImport(UIKit)
+import UIKit
 enum PencilPanel: Int, Identifiable { case color, ink, tools
     var id: Int { rawValue }
 }
@@ -48,3 +50,4 @@ enum PencilToolPolicy {
         }
     }
 }
+#endif

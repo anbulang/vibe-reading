@@ -1,86 +1,244 @@
 import CryptoKit
+import Darwin
 import PDFKit
+
+enum BookChoice: Sendable {
+    case file(URL)
+    case shelf(String)
+}
+
+// 异步读取完成后再核实 PDF 副本和实际页数，核对至更新当前书之间不再跨队列等待。
+struct BookRecord<Value: Sendable>: Sendable {
+    typealias Loader = @Sendable (String) async throws -> (record: Value, highestPageIndex: Int?)
+    private let saved: (record: Value, highestPageIndex: Int?)?
+
+    init(for id: String, load: Loader) async throws {
+        do { saved = try await load(id) }
+        catch is CancellationError { throw CancellationError() }
+        catch { saved = nil }
+        try Task.checkCancellation()
+    }
+
+    func checked(for book: Book, allowReadOnly: Bool) throws -> Value? {
+        guard let saved, (0..<book.pageCount).contains(saved.highestPageIndex ?? 0) else {
+            guard allowReadOnly else { throw LibraryError.damagedRecord }
+            return nil
+        }
+        return saved.record
+    }
+}
 
 struct Book: Sendable, Identifiable {
     let id: String
     let url: URL
-    let title: String
-    let chapters: [Chapter]
+    var title: String
+    let automaticChapters: [Chapter]
     let pageCount: Int
+    var chapters: [Chapter]
+    var chapterRevision: UUID?
+    var chapterLoadFailed = false
+
+    init(id: String, url: URL, title: String, chapters: [Chapter], pageCount: Int) {
+        self.id = id
+        self.url = url
+        self.title = title
+        self.automaticChapters = chapters
+        self.chapters = chapters
+        self.pageCount = pageCount
+    }
+
+    /// 自动目录和经过校验的修订都按页连续排列。阅读、选文和手写选卡共用这个边界。
+    func chapter(containing pageIndex: Int) -> Chapter? {
+        guard pageIndex >= 0, pageIndex < pageCount else { return nil }
+        var lower = 0, upper = chapters.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if chapters[middle].pages.upperBound <= pageIndex { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return lower < chapters.count ? chapters[lower] : nil
+    }
+
+    /// 同时看见两页时，侧栏跟随目标卡所在章。尽量沿用当前页或实际落笔页，不滚动 PDF。
+    func pageForCardList(current: Int, source: Int, interaction: Int? = nil) -> Int {
+        guard let target = chapter(containing: source), !target.pages.contains(current) else { return current }
+        if let interaction, target.pages.contains(interaction) { return interaction }
+        return source
+    }
 }
 
 enum LibraryError: LocalizedError {
-    case unreadable, protected, damaged
+    case unreadable, protected, damaged, damagedRecord, busy, unsaved
+    static let repairHint = "请用书库的「打开 PDF」或阅读页的「打开其他 PDF」重新选择原件。"
+
     var errorDescription: String? {
         switch self {
         case .unreadable: "未能打开这份 PDF，请检查文件是否完整。"
         case .protected: "这份 PDF 已加密或限制复制，请选择其他文件。"
-        case .damaged: "本地副本无法读取，请重新选择原文件。"
+        case .damaged: "本地副本无法读取。" + Self.repairHint
+        case .damagedRecord: "这本书的阅读记录暂时无法恢复。只读打开可查看原文，已有批注和手写记录会保留。"
+        case .busy: "请先完成当前操作，再试一次。"
+        case .unsaved: "这本书还有未保存的内容，请先在书库或阅读页重试保存。"
         }
+    }
+
+    static func openingMessage(_ error: Error) -> String {
+        if let reason = error as? LibraryError { return reason.localizedDescription }
+        if (error as? CocoaError)?.code == .fileWriteOutOfSpace {
+            return "可用空间不足，请腾出空间后再试。"
+        }
+        return "暂时无法打开这本书，请检查本地文件和可用空间。"
     }
 }
 
 actor BookLibrary {
     static let defaultRoot = URL.applicationSupportDirectory.appending(path: "Books", directoryHint: .isDirectory)
-    private struct Current: Codable {
-        let id: String
-        let title: String
-    }
     private let fm = FileManager.default
     let root: URL
-    init(root: URL = defaultRoot) { self.root = root }
-    private var currentURL: URL { root.appendingPathComponent("current.json") }
+    typealias Write = @Sendable (Data, URL) throws -> Void
+    let writeChapters: Write
+    let writeCurrent: Write
+    let covers = NSCache<NSString, CachedLibraryCover>()
+    typealias RenderCover = @Sendable (URL, String?, LibrarySourceVersion) async -> LibraryCover
+    let renderCover: RenderCover
+
+    init(root: URL = defaultRoot, writeCurrent: @escaping Write = AtomicFiles.write,
+         writeChapters: @escaping Write = AtomicFiles.write, renderCover: RenderCover? = nil) {
+        self.root = root
+        self.writeCurrent = writeCurrent
+        self.writeChapters = writeChapters
+        let renderer = LibraryCoverRenderer()
+        self.renderCover = renderCover ?? { file, id, version in
+            await renderer.render(file, verifying: id, version: version)
+        }
+        covers.totalCostLimit = 24 * 1024 * 1024
+        covers.countLimit = 64
+    }
 
     func importPDF(from url: URL) async throws -> Book {
+        try await open(.file(url)) { _ in ((), nil) }.book
+    }
+
+    func open(id: String) async throws -> Book {
+        try await open(.shelf(id)) { _ in ((), nil) }.book
+    }
+
+    /// 先核对 PDF 的实际页数和目标记录。确认可切换之后，才安装副本并原子更新最近阅读。
+    func open<Record: Sendable>(_ choice: BookChoice, allowReadOnly: Bool = false,
+                                loadRecord: BookRecord<Record>.Loader) async throws -> (book: Book, record: Record?) {
         try Task.checkCancellation()
+        try recoverDeletion()
+        switch choice {
+        case .shelf(let id):
+            _ = try localSource(for: id)
+            let saved = try await BookRecord(for: id, load: loadRecord)
+            let book = try existingBook(id: id, title: knownTitle(for: id) ?? "")
+            let record = try saved.checked(for: book, allowReadOnly: allowReadOnly)
+            return (try makeCurrent(book), record)
+        case .file(let url):
+            let temp = root.appendingPathComponent(UUID().uuidString + ".pdf")
+            defer { try? fm.removeItem(at: temp) }
+            let book = try stageImport(from: url, at: temp)
+            let saved = try await BookRecord(for: book.id, load: loadRecord)
+            let record = try saved.checked(for: book, allowReadOnly: allowReadOnly)
+            let current = try withCopyInstallation(from: temp, for: book.id, allowRepair: true) { install in
+                try makeCurrent(book, install: install)
+            }
+            return (current, record)
+        }
+    }
+
+    func prepareLibraryRoot() throws {
         var directory = root
+        try AtomicFiles.checkType(directory, .typeDirectory)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try directory.setResourceValues(flags)
+    }
 
-        let temp = root.appendingPathComponent(UUID().uuidString + ".pdf")
-        defer { try? fm.removeItem(at: temp) }
+    func stagePDF(from url: URL, at temp: URL) throws -> String {
+        try prepareLibraryRoot()
         try copyCoordinated(url, to: temp)
-        let id = try digest(temp)
-        let current = Current(id: id, title: url.deletingPathExtension().lastPathComponent)
-        let folder = root.appendingPathComponent(id)
+        guard try AtomicFiles.checkType(temp, .typeRegular) else { throw LibraryError.unreadable }
+        return try Self.digest(temp)
+    }
+
+    private func stageImport(from url: URL, at temp: URL) throws -> Book {
+        let id = try stagePDF(from: url, at: temp)
+        let title = url.deletingPathExtension().lastPathComponent
+        let folder = try checkedFolder(for: id)
         let destination = folder.appendingPathComponent("source.pdf")
-        let book = try inspect(temp, path: destination, reference: current)
+        try AtomicFiles.checkType(destination, .typeRegular)
+        return try inspect(temp, path: destination, id: id, title: title)
+    }
+
+    /// 提交方先读旧书目，再调用 install 安装副本。只有直接打开原件才允许修复已有副本。
+    func withCopyInstallation<Result>(from temp: URL, for id: String, allowRepair: Bool,
+                                      commit: (_ install: () throws -> Date?) throws -> Result) throws -> Result {
         try Task.checkCancellation()
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) {
-            if try digest(destination) != id {
-                _ = try fm.replaceItemAt(destination, withItemAt: temp)
+        let folder = try checkedFolder(for: id)
+        let destination = folder.appendingPathComponent("source.pdf")
+        var createdFolder = false
+        var installed = false
+        do {
+            return try commit {
+                if try !AtomicFiles.checkType(folder, .typeDirectory) {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+                    createdFolder = true
+                }
+                if try !AtomicFiles.checkType(destination, .typeRegular) {
+                    try fm.moveItem(at: temp, to: destination)
+                    installed = true
+                    return .now
+                }
+                guard allowRepair else { throw LibraryError.damaged }
+                if try Self.digest(destination) != id {
+                    _ = try fm.replaceItemAt(destination, withItemAt: temp)
+                }
+                return nil
             }
-        } else {
-            try fm.moveItem(at: temp, to: destination)
+        } catch {
+            // 只撤回这次放入的副本。rmdir 只会移除空目录，保留已有目录和任何新写入的记录。
+            if installed { try? fm.removeItem(at: destination) }
+            if createdFolder { _ = Darwin.rmdir(folder.path) }
+            throw error
         }
-        try Task.checkCancellation()
-        try JSONEncoder().encode(current).write(to: currentURL, options: .atomic)
-        return book
     }
 
     func current() async throws -> Book? {
-        guard fm.fileExists(atPath: currentURL.path) else { return nil }
-        let ref = try JSONDecoder().decode(Current.self, from: Data(contentsOf: currentURL))
-        guard ref.id.count == 64, ref.id.allSatisfy(\.isHexDigit) else { throw LibraryError.damaged }
-        let file = root.appendingPathComponent(ref.id).appendingPathComponent("source.pdf")
-        guard try digest(file) == ref.id else { throw LibraryError.damaged }
-        return try inspect(file, path: file, reference: ref)
+        try recoverDeletion()
+        guard let ref = try currentReference() else { return nil }
+        return try existingBook(id: ref.id, title: ref.title)
     }
 
-    private func inspect(_ file: URL, path: URL, reference: Current) throws -> Book {
+    private func existingBook(id: String, title: String) throws -> Book {
+        let file = try localSource(for: id)
+        guard try Self.digest(file) == id else { throw LibraryError.damaged }
+        return try inspect(file, path: file, id: id, title: title)
+    }
+
+    func validatedPDF(_ file: URL) throws -> PDFDocument {
         guard let doc = PDFDocument(url: file) else { throw LibraryError.unreadable }
         guard !doc.isEncrypted, !doc.isLocked, doc.allowsCopying else { throw LibraryError.protected }
         guard doc.pageCount > 0, doc.page(at: 0) != nil else { throw LibraryError.unreadable }
-        return Book(id: reference.id, url: path, title: reference.title,
-                    chapters: ChapterIndex.chapters(in: doc), pageCount: doc.pageCount)
+        return doc
     }
 
-    private func digest(_ url: URL) throws -> String {
+    private func inspect(_ file: URL, path: URL, id: String, title: String) throws -> Book {
+        let doc = try validatedPDF(file)
+        let book = Book(id: id, url: path, title: ShelfBook.displayTitle(title, document: doc, id: id),
+                        chapters: ChapterIndex.chapters(in: doc), pageCount: doc.pageCount)
+        return restoringChapters(in: book)
+    }
+
+    static func digest(_ url: URL) throws -> String {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
+        return try digest(file)
+    }
+
+    static func digest(_ file: FileHandle) throws -> String {
         var hash = SHA256()
         while let chunk = try file.read(upToCount: 1024 * 1024), !chunk.isEmpty {
             try Task.checkCancellation()

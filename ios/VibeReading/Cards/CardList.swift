@@ -3,12 +3,15 @@ import SwiftUI
 struct CardList: View {
     let session: ReaderSession
     let wide: Bool
+    let edit: (UUID) -> Void
     @State private var position = ScrollPosition(idType: UUID.self)
-    @State private var firstVisible: UUID?
-    @State private var scrollOffset: CGFloat = 0
-    @State private var frames: [UUID: CGRect] = [:]
+    private struct RowFrame: Equatable {
+        let content: CGRect
+        let displayedY: CGFloat?
+    }
+    @State private var viewport: ScrollGeometry?
+    @State private var frames: [UUID: RowFrame] = [:]
     @State private var restoring: CardListPosition?
-    @State private var editingCard: ReadingCard?
 
     var body: some View {
         ZStack {
@@ -17,17 +20,11 @@ struct CardList: View {
                 .allowsHitTesting(session.activeCardID == nil)
                 .accessibilityHidden(session.activeCardID != nil)
             if case let .conversation(id) = session.sidebar, let card = session.record.cards[id] {
-                ConversationPane(session: session, card: card, wide: wide) { editingCard = card }
+                ConversationPane(session: session, card: card, wide: wide) { edit(card.id) }
                     .id(id)
             }
         }
         .disabled(session.tools.activity == .drawing)
-        .sheet(item: $editingCard, onDismiss: {
-            if session.tools.activity == .editing { session.tools.activity = .idle }
-        }) { card in
-            CardEditor(session: session, card: card)
-                .onAppear { session.tools.activity = .editing }
-        }
     }
 
     private var list: some View {
@@ -54,13 +51,17 @@ struct CardList: View {
                                        description: Text("用笔点选文字，或用手指长按。\n松开即标黄，选段会保存在这里。"))
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 14) {
+                    LazyVStack(spacing: CardListPosition.rowSpacing) {
                         ForEach(cards) { card in
+                            let isAnchor = restoring?.top == card.id
                             row(card)
                                 .id(card.id)
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("cardStack")) } action: { rect in
-                                    frames[card.id] = rect
-                                    if restoring?.top == card.id { alignToCard(rect) }
+                                .onGeometryChange(for: RowFrame.self) { row in
+                                    RowFrame(content: row.frame(in: .named("cardStack")),
+                                             displayedY: isAnchor ? row.frame(in: .scrollView).minY : nil)
+                                } action: { frame in
+                                    frames[card.id] = frame
+                                    if isAnchor { alignToCard() }
                                 }
                                 .onDisappear { frames.removeValue(forKey: card.id) }
                         }
@@ -69,13 +70,12 @@ struct CardList: View {
                     .scrollTargetLayout()
                     .padding(.horizontal, 16).padding(.bottom, 36)
                 }
-                .id(session.cardChapter?.id)
-                .scrollPosition($position)
-                .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0.01) { ids in
-                    firstVisible = cards.first { ids.contains($0.id) }?.id
+                .id(session.cardChapter?.pages)
+                .scrollPosition($position, anchor: .top)
+                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
+                    viewport = geometry
+                    alignToCard()
                 }
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top }
-                    action: { _, y in scrollOffset = y }
                 .onScrollPhaseChange { _, phase in
                     if phase == .tracking || phase == .interacting { restoring = nil }
                     if phase == .idle { rememberScroll() }
@@ -95,11 +95,9 @@ struct CardList: View {
             position.scrollTo(edge: .top)
             return
         }
-        // 先让惰性列表显示目标卡片，再按新宽度下的实际卡高恢复卡内偏移。
-        position.scrollTo(id: previous.top, anchor: .top)
-        guard previous.relativeToCard == true, previous.offset > 0 else { return }
+        // 前面的长卡片测量后可能改变目标位置。只在读者开始滚动前跟随这张卡。
         restoring = previous
-        if let rect = frames[previous.top] { alignToCard(rect) }
+        position.scrollTo(id: previous.top, anchor: .top)
     }
 
     // 只消费一次明确的选中请求。之后手动滚动列表或更新草稿不会把卡片拉回去。
@@ -111,15 +109,22 @@ struct CardList: View {
         return true
     }
 
-    private func alignToCard(_ rect: CGRect) {
-        guard let restoring, rect.height > 0 else { return }
-        self.restoring = nil
-        position.scrollTo(y: rect.minY + min(restoring.offset, max(0, rect.height - 44)))
+    private func alignToCard() {
+        guard let restoring, let row = frames[restoring.top], let displayedY = row.displayedY,
+              let viewport, session.showsSidebar, session.activeCardID == nil else { return }
+        let top = viewport.contentOffset.y + viewport.contentInsets.top
+        let limit = viewport.contentSize.height + viewport.contentInsets.top + viewport.contentInsets.bottom
+            - viewport.containerSize.height
+        guard let y = restoring.scrollTarget(frame: row.content, displayedY: displayedY,
+                                              viewportTop: top, limit: limit) else { return }
+        position.scrollTo(y: y)
     }
 
     private func rememberScroll() {
-        guard restoring == nil, let first = firstVisible, let rect = frames[first] else { return }
-        session.rememberList(top: first, offset: max(0, scrollOffset - rect.minY))
+        guard restoring == nil, let viewport else { return }
+        let top = viewport.contentOffset.y + viewport.contentInsets.top
+        guard let row = CardListPosition.atTop(in: frames.mapValues(\.content), viewportTop: top) else { return }
+        session.rememberList(top: row.top, offset: row.offset)
     }
 
     private func cardIdentifier(_ card: ReadingCard) -> String {
@@ -148,7 +153,7 @@ struct CardList: View {
                     .onTapGesture { locate() }
                 Spacer()
                 CardActions(session: session, card: card, wide: wide, inConversation: false) {
-                    editingCard = card
+                    edit(card.id)
                 }
             }
             if let title = card.customTitle {

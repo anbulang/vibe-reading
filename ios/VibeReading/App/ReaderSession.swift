@@ -92,7 +92,7 @@ final class ReaderSession {
     }
 
     func focusMark(_ id: UUID, existing: Bool, markY: CGFloat? = nil) {
-        guard let card = record.cards[id], card.source.page.bookID == book?.id,
+        guard let book, let card = record.cards[id], card.source.page.bookID == book.id,
               card.displayHighlight != nil else { return }
         if existing {
             if activeCardID != nil, activeCardID != id { closeConversation() }
@@ -117,13 +117,25 @@ final class ReaderSession {
         guard tools.mode == .select || focusOrigin.lassoPage != nil,
               let focusedCardID, let card = record.cards[focusedCardID],
               let book, card.source.page.bookID == book.id else { return chapter }
-        return book.chapters.first { $0.pages.contains(card.source.page.index) } ?? chapter
+        let listPage = book.pageForCardList(current: page, source: card.source.page.index,
+                                            interaction: focusOrigin.lassoPage?.index)
+        return book.chapter(containing: listPage)
     }
 
     var chapterItems: [ReadingCard] {
         guard let book, let chapter = cardChapter else { return [] }
+        return cards(in: chapter, bookID: book.id)
+    }
+
+    func cards(inChapterAt source: PageKey) -> [ReadingCard] {
+        guard let book, source.bookID == book.id,
+              let chapter = book.chapter(containing: source.index) else { return [] }
+        return cards(in: chapter, bookID: book.id)
+    }
+
+    private func cards(in chapter: Chapter, bookID: String) -> [ReadingCard] {
         return record.cards.items.filter {
-            $0.source.page.bookID == book.id && chapter.pages.contains($0.source.page.index)
+            $0.source.page.bookID == bookID && chapter.pages.contains($0.source.page.index)
         }
     }
 
@@ -170,12 +182,18 @@ final class ReaderSession {
     var showsSidebar = false {
         didSet { if !showsSidebar { panelMarkY = nil } }
     }
+    private(set) var chapterSaving = false
     var canNavigate: Bool {
-        !busy && !attachmentSaving && tools.activity != .drawing && tools.activity != .lasso
+        !busy && !attachmentSaving && !chapterSaving && tools.activity != .drawing && tools.activity != .lasso
+    }
+    var canManageChapters: Bool {
+        canNavigate && !readOnly && book?.chapterLoadFailed == false && attachmentPreview == nil &&
+            (tools.activity == .idle || tools.activity == .editing)
     }
     var toast: String?
     var busy = false
     var readOnly = false
+    var pendingReadOnlyImport: URL?
     var message: String?
     var saveFailed = false {
         didSet {
@@ -186,9 +204,9 @@ final class ReaderSession {
     var inkSaving = false
     var canReportSaved: Bool {
         book != nil && record.revision > 0 && !busy && !readOnly && !saving && !saveFailed &&
-        !inkSaving && !attachmentSaving && tools.activity != .drawing
+        !inkSaving && !attachmentSaving && !chapterSaving && tools.activity != .drawing
     }
-    var chapter: Chapter? { book?.chapters.first { $0.pages.contains(page) } }
+    var chapter: Chapter? { book?.chapter(containing: page) }
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var delay: Task<Void, Never>?
     @ObservationIgnored private var recordWriter: Task<Void, Never>?
@@ -239,35 +257,123 @@ final class ReaderSession {
         busy = true
         defer { busy = false }
         do {
-            if let restored = try await library.current() { await activate(restored) }
-        } catch { message = "上次的书未能打开，请重新选择 PDF。" }
+            if let restored = try await library.current() {
+                let saved = try await BookRecord(for: restored.id, load: loadRecord)
+                let incoming = try saved.checked(for: restored, allowReadOnly: true)
+                if incoming == nil {
+                    message = "阅读记录暂时无法恢复，已保留原文件。本书以只读方式打开。"
+                }
+                publishBook(restored, incoming: incoming)
+            }
+        } catch is CancellationError { }
+        catch { message = "上次的书未能打开。请在书库点「打开 PDF」重新选择原件，或选择其他书。" }
     }
 
-    func load(_ file: URL?) async {
+    func load(_ file: URL?, allowReadOnly: Bool = false) async {
         guard let file, canNavigate else { return }
+        do { try await open(.file(file), allowReadOnly: allowReadOnly) }
+        catch is CancellationError { }
+        catch LibraryError.damagedRecord { pendingReadOnlyImport = file }
+        catch { message = LibraryError.openingMessage(error) }
+    }
+
+    private var loadRecord: BookRecord<ReaderRecord>.Loader {
+        { [store] id in try await store.loadForOpening(id) }
+    }
+
+    func open(_ choice: BookChoice, allowReadOnly: Bool = false) async throws {
+        guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
+        try Task.checkCancellation()
+        if case .shelf(let id) = choice, let book, book.id == id {
+            // 同一本书只核对副本，不能用旧存档覆盖现场，也要允许回去重试未保存的内容。
+            busy = true
+            defer { busy = false }
+            guard try await library.isCurrent(book) else { throw LibraryError.damaged }
+            return
+        }
         if tools.current == .lasso { cancelAttachment() }
         controller?.selection.cancel()
         controller?.captureState()
         busy = true
         defer { busy = false }
         await flush()
-        guard !saveFailed else { message = "这本书还有未保存的内容，请重试后再换书。"; return }
-        do { await activate(try await library.importPDF(from: file)) }
-        catch is CancellationError { }
-        catch { message = (error as? LibraryError)?.errorDescription ?? "无法读取文件，请检查下载状态或访问权限。" }
+        guard !saveFailed else { throw LibraryError.unsaved }
+        let next = try await library.open(choice, allowReadOnly: allowReadOnly, loadRecord: loadRecord)
+        if book?.id == next.book.id, readOnly == (next.record == nil) {
+            publishChapters(of: next.book)
+        } else {
+            publishBook(next.book, incoming: next.record)
+        }
     }
 
-    private func activate(_ next: Book) async {
-        guard book?.id != next.id else { return }
-        let incoming: ReaderRecord
-        do {
-            incoming = try await store.loadRecord(next.id) ?? ReaderRecord()
-            readOnly = false
-        } catch {
-            incoming = ReaderRecord()
-            readOnly = true
-            message = "阅读记录暂时无法恢复，已保留原文件。本书以只读方式打开。"
+    func renameBook(_ item: ShelfBook, to title: String) async throws -> [ShelfBook] {
+        guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
+        busy = true
+        defer { busy = false }
+        let books = try await library.rename(item, to: title)
+        if book?.id == item.id, let renamed = books.first(where: { $0.id == item.id }) {
+            book?.title = renamed.title
         }
+        return books
+    }
+
+    func deleteBook(_ confirmed: ShelfBook) async throws -> BookDeletion {
+        try await deleteBooks([confirmed])
+    }
+
+    func deleteBooks(_ confirmed: [ShelfBook]) async throws -> BookDeletion {
+        guard canNavigate, attachmentPreview == nil else { throw LibraryError.busy }
+        let ids = Set(confirmed.map(\.id))
+        guard !ids.isEmpty, ids.count == confirmed.count else { throw LibraryEditError.stale }
+        let current = book.map { ids.contains($0.id) } ?? false
+        if current { controller?.captureState() }
+        busy = true
+        defer {
+            busy = false
+            if current {
+                holdingRecord = false
+                if dirty { enqueueRecord() }
+            }
+        }
+        if current {
+            await flush()
+            // 等待笔迹时可能收到回答。排空已开始的保存，后续变更只在删除失败时写回。
+            holdingRecord = true
+            await recordWriter?.value
+        } else {
+            await ink.flush()
+        }
+        try ink.beginRemoval(of: ids, closingReader: current)
+        var deleted = false
+        defer { ink.endRemoval(deleted: deleted) }
+        // saveFailed 保留全库的重试入口。已结束的写入只保护本次选中的书，包括当前书。
+        guard try await !store.hasPending(for: ids) else { throw LibraryError.unsaved }
+        let result = try await library.delete(confirmed)
+        deleted = true
+        for id in ids { controller?.overlays.discardOverlays(for: id) }
+        if current {
+            controller?.selection.cancel()
+            controller = nil
+            book = nil
+            resetReadingState(ReaderRecord())
+            readOnly = false
+            saving = false
+            toolBeforeLasso = nil
+            pendingReadOnlyImport = nil
+            message = nil
+            toastTask?.cancel()
+            toast = nil
+        }
+        return result
+    }
+
+    private func publishBook(_ next: Book, incoming: ReaderRecord?) {
+        readOnly = incoming == nil
+        resetReadingState(incoming ?? ReaderRecord())
+        publishChapters(of: next)
+    }
+
+    private func resetReadingState(_ incoming: ReaderRecord) {
         delay?.cancel()
         dirty = false
         saveTips.newCards.removeAll()
@@ -284,15 +390,49 @@ final class ReaderSession {
         tools.color = incoming.color
         tools.lastInk = incoming.inkTool
         if incoming.mode == .write { tools.choose(incoming.inkTool) }
-        page = min(next.pageCount - 1, incoming.position?.pageIndex ?? 0)
+        page = incoming.position?.pageIndex ?? 0
         showsSidebar = incoming.showsSidebar
-        book = next
+    }
+
+    // 只替换同一本书的目录。保留 PDF 视口、卡片集合和等待落盘的会话，避免重走换书流程。
+    func saveChapters(_ draft: ChapterDraft) async throws {
+        guard let current = book, canManageChapters else { throw ChapterStoreError.outdated }
+        chapterSaving = true
+        defer { chapterSaving = false }
+        let updated = try await library.saveChapters(draft, for: current)
+        publishChapters(of: updated)
+    }
+
+    private func publishChapters(of updated: Book) {
+        let previousPages = chapter?.pages
+        let sameBook = book?.id == updated.id
+        book = updated
+        if updated.chapterLoadFailed {
+            let warning = ChapterStoreError.unreadable.localizedDescription + "暂时使用自动目录。"
+            message = readOnly ? "阅读记录暂时无法恢复，本书只读。\n" + warning : warning
+        }
+        let newPages = chapter?.pages
+        guard sameBook, previousPages != newPages else { return }
+
+        func moved(_ id: UUID?) -> Bool {
+            guard let id, let source = record.cards[id]?.source.page else { return false }
+            return previousPages?.contains(source.index) == true && newPages?.contains(source.index) != true
+        }
+        if moved(activeCardID) {
+            activeCardID = nil
+            if tools.activity == .editing { tools.activity = .idle }
+        }
+        if moved(focusedCardID) {
+            panelMarkY = nil
+            focus(on: nil)
+        }
     }
 
     func savePosition(_ position: ReadingPosition) {
-        guard position.isValid, !readOnly, position != record.position else { return }
+        guard position.isValid, position != record.position else { return }
+        // 只读书使用本次会话的空白记录，调整窗口或重建视图时保留视口，不写盘。
         record.position = position
-        changed()
+        if !readOnly { changed() }
     }
 
     func syncPreferences() {
@@ -350,6 +490,7 @@ final class ReaderSession {
     func retry() async {
         await flush()
         do {
+            try await library.recoverDeletion()
             try await store.retryPending()
             saveFailed = await store.hasPending
             showFirstSaveTip()
@@ -360,10 +501,11 @@ final class ReaderSession {
     }
 
     func commitAttachment(_ change: AttachmentChange, suggestion: AttachmentTarget? = nil) async throws {
-        guard let book, !attachmentSaving, !busy, !readOnly, change.attachment == attachmentPreview,
-              change.attachment.page.bookID == book.id,
-              let chapter = book.chapters.first(where: { $0.pages.contains(change.attachment.page.index) })
-        else { throw LibraryError.damaged }
+        let inkPage = change.attachment.page
+        guard let book, !attachmentSaving, !chapterSaving, !busy, !readOnly, change.attachment == attachmentPreview,
+              inkPage.bookID == book.id, let chapter = book.chapter(containing: inkPage.index) else {
+            throw LibraryError.damaged
+        }
         attachmentSaving = true
         var succeeded = false
         defer {

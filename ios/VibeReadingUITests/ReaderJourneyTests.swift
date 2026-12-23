@@ -11,13 +11,6 @@ final class ReaderJourneyTests: XCTestCase {
         return app
     }
 
-    private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     private func rotateToPortrait(_ app: XCUIApplication) {
         let portraitWidth = app.frame.height
         XCUIDevice.shared.orientation = .portrait
@@ -179,6 +172,38 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 4))
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertLessThan(card.frame.minY - close.frame.maxY, 100)
+        capture("Pages-CardPosition")
+    }
+
+    func testReopeningSidebarAfterRotationPreservesARealOffsetWithinTheCard() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-prior-highlights", "-vr-inset-card"])
+        let row = app.otherElements["row.card.sample"]
+        let close = app.buttons["cards.close"]
+        let card = app.buttons["card.sample"]
+        func checkInset() {
+            XCTAssertTrue(close.waitForExistence(timeout: 6))
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            // 关闭按钮高 44，居中放在 64 点的栏中。保存时首卡有 32 点已滚出可见区。
+            XCTAssertEqual(close.frame.maxY + 10 - row.frame.minY, 32, accuracy: 2)
+        }
+        checkInset()
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        rotateToPortrait(app)
+        app.buttons["cards.toggle"].tap()
+        checkInset()
+        // 恢复只针对打开的瞬间。手动翻到后面的卡片后，不能再被拉回旧位置。
+        let origin = close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let start = origin.withOffset(CGVector(dx: -110, dy: app.frame.height * 0.65))
+        start.press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: -110, dy: 90)),
+                    withVelocity: .fast, thenHoldForDuration: 0.2)
+        XCTAssertFalse(card.exists && card.isHittable)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        app.buttons["cards.toggle"].tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        XCTAssertFalse(card.exists && card.isHittable)
     }
 
     func testEditCardAndUnmarkPreservesSourceAfterRelaunch() {
@@ -190,6 +215,8 @@ final class ReaderJourneyTests: XCTestCase {
         app.buttons["编辑卡片"].tap()
         let title = app.textFields["card.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 4))
+        assertPage("编辑卡片", in: app)
+        capture("Pages-CardEditor")
         title.tap()
         title.typeText("Window")
         let note = app.textViews["card.note"]
@@ -198,6 +225,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
         XCTAssertEqual(title.value as? String, "Window")
         XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertLessThan(note.frame.midY, keyboard.frame.minY)
         note.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         note.typeText("Step 2")
         XCTAssertTrue(keyboard.waitForExistence(timeout: 4))

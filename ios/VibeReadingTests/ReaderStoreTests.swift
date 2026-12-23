@@ -27,6 +27,12 @@ final class ReaderStoreTests: XCTestCase {
     let key = PageKey(bookID:"A", index: 48)
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
+    override func setUpWithError() throws {
+        for id in [key.bookID, "first"] {
+            try FileManager.default.createDirectory(at: root.appending(path: id), withIntermediateDirectories: true)
+        }
+    }
+
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
     func testOldWriteCannotWin() async throws {

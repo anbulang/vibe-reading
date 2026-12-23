@@ -15,7 +15,22 @@ actor ReaderStore {
     private var pending: [URL: Pending] = [:]
     // 版本冲突不能靠重写旧快照恢复。只隔离本次会话的冲突文件，其他文件仍可正常保存。
     private var conflicts: Set<URL> = []
-    var hasPending: Bool { !pending.isEmpty || !conflicts.isEmpty }
+    // 未通过校验或编码的快照没有可重试的字节。直到同一文件收到有效快照，都不能报告已保存或允许删除。
+    private var rejected: Set<URL> = []
+    var hasPending: Bool { !pending.isEmpty || !conflicts.isEmpty || !rejected.isEmpty }
+
+    func hasPending(for bookID: String) throws -> Bool {
+        let directory = try AtomicFiles.folder(bookID, root: root).pathComponents
+        // 冲突文件已退出自动重试队列，但对应的书仍有未写入的记录或笔迹。
+        func belongsToBook(_ url: URL) -> Bool { url.pathComponents.starts(with: directory) }
+        return pending.keys.contains(where: belongsToBook) || conflicts.contains(where: belongsToBook)
+            || rejected.contains(where: belongsToBook)
+    }
+
+    func hasPending(for bookIDs: Set<String>) throws -> Bool {
+        guard hasPending else { return false }
+        return try bookIDs.contains { try hasPending(for: $0) }
+    }
 
     init(root: URL, write: @escaping Write = AtomicFiles.write) {
         self.root = root
@@ -58,11 +73,22 @@ actor ReaderStore {
     }
 
     func loadRecord(_ bookID: String) throws -> ReaderRecord? {
-        try AtomicFiles.read(recordURL(bookID)).map { try decodeRecord($0, for: bookID) }
+        try AtomicFiles.read(recordURL(bookID), in: root).map { try decodeRecord($0, for: bookID) }
+    }
+
+    func loadForOpening(_ bookID: String) throws -> (record: ReaderRecord, highestPageIndex: Int?) {
+        let record = try loadRecord(bookID) ?? ReaderRecord()
+        // 解码已排除负页码。只需在书库拿到 PDF 实际页数后核对所有来源页的上界。
+        var highest = record.position?.pageIndex ?? 0
+        for card in record.cards.items {
+            highest = max(highest, card.source.page.index)
+            for copy in card.attachments { highest = max(highest, copy.page.index) }
+        }
+        return (record, highest)
     }
 
     func loadInk(_ key: PageKey) throws -> InkPage? {
-        try AtomicFiles.read(inkURL(key)).map(decodePage)
+        try AtomicFiles.read(inkURL(key), in: root).map(decodePage)
     }
 
     /// 页画布离屏后会释放。重挂时继续编辑上次失败的快照，不从旧磁盘版本重新编号。
@@ -73,40 +99,54 @@ actor ReaderStore {
     }
 
     func saveRecord(_ record: ReaderRecord, for bookID: String) throws -> Bool {
-        try validate(record, for: bookID)
-        return try persist(JSONEncoder().encode(record), revision: record.revision, at: recordURL(bookID))
+        try persist(revision: record.revision, at: recordURL(bookID)) {
+            try validate(record, for: bookID)
+            // 同版本重试按快照字节核对，避免同一条记录因 JSON 字段顺序不同被误判。
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return try encoder.encode(record)
+        }
     }
 
     // 预览由用户决定重试或取消。一次失败的预览不能留在普通记录的自动重试队列里。
     func commitPreview(_ candidate: ReaderRecord, for bookID: String) throws {
         let file = try recordURL(bookID)
         try validate(candidate, for: bookID)
-        guard pending[file] == nil, !conflicts.contains(file) else { throw LibraryError.damaged }
-        if let bytes = try AtomicFiles.read(file), try decodeRecord(bytes, for: bookID).revision >= candidate.revision {
+        guard pending[file] == nil, !conflicts.contains(file), !rejected.contains(file) else { throw LibraryError.damaged }
+        if let bytes = try AtomicFiles.read(file, in: root), try decodeRecord(bytes, for: bookID).revision >= candidate.revision {
             throw LibraryError.damaged
         }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try write(JSONEncoder().encode(candidate), file)
     }
 
     func saveInk(_ page: InkPage, for key: PageKey) throws -> Bool {
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        let data = try encoder.encode(page)
-        _ = try decodePage(data)
-        return try persist(data,revision:page.revision,at:inkURL(key))
+        try persist(revision: page.revision, at: inkURL(key)) {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            let data = try encoder.encode(page)
+            _ = try decodePage(data)
+            return data
+        }
     }
 
-    private func persist(_ data: Data, revision: UInt64, at file: URL) throws -> Bool {
+    private func persist(revision: UInt64, at file: URL, encode: () throws -> Data) throws -> Bool {
         guard !conflicts.contains(file) else { return false }
+        let data: Data
+        do { data = try encode() }
+        catch {
+            rejected.insert(file)
+            throw error
+        }
         if let existing = pending[file] {
             if existing.revision > revision { return false }
             if existing.revision == revision {
                 // 相同版本只能重试原数据，不替换还没写成功的快照。
-                let written = try replacePending(at: file)
-                return written && existing.bytes == data
+                let same = existing.bytes == data
+                if same { rejected.remove(file) } else { rejected.insert(file) }
+                return try replacePending(at: file) && same
             }
         }
+        rejected.remove(file)
         pending[file] = Pending(revision: revision, bytes: data)
         return try replacePending(at: file)
     }
@@ -114,7 +154,7 @@ actor ReaderStore {
     @discardableResult
     private func replacePending(at file: URL) throws -> Bool {
         guard let item = pending[file] else { return false }
-        if let bytes = try AtomicFiles.read(file) {
+        if let bytes = try AtomicFiles.read(file, in: root) {
             let current = try file.pathExtension == "json"
                 ? decodeRecord(bytes, for: file.deletingLastPathComponent().lastPathComponent).revision
                 : decodePage(bytes).revision
@@ -124,7 +164,13 @@ actor ReaderStore {
                 return false
             }
         }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // 只有书库能建立书籍目录。删除回滚受阻时保留待重试的快照，不能抢占原书路径。
+        if file.pathExtension == "plist" {
+            let ink = file.deletingLastPathComponent()
+            if try !AtomicFiles.checkType(ink, .typeDirectory) {
+                try FileManager.default.createDirectory(at: ink, withIntermediateDirectories: false)
+            }
+        }
         try write(item.bytes, file)
         pending.removeValue(forKey: file)
         return true

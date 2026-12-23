@@ -5,6 +5,45 @@ import PencilKit
 
 @MainActor
 final class ReaderControllerTests: XCTestCase {
+    func testSavedZoomFollowsTheRotatedAnchorPageNotTheCoverOnRemount() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let first = try await testReader(in: root, pages: 5)
+        let book = try XCTUnwrap(first.session.book)
+        let session = first.session
+        let target = try XCTUnwrap(first.pdf.document?.page(at: 2))
+        target.rotation = 90
+        first.pdf.layoutDocumentView()
+        let box = target.bounds(for: .cropBox)
+        first.pdf.scaleFactor = first.pdf.bounds.width / box.height * 2
+        first.go(toPage: 2)
+        first.view.layoutIfNeeded()
+        first.captureState()
+        let before = try XCTUnwrap(session.record.position)
+        XCTAssertEqual(before.pageIndex, 2)
+        XCTAssertEqual(before.fitRatio, 2, accuracy: 0.02)
+        first.stop()
+
+        for readOnly in [false, true] {
+            session.readOnly = readOnly
+            session.savePosition(before)
+            let next = ReaderController(session: session)
+            session.controller = next
+            next.loadViewIfNeeded()
+            next.view.frame = CGRect(x: 0, y: 0, width: 800, height: 700)
+            next.open(book)
+            let anchor = try XCTUnwrap(next.pdf.document?.page(at: 2))
+            anchor.rotation = 90
+            next.view.layoutIfNeeded()
+            XCTAssertEqual(next.pdf.scaleFactor, next.pdf.bounds.width / box.height * 2, accuracy: 0.01)
+            let top = CGPoint(x: next.pdf.bounds.midX, y: next.pdf.bounds.minY)
+            XCTAssertTrue(next.pdf.page(for: top, nearest: true) === anchor)
+            let actual = next.pdf.convert(top, to: anchor)
+            XCTAssertEqual(actual.x, before.pagePoint.x, accuracy: 2)
+            XCTAssertEqual(actual.y, before.pagePoint.y, accuracy: 2)
+            next.stop()
+        }
+    }
+
     func testWritingKeepsOnePencilInteractionWithoutHoverPreview() {
         let reader = ReaderController(session: ReaderSession(root: URL.temporaryDirectory.appending(path: UUID().uuidString)))
         reader.loadViewIfNeeded()

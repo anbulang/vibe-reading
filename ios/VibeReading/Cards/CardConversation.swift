@@ -35,6 +35,29 @@ struct CardListPosition: Codable, Sendable, Equatable {
     let offset: CGFloat
     // 早期原型保存的是列表绝对距离。缺少该标记时仅按卡片 ID 找回。
     var relativeToCard: Bool? = true
+
+    static let rowSpacing: CGFloat = 14
+
+    // 惰性列表重排时，可见 ID 的回调可能仍指向旧首卡。只采信实际与顶边相交或紧随间距的卡片。
+    static func atTop(in frames: [UUID: CGRect], viewportTop: CGFloat) -> Self? {
+        let candidates = frames.lazy.filter { _, frame in
+            frame.height > 0 && frame.maxY > viewportTop + 1 && frame.minY <= viewportTop + rowSpacing + 1
+        }
+        guard let row = candidates.min(by: { $0.value.minY < $1.value.minY }) else { return nil }
+        let distance = viewportTop - row.value.minY
+        return Self(top: row.key, offset: distance >= 1 ? distance : 0)
+    }
+
+    // 滚动视图与惰性卡片的坐标取整方式不同。不到一点的差值视为卡片顶端。
+    var needsOffset: Bool { relativeToCard == true && offset.isFinite && offset >= 1 }
+
+    func scrollTarget(frame: CGRect, displayedY: CGFloat, viewportTop: CGFloat, limit: CGFloat) -> CGFloat? {
+        // 卡片与滚动容器分别回报布局。两个坐标相符时，才使用这次测量。
+        guard frame.height > 0, limit > 0, abs(frame.minY - displayedY - viewportTop) < 1 else { return nil }
+        let inset = needsOffset ? min(offset, max(0, frame.height - 44)) : 0
+        let target = min(limit, max(0, frame.minY + inset))
+        return abs(target - viewportTop) >= 1 ? target : nil
+    }
 }
 struct CardConversation: Codable, Equatable, Sendable {
     struct Message: Identifiable, Codable, Equatable, Sendable {
@@ -66,13 +89,13 @@ struct CardConversation: Codable, Equatable, Sendable {
     }
 }
 
-
+#if canImport(UIKit)
 extension ReaderSession {
     var sidebar: Sidebar { activeCardID.map(Sidebar.conversation) ?? .cards }
 
     func rememberList(top: UUID, offset: CGFloat) {
         guard activeCardID == nil, !readOnly, !busy, offset.isFinite, record.cards[top] != nil else { return }
-        let value = CardListPosition(top: top, offset: max(0, offset))
+        let value = CardListPosition(top: top, offset: offset >= 1 ? offset : 0)
         guard record.listPosition != value else { return }
         record.listPosition = value
         changed()
@@ -156,3 +179,4 @@ extension ReaderSession {
         changed(immediate: true)
     }
 }
+#endif

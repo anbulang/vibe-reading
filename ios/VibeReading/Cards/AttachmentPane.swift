@@ -10,10 +10,7 @@ struct AttachmentPane: View {
     @State private var failed = false
 
     private var cards: [ReadingCard] {
-        guard let chapter = session.book?.chapters.first(where: { $0.pages.contains(copy.page.index) }) else { return [] }
-        return session.record.cards.items.filter {
-            $0.source.page.bookID == copy.page.bookID && chapter.pages.contains($0.source.page.index)
-        }
+        session.cards(inChapterAt: copy.page)
     }
     private var target: ReadingCard? { cards.first { $0.id == cardID } }
     private var previous: InkAttachment? { target?.attachments.first { $0.id == replaceID } }
