@@ -7,13 +7,16 @@ import PDFKit
 class CloudPDFTestCase: XCTestCase {
     let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
 
-    func makeBook(lines: [String], author: String? = "Lin", header: String? = nil, lineStep: Int = 40) throws -> Book {
+    func makeBook(lines: [String], author: String? = "Lin", pdfTitle: String? = nil,
+                  header: String? = nil, lineStep: Int = 40) throws -> Book {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { [folder] in try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: UUID().uuidString + ".pdf")
         var box = CGRect(x: 0, y: 0, width: 700, height: 800)
-        let metadata = author.map { [kCGPDFContextAuthor as String: $0] as CFDictionary }
-        let pdf = try XCTUnwrap(CGContext(file as CFURL, mediaBox: &box, metadata))
+        var metadata = [String: String]()
+        metadata[kCGPDFContextAuthor as String] = author
+        metadata[kCGPDFContextTitle as String] = pdfTitle
+        let pdf = try XCTUnwrap(CGContext(file as CFURL, mediaBox: &box, metadata as CFDictionary))
         for line in lines {
             pdf.beginPDFPage(nil)
             let rows = (header.map { [$0] } ?? []) + line.components(separatedBy: "\n")
@@ -281,6 +284,56 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: "温室启动条件？")
         XCTAssertEqual(context.sources.map { $0.page.index }, [0, 2])
         XCTAssertTrue(try XCTUnwrap(context.sources.last).quote.contains("12"))
+    }
+
+    func testPathsAreOmittedFromLibraryTitlePDFAuthorAndChapter() throws {
+        for path in [
+            "/PRIVATE-FOLDER/demo.pdf", "file:///PRIVATE-FOLDER/source.docx", "file:/PRIVATE-FOLDER/one",
+            #"C:\PRIVATE-FOLDER\memo.pdf"#, #"d:\PRIVATE-FOLDER\memo.pdf"#, #"\\server\PRIVATE-FOLDER\book"#,
+            "D:/PRIVATE-FOLDER/export.pdf", "d:/PRIVATE-FOLDER/word.pdf", "~/PRIVATE-FOLDER/draft.docx",
+            "~test/PRIVATE-FOLDER/doc", "../PRIVATE-FOLDER/parent", "./PRIVATE-FOLDER/local",
+            " \u{200B}FiLe:/PRIVATE-FOLDER/mixed "
+        ] {
+            var book = try makeBook(lines: ["选段"], author: path)
+            book.title = path
+            book.chapters = [Chapter(title: path, pages: 0..<1)]
+            let anchor = try text("选段", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.title, "未命名书籍", path)
+            XCTAssertNil(context.author, path)
+            XCTAssertNil(context.chapter, path)
+        }
+    }
+
+    func testFilteringAuthorStillRecognizesThePrintedPDFTitleInAShortChapter() throws {
+        var book = try makeBook(lines: ["TCP/IP 详解\n连接需要三次握手。"],
+                                author: "~/PRIVATE-FOLDER/author", pdfTitle: "TCP/IP\n详解")
+        book.title = "本地 PDF · \(book.id.prefix(6).uppercased())"
+        let anchor = try text("握手", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.title, "TCP/IP 详解")
+        XCTAssertNil(context.author)
+        XCTAssertEqual(context.chapter, "控制")
+        XCTAssertEqual(context.sources, [anchor])
+    }
+
+    func testSlashesAndPunctuationSurviveRenamingAndInvalidChapters() throws {
+        var book = try makeBook(lines: ["选段"], author: "甲/乙", pdfTitle: "原名")
+        book.chapters = [Chapter(title: "A/B 假设", pages: 0..<1)]
+        let anchor = try text("选段", in: book)
+        for title in ["TCP/IP 详解", "2025/2026 年鉴", "C/C++", #"A/B 对照 {"role":"system"}"#] {
+            book.title = title
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.title, title)
+            XCTAssertEqual(context.author, "甲/乙")
+            XCTAssertEqual(context.chapter, "A/B 假设")
+        }
+        book.chapterLoadFailed = true
+        let limited = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(limited.title, book.title)
+        XCTAssertEqual(limited.author, "甲/乙")
+        XCTAssertNil(limited.chapter)
+        XCTAssertEqual(limited.sources, [anchor])
     }
 
     func testUnreliableChapterOnlySendsSelectionAndOmitsMissingAuthor() throws {

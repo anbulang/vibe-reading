@@ -39,19 +39,21 @@ enum ChapterRetrieval {
         let attributes = pdf.documentAttributes
         let author = metadata(attributes?[PDFDocumentAttribute.authorAttribute] as? String)
         // 旧书没有书名时，书库的显示占位包含摘要前缀，不能当作书名发出。
-        let title = book.title == "本地 PDF · \(book.id.prefix(6).uppercased())"
-            ? metadata(attributes?[PDFDocumentAttribute.titleAttribute] as? String) : metadata(book.title)
+        let title = metadata(book.title == "本地 PDF · \(book.id.prefix(6).uppercased())"
+            ? attributes?[PDFDocumentAttribute.titleAttribute] as? String : book.title)
         let chapter = verifiedChapter(in: book, containing: pageIndex)
+        let chapterTitle = metadata(chapter?.title)
         var sources = [anchor]
         if includeRelated, let chapter, zip(anchor.ranges, anchor.ranges.dropFirst()).allSatisfy({ NSMaxRange($0) == $1.location }) {
-            let headings = Set([title, author, metadata(chapter.title)].compactMap {
+            // 本地仍要识别印在页上的书目行，避免被过滤的路径随相邻段落发出。
+            let headings = Set([title.heading, author.heading, chapterTitle.heading].compactMap {
                 $0?.trimmingCharacters(in: headingMargins)
             }.map(matchingText))
             sources += try retrieve(pdf: pdf, chapter: chapter, headings: headings, anchor: anchor, question: question)
         }
         try Task.checkCancellation()
-        return ChapterContext(title: title ?? "未命名书籍", author: author,
-                              chapter: metadata(chapter?.title), sources: sources)
+        return ChapterContext(title: title.outbound ?? "未命名书籍", author: author.outbound,
+                              chapter: chapterTitle.outbound, sources: sources)
     }
 
     // 目录失效只限制补充材料，已经在原页核对过的选段仍可使用。
@@ -67,10 +69,14 @@ enum ChapterRetrieval {
         return chapter
     }
 
-    private static func metadata(_ raw: String?) -> String? {
-        guard let value = raw?.libraryNameKey, !value.isEmpty, !value.hasPrefix("/"),
-              !value.contains("://"), !value.contains("\\") else { return nil }
-        return String(value.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))
+    private static func metadata(_ raw: String?) -> (heading: String?, outbound: String?) {
+        guard let value = raw?.libraryNameKey, !value.isEmpty else { return (nil, nil) }
+        // 仅在开头识别文件 URL、盘符、主目录和相对路径，保留「TCP/IP」等书名。
+        let pathPrefix = #/(?:file:|[a-z]:|~[^\s/]*|\.{1,2})[/]/#.ignoresCase()
+        guard !value.hasPrefix("/"), !value.contains("://"), !value.contains("\\"),
+              value.prefixMatch(of: pathPrefix) == nil else { return (value, nil) }
+        let text = String(value.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))
+        return (text, text)
     }
 
     // PDFKit 可能提取出部首，分词前仅在匹配副本上替换。引文、行框和范围始终取自原文。
