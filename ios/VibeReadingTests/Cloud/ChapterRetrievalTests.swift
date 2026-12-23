@@ -68,7 +68,10 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
     }
 
     func testRadicalsAndOrdinaryCharactersRetrieveTheSameOriginalPDFPassageInBothDirections() throws {
-        for (word, radical) in [("水箱", "⽔箱"), ("气温", "⽓温"), ("风机", "⻛机")] {
+        for (word, radical) in [
+            ("水箱", "⽔箱"), ("气温", "⽓温"), ("风机", "⻛机"),
+            ("厘米", "厘⽶"), ("土壤", "⼟壤"), ("日照", "⽇照"), ("木材", "⽊材")
+        ] {
             for (query, printed) in [(word, word), (word, radical), (radical, word)] {
                 let definition = "\(printed)超过限度就会有铃声。"
                 var book = try makeBook(lines: [
@@ -207,6 +210,23 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
             let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
             XCTAssertEqual(context.sources.map(\.quote), ["阈值"], duplicate)
         }
+    }
+
+    func testRepeatedUnitWithARadicalInEitherDirectionCannotCompleteAShortChapter() throws {
+        for (unit, duplicate) in [("厘米", "厘⽶"), ("厘⽶", "厘米")] {
+            let book = try makeBook(lines: ["水箱阈值为80\(unit)。", duplicate])
+            let anchor = try text("阈值", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources, [anchor], "\(unit) → \(duplicate)")
+        }
+    }
+
+    func testMatchingRadicalsDoesNotFoldSuperscriptsInDistinctPassages() throws {
+        let body = "⽔箱面积阈值为80m²。"
+        let book = try makeBook(lines: [body, "m2"])
+        let anchor = try text("阈值", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.sources.map(\.quote), ["阈值", body])
     }
 
     func testNumbersAndFractionsWrappedInsideBodyAreNotPageLabels() throws {

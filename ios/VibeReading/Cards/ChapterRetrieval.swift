@@ -75,9 +75,19 @@ enum ChapterRetrieval {
 
     // PDFKit 可能提取出部首，分词前仅在匹配副本上替换。引文、行框和范围始终取自原文。
     private static func matchingText(_ text: String) -> String {
-        text.replacingOccurrences(of: "\u{2F54}", with: "水", options: .literal)
-            .replacingOccurrences(of: "\u{2F53}", with: "气", options: .literal)
-            .replacingOccurrences(of: "\u{2EDB}", with: "风", options: .literal)
+        guard text.unicodeScalars.contains(where: \.properties.isRadical) else { return text }
+        var result = ""
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x2F00...0x2FD5: // 仅对康熙部首做兼容分解，保留单位中的上标等其他符号。
+                result += String(scalar).decomposedStringWithCompatibilityMapping
+            case 0x2EDB: // 简体风部首没有兼容分解，按 Unicode 等价表处理。
+                result += "风"
+            default:
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
     }
 
     private static func retrieve(pdf: PDFDocument, chapter: Chapter, headings: Set<String>,
