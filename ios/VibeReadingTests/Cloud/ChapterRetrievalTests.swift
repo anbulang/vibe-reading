@@ -67,6 +67,59 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         XCTAssertEqual(revised.sources, [anchor])
     }
 
+    func testRadicalsAndOrdinaryCharactersRetrieveTheSameOriginalPDFPassageInBothDirections() throws {
+        for (word, radical) in [("水箱", "⽔箱"), ("气温", "⽓温"), ("风机", "⻛机")] {
+            for (query, printed) in [(word, word), (word, radical), (radical, word)] {
+                let definition = "\(printed)超过限度就会有铃声。"
+                var book = try makeBook(lines: [
+                    "监测阈值", "系统校对无须输入密码。", "定义。\n" + definition, "\(printed)在附录中另有规定。"
+                ])
+                book.chapters = [Chapter(title: "控制", pages: 0..<3), Chapter(title: "附录", pages: 3..<4)]
+                let anchor = try text("监测阈值", in: book)
+                let original = try text(definition, in: book, page: 2)
+                let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: "请说明\(query)？")
+                XCTAssertEqual(context.sources, [anchor, original], "\(query) → \(printed)")
+                let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+                for source in context.sources {
+                    XCTAssertTrue(source.matches(try XCTUnwrap(pdf.page(at: source.page.index))))
+                }
+            }
+        }
+    }
+
+    func testRadicalInSelectionMatchesADistantDefinitionWithoutChangingTheAnchor() throws {
+        let definition = "水箱超过限度就会有铃声。"
+        let book = try makeBook(lines: ["⽔箱", "问卷请另行填写。", definition])
+        let anchor = try text("⽔箱", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.sources, [anchor, try text(definition, in: book, page: 2)])
+    }
+
+    func testRadicalVariantsOfRunningHeadersAreStillDuplicates() throws {
+        let book = try makeBook(lines: [
+            "温室启动条件", "温室启动条件与风机 · 第2页", "温室启动条件与⻛机 · 第3页", "问卷请另行填写。"
+        ])
+        let anchor = try text("温室启动条件", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.sources, [anchor])
+    }
+
+    func testRadicalVariantOfSelectedTextDoesNotAddARedundantSource() throws {
+        let book = try makeBook(lines: ["温室启动条件与风机说明", "温室启动条件与⻛机", "问卷请另行填写。"])
+        let anchor = try text("温室启动条件与风机说明", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.sources, [anchor])
+    }
+
+    func testRadicalVariantOfAHeadingDoesNotCountAsUnsentBodyOrChangeMetadata() throws {
+        var book = try makeBook(lines: ["风机手册\n温室暖风机的阈值为12度。"])
+        book.chapters = [Chapter(title: "⻛机手册", pages: 0..<1)]
+        let anchor = try text("阈值", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.chapter, "⻛机手册")
+        XCTAssertEqual(context.sources, [anchor])
+    }
+
     func testSameTermUsesItsOwnParagraphAndNotAnotherMeaning() throws {
         let book = try makeBook(lines: [
             "In a greenhouse the threshold starts the heater.", "A tank threshold controls the water alarm.",
@@ -148,7 +201,7 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
 
     func testRepeatedShortTextOnAnotherPageDoesNotLeaveAnyBodyUnsent() throws {
         let body = "温室暖风机的阈值为12度。"
-        for duplicate in ["阈值", "暖风机", "12度。"] {
+        for duplicate in ["阈值", "暖风机", "暖⻛机", "12度。"] {
             let book = try makeBook(lines: [body, duplicate])
             let anchor = try text("阈值", in: book)
             let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)

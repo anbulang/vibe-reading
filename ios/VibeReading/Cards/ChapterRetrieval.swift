@@ -46,7 +46,7 @@ enum ChapterRetrieval {
         if includeRelated, let chapter, zip(anchor.ranges, anchor.ranges.dropFirst()).allSatisfy({ NSMaxRange($0) == $1.location }) {
             let headings = Set([title, author, metadata(chapter.title)].compactMap {
                 $0?.trimmingCharacters(in: headingMargins)
-            })
+            }.map(matchingText))
             sources += try retrieve(pdf: pdf, chapter: chapter, headings: headings, anchor: anchor, question: question)
         }
         try Task.checkCancellation()
@@ -73,6 +73,13 @@ enum ChapterRetrieval {
         return String(value.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))
     }
 
+    // PDFKit 可能提取出部首，分词前仅在匹配副本上替换。引文、行框和范围始终取自原文。
+    private static func matchingText(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{2F54}", with: "水", options: .literal)
+            .replacingOccurrences(of: "\u{2F53}", with: "气", options: .literal)
+            .replacingOccurrences(of: "\u{2EDB}", with: "风", options: .literal)
+    }
+
     private static func retrieve(pdf: PDFDocument, chapter: Chapter, headings: Set<String>,
                                  anchor: TextAnchor, question: String?) throws -> [TextAnchor] {
         func read(_ index: Int) -> [Passage] {
@@ -81,8 +88,9 @@ enum ChapterRetrieval {
                 return split(text, on: page, index: index, headings: headings)
             }
         }
-        let selected = terms(anchor.quote)
-        let asked = terms(question ?? "").subtracting(requestWords)
+        let selectionText = matchingText(anchor.quote)
+        let selected = terms(selectionText)
+        let asked = terms(matchingText(question ?? "")).subtracting(requestWords)
         func overlaps(_ item: Passage) -> Bool {
             item.page == anchor.page.index && anchor.ranges.contains { NSIntersectionRange($0, item.range).length > 0 }
         }
@@ -110,7 +118,7 @@ enum ChapterRetrieval {
             }
         }
         var chosen = [Passage]()
-        if let local, !anchor.quote.contains(local.text) { chosen.append(local) }
+        if let local, !selectionText.contains(matchingText(local.text)) { chosen.append(local) }
         func weight(_ matches: Set<String>) -> Double {
             matches.sorted().reduce(0) { total, word in
                 total + log(1 + Double(passages.count) / Double(frequency[word, default: 1]))
@@ -120,7 +128,7 @@ enum ChapterRetrieval {
         for item in passages {
             try Task.checkCancellation()
             guard !item.words.isEmpty, !overlaps(item), appearances[item.repetitionKey] == 1,
-                  !anchor.quote.contains(item.text) else { continue }
+                  !selectionText.contains(matchingText(item.text)) else { continue }
             let exact = item.words.intersection(selected)
             let context = item.words.intersection(related)
             let query = item.words.intersection(asked)
@@ -171,13 +179,14 @@ enum ChapterRetrieval {
         }
         for range in anchor.ranges { include(anchor.page.index, range) }
         for item in chosen { include(item.page, item.range) }
-        let excerpts = [anchor.quote] + chosen.map(\.text)
+        let excerpts = ([anchor.quote] + chosen.map(\.text)).map(matchingText)
         for item in passages where appearances[item.repetitionKey] == 1 {
             let offsets = item.range.location..<NSMaxRange(item.range)
             let sent = covered[item.page, default: []]
             for gap in IndexSet(integersIn: offsets).subtracting(sent).rangeView {
                 let range = NSRange(location: gap.lowerBound - item.range.location, length: gap.count)
-                let unsent = (item.text as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+                let gapText = (item.text as NSString).substring(with: range)
+                let unsent = matchingText(gapText.trimmingCharacters(in: .whitespacesAndNewlines))
                 // 允许引用折行数字，但只剩疑似页码时不能据此认定仍有未提供的正文。
                 if resemblesPageLabel(unsent.trimmingCharacters(in: headingMargins)) { continue }
                 // 另一页出现的短句也可能已包含在选段或某个补充段落里。
@@ -215,12 +224,13 @@ enum ChapterRetrieval {
                       let end = part.lastIndex(where: { !$0.isWhitespace }) else { continue }
                 let trimmed = part[start...end]
                 let value = String(trimmed)
+                let match = matchingText(value)
                 // 只对页首、页末的短行归一化页码，不改动正文或实际引用。
                 let edge = start == text.startIndex || trimmed.endIndex == text.endIndex
                 let key = edge && value.count <= 80
-                    ? value.replacing(/^(第\s*|[Pp]age\s*)?\d+页?(\s|$)|\s(第\s*|[Pp]age\s*)?\d+页?$/, with: "#") : value
+                    ? match.replacing(/^(第\s*|[Pp]age\s*)?\d+页?(\s|$)|\s(第\s*|[Pp]age\s*)?\d+页?$/, with: "#") : match
                 result.append(Passage(page: index, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: text),
-                                      text: value, words: terms(value), repetitionKey: key))
+                                      text: value, words: terms(match), repetitionKey: key))
             }
         }
         func continues(_ previous: Range<String.Index>, into next: Range<String.Index>) -> Bool {
@@ -244,7 +254,7 @@ enum ChapterRetrieval {
             let edge = range.lowerBound == text.startIndex || enclosing.upperBound == text.endIndex
             let isPageLabel = resemblesPageLabel(line) &&
                 (edge || line.hasSuffix("页") || line.lowercased().hasPrefix("page"))
-            if line.isEmpty || headings.contains(line) || isPageLabel {
+            if line.isEmpty || headings.contains(matchingText(line)) || isPageLabel {
                 if let paragraph { append(paragraph) }
                 paragraph = nil
                 priorLine = nil
