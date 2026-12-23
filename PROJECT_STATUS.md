@@ -1,8 +1,8 @@
 # 项目状态
 
-最后更新：2026-12-23 18:02（Asia/Shanghai）
+最后更新：2026-12-24 00:31（Asia/Shanghai）
 更新者：Codex
-当前分支：`codex/11-card-ai-chat`（每次接手时重新核对）
+交接基线：[`a9ee483`](https://github.com/anbulang/vibe-reading/commit/a9ee48389b77c9cd567c09734237d78545993a72)（每次接手时重新核对当前分支）
 
 ## 当前目标与阶段
 
@@ -12,24 +12,32 @@
 
 **目标：先做 iPad App，优先验证手写笔体验，再完成阅读完整章节到主动输出的最小闭环。**
 
-当前工作树从 [PR #10](https://github.com/anbulang/vibe-reading/pull/10) 合并后的 `main`（`16dee8d`）分出，推进 [#11 原卡真实 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11)。已选 iPad 直连 OpenAI 兼容的聊天接口，首个服务为 DeepSeek。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)与[验收样例](docs/research/2026-12-23-card-ai-baseline.md)。此前书库、分章和手写两条分支的结果见[整合与回归计划](docs/superpowers/plans/2026-12-23-library-pr.md)。
+书库与分章工作从 `codex/ipad-reader-p1` 已提交的 `cd8f680` 分出。先实现 [PDF 分章调整](docs/product/mvp-v0.3.md#7-自动章节识别与逻辑切分)，再从 `39a9a6c` 继续做[本机 PDF 书库](docs/superpowers/specs/2026-12-20-pdf-library-design.md)。已在 [PR #10](https://github.com/anbulang/vibe-reading/pull/10) 整合 [PR #8](https://github.com/anbulang/vibe-reading/pull/8)、[PR #9](https://github.com/anbulang/vibe-reading/pull/9) 进入主分支的手写、图标、首存提示、套索复制与聊天改进。见[整合与回归计划](docs/superpowers/plans/2026-12-23-library-pr.md)。两条分支先前的真机结果按当时版本分别保存。
 
-工程位于 [ios](ios/project.yml)。[第一阶段计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md)记录原有七个目标，后续工作见 [GitHub Issues](https://github.com/anbulang/vibe-reading/issues)。真机自动化按版本记录，实书、实笔验收和新手观察独立记录。#5 继续独立验证离线模拟，#11 的自动化只使用自制材料和可控传输。
+工程位于 [ios](ios/project.yml)。[第一阶段计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md)和 [GitHub Issues](https://github.com/anbulang/vibe-reading/issues) 记录第一阶段 7 项验收目标，[第二阶段清单](#第二阶段-issue-清单)另列 6 项。真机自动化按版本记录，实书、实笔验收和新手观察独立记录。#5 保留离线模拟的独立验收。
+
+[#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) 由 iPad 在选段所在章检索，读者授权后将书目信息、选段及相关段落发给 DeepSeek。原 PDF 保留在本机。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)、[使用说明](README.md#在原卡问书)及[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 
 ## 已完成
 
+- 2026-12-24 00:31 #11 分支整合了 [PR #17](https://github.com/anbulang/vibe-reading/pull/17) 的画布焦点修复、[PR #18](https://github.com/anbulang/vibe-reading/pull/18) 的现场验收资料与 [PR #19](https://github.com/anbulang/vibe-reading/pull/19) 的焦点组合测试。保留第一阶段验收记录和第二阶段任务清单。
+- 2026-12-23 18:03 [PR #19](https://github.com/anbulang/vibe-reading/pull/19) 补上 [PR #17](https://github.com/anbulang/vibe-reading/pull/17) 审查建议的[焦点组合测试](ios/VibeReadingTests/InkInteractionTests.swift)。保留原有两项焦点用例。新用例等待 PDFKit 挂载可写画布，再让正文外的草稿框获得焦点。切回「选文」时和刷新工具后都检查草稿框仍有焦点、画布已停用。应用代码未改动。
 - 2026-12-23 18:02 #11 的 8 项实施任务均已逐步审查。分支终审提出 5 项问题，`33b4eaf` 修复并通过独立复审。恢复原卡不发请求，书库改名不会让原题被当成剩余正文，空引用不触发转紫。旧模拟失败卡可直接切换，残留密钥可确认清除。见[使用说明](README.md#在原卡问书)和[终审复测](docs/research/2026-12-23-card-ai-baseline.md#终审修复后的验证)。
+- 2026-12-23 17:56 已将 [#7](https://github.com/anbulang/vibe-reading/issues/7) 的现场验收挂起，保留 1/3。已归档[无笔补测、独立样书和匿名观察表](docs/research/2026-12-23-ipad-issue7.md)，待有兼容笔后补齐实笔记录并安排三人试用。第一阶段 #1 已关闭，#2–#7 均开放并挂起。
 - 2026-12-23 17:37 #11 [书目路径过滤](docs/research/2026-12-23-card-ai-baseline.md#书目信息中的路径)经两轮独立复审通过。改名时仍能在本机识别印在页眉的路径型原题，保留直接选择的原文、问题和正常的书名。
 - 2026-12-23 17:17 #11 [等待、材料不足和空引用](docs/research/2026-12-23-card-ai-baseline.md#回答不足和无效回复)判定已调整，通过独立审查。无效回复不能触发转紫或进入后续历史，保留含限制说明的有效解答。
+- 2026-12-23 17:17 [PR #17](https://github.com/anbulang/vibe-reading/pull/17) 在 `16dee8d` 基础上修复「书写」与「选文」往返切换卡死。在视图刷新前启停画布，退出书写时只结束 PDF 区域内的编辑。提交 `dc04305` 包含修复和两项焦点回归，108 个 Swift 文件与真机测试包及独立 Release 的源码一致。最终构建、审查和合并结果见该 PR。
 - 2026-12-23 17:11 #11 修复[配置中断](docs/research/2026-12-23-card-ai-baseline.md#配置写入中断)后仍显示旧凭据的情况，通过独立审查。仅改模型失败会保留原凭据。换地址或密钥中断后需重新配置并主动开启。
 - 2026-12-23 17:05 #11 [本章检索的部首字形](docs/research/2026-12-23-card-ai-baseline.md#pdf-部首字形和短章)已修复并通过独立复审。查询和去重统一匹配康熙部首与「⻛」，原文和定位不变。
 - 2026-12-23 16:56 #11 [设置与授权](ios/VibeReading/Cards/CloudSettingsView.swift)、原卡来源预览、返回原文和重试界面已实现并通过独立复审。修复窄屏回看引用后重开同卡无法恢复侧栏。附[三页样书](output/pdf/温室里的控制实验.pdf)与[操作说明](README.md#在原卡问书)。
+- 2026-12-23 16:49 [合并后真机回归](docs/research/2026-12-23-ipad-merged-regression.md)中，原包 472/474 通过，两条阅读用例切回选文时卡住，单独复跑均可重现。修复版在同一台 iPad 上单轮 476/476 通过，随后装回不带测试插件的独立修复版并确认启动。原包另有 9 项补查最终均通过，留存 46 张原图及图册。
 - 2026-12-23 16:27 原卡会话和换书后的回写已通过独立复审。支持授权撤销、历史按原位置和服务筛选、失败重试去重、变更凭据时确认范围。发送前会重查切换后最新记录，删除、改选和重开均有回归。已补[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 - 2026-12-23 15:53 #11 的 [DeepSeek 编码与解析](ios/VibeReading/Cards/CloudChat.swift)和[配置授权](ios/VibeReading/Cards/CloudSettings.swift)已实现并通过独立复审。默认关闭，按地址和凭据区分服务，拒绝重定向、未知来源编号和空占位。已记录[自制双卡的请求正文](docs/research/2026-12-23-card-ai-baseline.md#实际编码的请求)。
 - 2026-12-23 15:29 #11 已在[本章检索](ios/VibeReading/Cards/ChapterRetrieval.swift)实现从原卡锚点提取书名、可用作者、可信章名和引文，按问题和原段语境在本章找补充材料，未确认章界仅保留选段。审查后补短章、重复文字、提问套语及换行数字的回归。
 - 2026-12-23 15:08 #11 确认方案 B。iPad 只检索当前章，按授权向 DeepSeek 附上当前书的书目信息、选段、相关段落、问题和本卡相关已发送对话。已补[NotebookLM 官方资料调研](docs/research/2026-12-23-notebooklm.md)，更新产品规格和[实施计划](docs/superpowers/plans/2026-12-23-card-ai.md)。用户选择分任务由不同代理实施并逐步审查。
 - 2026-12-23 14:48 [原卡 AI 设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)经独立审查，补充了旧模拟卡的发送模式、切换后草稿确认和更换凭据时的历史范围。接入方式已选，其余交互建议待确认。
 - 2026-12-23 14:46 在独立工作树建立 #11 本地分支，核对同卡会话、选段来源、颜色、换书和重试逻辑，整理两处同词的自制章节和验收检查表。将读者选定的接入方式同步到[现行规格](docs/product/mvp-v0.3.md#ai-可以使用哪些材料)。本次尚未修改应用代码。
+- 2026-12-23 13:14 [PR #10](https://github.com/anbulang/vibe-reading/pull/10) 经独立复审和 GitHub Codex 复核后合并，`main` 的 `16dee8d` 与审查提交 `0d70737` 文件树一致。
 - 2026-12-23 08:08 [PR #10](https://github.com/anbulang/vibe-reading/pull/10) 首轮独立审查后补了 9 项回归。点书、重导和续读同时核对进度、卡片及附件来源页。保存失败按书保护，其他书已写完的笔迹冲突不再拦截删除当前书。处理同一版本重复提交时，区分相同记录和未保存的不同内容。书名和章名识别不可见字符，保留组合表情和同名短标识。
 - 2026-12-23 07:53 在书库分支整合 `185a98c`。手动分章后，卡片侧栏跟随目标卡，正文页码和书写撤销仍按 PDF 当前页。出现磁盘版本冲突时，单书、批量删除和附件保存都会保护相关记录。新增跨章复制、上一本书末笔冲突和按书删除保护 3 项回归。
 - 2026-12-22 13:03 [书库独立页面](docs/research/2026-12-22-ipad-library-pages.md)真机回归完成。确认自动续读和左上角返回，另用 12 本自制书、5 个分组检查横竖屏与批量操作。交付 26 张未裁剪的真机截图和离线图册。已装回无测试插件的「书库验证」，无样书参数启动成功，核对正常阅读版仍独立安装。
@@ -187,7 +195,7 @@
 
 ## 推进顺序与退出条件
 
-第一阶段的实笔及离线模拟验收独立保留。书库与 PDF 分章调整已合入主线。当前工作树按 GitHub 第二阶段的 #11 先做选段对话。下表按产品范围分组，日期与工期尚未承诺。
+第一阶段的实笔及离线模拟验收独立保留。书库与 PDF 分章调整已合入主线。第二阶段从 #11 选段对话开始。下表按产品范围分组，日期与工期尚未承诺。
 
 | 阶段 | 范围 | 退出条件 |
 |---|---|---|
@@ -199,7 +207,7 @@
 
 ## 第一阶段 Issue 核对
 
-2026-12-20 23:01 已读回 GitHub 任务表。#1 已完成，另 6 条开放，其中 #2 实笔专项挂起。#4 依据[现行规格](docs/product/mvp-v0.3.md)拆分为 6 条验收条件。7 条 Issue 合计 24 条条件，已勾选 16 条。复合条件只有在全部验证后才勾选。[开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md)另按实施步骤统计，已完成 48/54 步。
+2026-12-23 17:56 已核对 GitHub。#1 已关闭，#2–#7 开放并挂起。#2–#4 和 #6 待实笔，#5 待实际断网，#7 待实笔和新手试用。#4 依据[现行规格](docs/product/mvp-v0.3.md)拆分为 6 条验收条件。第一阶段共勾选 16/24 条，复合条件全部验证后才勾选。[开发计划](docs/superpowers/plans/2026-12-15-ipad-reader-prototype.md)另按实施步骤统计，已完成 48/54 步。
 
 2026-12-22 11:40 再次读回 7 条 Issue，确认 #1 已关闭，#2–#7 开放，共 16/24。#2–#4 实笔验收挂起。本轮在 #4 核对删除文案和撤销范围，#5 补充横屏对话与大字号页码，#6 区分合成笔画和实笔，#7 同步 226 项回归与十轮漂移。各项待测条件保留。
 
@@ -207,36 +215,54 @@
 |---|---|---|---|
 | [#1 PDF 与章节](https://github.com/anbulang/vibe-reading/issues/1) | 3/3 | 实书导入、目录跳转、跨章往返通过。无目录、同内容复用、失败与取消保留原书有自动化覆盖 | 已关闭 |
 | [#2 原页手写](https://github.com/anbulang/vibe-reading/issues/2) | 2/3 | [实书 A2、A4 通过](#2026-12-20-实书跨页与缩放对齐)。单指 10/10，贴掌快慢共 20 笔，双指正常。整笔橡皮和按页撤销重做通过。跨页有提示且不串笔，重开后仍对齐。[校准样书](#2026-12-20-原页手写实测)换笔和新旧黑笔迹正常。[A3 十轮漂移通过](docs/research/2026-12-20-ipad-ink-drift.md)，实书目测对齐 | 2.7 挂起，等待实笔。[C1–C3](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md#c-组--apple-pencil-少点几次能否仍选得准) 按 Pro 和第二代分别验收 |
-| [#3 进度与笔迹](https://github.com/anbulang/vibe-reading/issues/3) | 2/3 | 带批注重开通过。已验证擦空、过期写入、失败重试和损坏保护 | 3.7，实笔抬起后立即滚动、切布局或退后台，检查末笔归页 |
-| [#4 选文与卡片](https://github.com/anbulang/vibe-reading/issues/4) | 5/6 | 有效选文松手自动标黄并存卡。同卡解释、双向定位和删卡撤销已验证 | 4.9，停笔和加压滑选各 10 次，每组至少 9 次一次成功，干扰测试零误提交 |
-| [#5 离线模拟对话](https://github.com/anbulang/vibe-reading/issues/5) | 2/3 | 已验证陌生选段提示、追问、重试去重和草稿恢复 | 5.6，断网实测全流程，核对键盘收放、阅读位置和滑选 |
-| [#6 手写提取](https://github.com/anbulang/vibe-reading/issues/6) | 1/3 | 实笔圈选加入已有卡通过。合成笔画覆盖圈空重试、跨页一键复制、替换和失败保护 | 6.6，实笔擦除原迹后重开，核对副本、来源和指定附件更新 |
-| [#7 整章与新手](https://github.com/anbulang/vibe-reading/issues/7) | 1/3 | [横屏摘录版真机 226/226](docs/superpowers/plans/2026-12-22-chat-excerpt.md#大字号页码复验)。Release 构建通过。已实测跨章和批注恢复，[A3 十轮量测](docs/research/2026-12-20-ipad-ink-drift.md)通过 | 7.5，剩余现场走查分项验收。新手观察 0/3，目标至少 2 人独立完成 |
+| [#3 进度与笔迹](https://github.com/anbulang/vibe-reading/issues/3) | 2/3 | 带批注重开通过。已验证擦空、过期写入、失败重试和损坏保护 | 3.7 挂起，等待实笔。抬笔后立即滚动、切换布局或退后台，重开检查末笔归页 |
+| [#4 选文与卡片](https://github.com/anbulang/vibe-reading/issues/4) | 5/6 | 有效选文松手自动标黄并存卡。同卡解释、双向定位和删卡撤销已验证 | 4.9 挂起，等待实笔。停笔和加压滑选各 10 次，每组至少 9 次一次成功，干扰测试零误提交 |
+| [#5 离线模拟对话](https://github.com/anbulang/vibe-reading/issues/5) | 2/3 | 已验证陌生选段提示、追问、重试去重和草稿恢复 | 5.6 挂起，测试包已留存。待断网核对键盘收放、正文位置和同卡恢复，实笔滑选另测 |
+| [#6 手写提取](https://github.com/anbulang/vibe-reading/issues/6) | 1/3 | 实笔圈选加入已有卡通过。合成笔画覆盖圈空重试、跨页一键复制、替换和失败保护 | 6.6 挂起，待实笔擦除原迹后重开，核对副本、来源和指定附件更新 |
+| [#7 整章与新手](https://github.com/anbulang/vibe-reading/issues/7) | 1/3 | [原始合并版 472/474，修复版 476/476，另测 10/10 含复跑](docs/research/2026-12-23-ipad-issue7.md)。[A3 十轮量测](docs/research/2026-12-20-ipad-ink-drift.md)通过 | 7.5 挂起，手指走查不计正式试用。实笔待测，新手观察 0/3，目标至少 2 人独立完成 |
 
-2026-12-23 [#11 原卡解释与追问](https://github.com/anbulang/vibe-reading/issues/11) 单列 5 条验收条件，首次读取为 0/5，不改动上表的历史统计。分支上的核对结果见[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。本轮不更新 GitHub 勾选数。
+## 第二阶段 Issue 清单
+
+2026-12-23 核对了 6 条 `iPad P2` 任务，对应[产品路线](#推进顺序与退出条件)第 2 至第 4 阶段。编号便于查找，不限定开发顺序。沿用[产品规格](docs/product/mvp-v0.3.md)和已合入的 PDF 书库与章节管理。
+
+| Issue | GitHub 勾选数 | 与现有功能的关系 |
+|---|---|---|
+| [#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) | 0/5 | 已实现原卡对话与本章检索。真机与真实服务待验收，保留未勾选状态 |
+| [#12 章末整理与可选重点补充](https://github.com/anbulang/vibe-reading/issues/12) | 0/6 | 复用 #6 的手写副本与 #11 的对话，保留个人材料和原文出处 |
+| [#13 二维卡片脑图](https://github.com/anbulang/vibe-reading/issues/13) | 0/5 | 展示 #12 的整理结果，列表和脑图共用原卡 |
+| [#14 输出工作区与讲解录制](https://github.com/anbulang/vibe-reading/issues/14) | 0/6 | 使用 #13 的脑图，支持跨次续讲、补充、重讲和回看 |
+| [#15 AI 反馈与脑图局部调整](https://github.com/anbulang/vibe-reading/issues/15) | 0/6 | 核对 #14 的表达和原文，保护 #13 中的人工修改 |
+| [#16 EPUB 与网页导入](https://github.com/anbulang/vibe-reading/issues/16) | 0/6 | 两种格式分别验证导入、分章、重排定位和原始手写版面 |
 
 ## 下一步
 
-**#11 原卡对话。** 本地分支实现和独立复审已完成。按[真机与模型待验收](docs/research/2026-12-23-card-ai-baseline.md#真机与模型待验收)分开检查 iPad 原卡交互、定位与钥匙串，以及 DeepSeek 实际解释、两轮追问和引用质量。本轮不占用 iPad，不调用付费服务。保留独立工作树，未推送或合并。
+**#11 原卡对话。** 对照[真机与模型待验收](docs/research/2026-12-23-card-ai-baseline.md#真机与模型待验收)，在获准后分别检查 iPad 原卡交互、引用定位与钥匙串，以及 DeepSeek 实际解释、两轮追问和引用质量。当前不占用 iPad，不使用个人密钥或付费服务。
 
-**整合版。** 最终复审和合并状态见 [PR #10](https://github.com/anbulang/vibe-reading/pull/10)。设备解锁后在独立「书库验证」和自制书上复跑整合版，重点看跨章复制、越界只读恢复、离开阅读页时的末笔、冲突书与已保存书的单删和批量删除。保留正常阅读版和个人书库。
+**焦点回归。** 另获准使用配对 iPad 且设备空闲、解锁后，在独立「书库验证」中运行 `testReturningToSelectionWithActiveCanvasKeepsFocusOutsidePDF` 和两项原有焦点测试。用自制 PDF，结束后恢复不带测试插件的独立 Release。
 
-**独立页面。** 整合前的[真机自动化](docs/research/2026-12-22-ipad-library-pages.md#本次项目回归)已完成。实笔走查时用隔离样书检查抬笔后立刻回书库、回来后末笔和缩放是否保留，另用分屏与实体键盘检查窄窗口导航和草稿输入。独立版开发描述文件有效至北京时间 2026-12-28 07:15，见[安装记录](docs/research/2026-12-22-ipad-library-pages.md#独立安装与交付)。
+**阅读工具。** [书写与选文切换](docs/research/2026-12-23-ipad-merged-regression.md#本地修复与对照)的真机自动化已完成，运行器授权问题已解除。实笔走查时检查长笔画刚结束就切回选文、再次书写及手掌误触。竖屏时系统辅助触控可能遮住「书写」按钮，另核对按钮可达性。
+
+**独立页面。** 整合前的[真机自动化](docs/research/2026-12-22-ipad-library-pages.md#本次项目回归)已完成。实笔走查时用隔离样书检查抬笔后立刻回书库、回来后末笔和缩放是否保留，另用分屏与实体键盘检查窄窗口导航和草稿输入。独立版开发描述文件有效至北京时间 2026-12-28 07:15，见[安装记录](docs/research/2026-12-23-ipad-merged-regression.md#结果与设备交还)。
 
 **书库与分章。** 已在独立应用里用自制样本检查[书库与分章](docs/research/2026-12-21-ipad-library.md)。继续按[批量导入](docs/superpowers/plans/2026-12-20-library-pdf-import.md#真机走查)核对云端下载、授权失效和空间不足。检查[多选与删除](docs/superpowers/plans/2026-12-20-library-batch.md#真机走查)、[单书管理](docs/superpowers/plans/2026-12-20-library-management.md#真机走查)和[切书续读](docs/superpowers/plans/2026-12-20-pdf-library.md#真机走查)与实笔末笔、对话草稿的配合。删除测试只用隔离样书。
 
 **专项核对。** 继续检查[置顶排序](docs/superpowers/plans/2026-12-20-library-pinning-sorting.md#真机走查)、[封面](docs/superpowers/plans/2026-12-20-library-covers.md#真机走查)、[搜索分组](docs/superpowers/plans/2026-12-20-library-search-groups.md#真机走查)的长书名、窄窗口、旁白及大书库滚动。按[分章走查](docs/superpowers/plans/2026-12-20-pdf-chapter-management.md#真机走查)观察长目录连续编辑时的耗时和撤销内存，手持兼容笔复核跨页附件和套索操作。
 
-**整合后回归。** 下次真机空闲时，先运行 [AttachmentEditorTests](ios/VibeReadingTests/AttachmentEditorTests.swift) 和 [CardManagementTests](ios/VibeReadingTests/CardManagementTests.swift) 的 4 个新增用例，再运行全套。重点观察两章交界处的卡片定位和正文页码。继续用独立的「书库验证」和隔离样书。
-**[PR #8](https://github.com/anbulang/vibe-reading/pull/8) 后继续 [#3 进度与笔迹](https://github.com/anbulang/vibe-reading/issues/3)。** [前次评审新增 13 项](docs/superpowers/plans/2026-12-20-ipad-reader-pr-review.md#验证记录)已在阅读反馈版逐项通过。实笔可用后执行[真机走查 A5](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)，比较抬笔立即切换模式、滚动、切布局、退后台和快速书写后马上擦除的笔尾、颜色、页码与重开结果。保持原任务开放。
+**整合后回归已完成。** [修复版整轮结果](docs/research/2026-12-23-ipad-merged-regression.md#结果与设备交还)与 [#7 的独立补测](docs/research/2026-12-23-ipad-issue7.md#独立样书的真机补测)分开记录。下次现场走查时留意横屏输入草稿和返回卡片是否偶发停顿。
+
+**[#6 手写提取](https://github.com/anbulang/vibe-reading/issues/6) 实笔验收挂起。** 等手写笔可用后，复查跨页复制、擦掉原迹后重开和指定附件更新。保留已验的完整笔画筛选、取消和越界保护。
+
+**[#5 离线模拟对话](https://github.com/anbulang/vibe-reading/issues/5) 断网验收挂起，保留 2/3。** 测试包 `ios/LocalSamples/Issue5-Offline-1358f85.zip` 留在本机，基于 `1358f85`，早于 PR #9 合并版。等机主方便断网后，先核对届时在用的版本和签名，必要时用归档的测试源码重建。按[断网走查](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md#离线模拟对话补测)通过 USB 用独立样书检查中文追问、陌生选段、草稿、卡片数和正文位置，结束后恢复阅读版与测试助手。#4、#5 共用的实笔滑选和请求次数仍待实笔验收。
+
+**[#3 进度与笔迹](https://github.com/anbulang/vibe-reading/issues/3) 实笔验收挂起。** [前次评审新增 13 项](docs/superpowers/plans/2026-12-20-ipad-reader-pr-review.md#验证记录)已在阅读反馈版逐项通过。实笔可用后执行[真机走查 A5](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)，比较抬笔立即切换模式、滚动、切布局、退后台和快速书写后马上擦除的笔尾、颜色、页码与重开结果。保持原任务开放。
 
 **#2 实笔专项挂起（待设备）。** 当前没有可用的笔，暂停 [C1–C3](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md#c-组--apple-pencil-少点几次能否仍选得准)。待 Apple Pencil Pro 与现有 iPad 配对并可实测后，从压感、倾斜和笔身双击继续，记录系统双击偏好、操作次数和实际响应次数。第二代仍待对应实笔与兼容 iPad。[实书跨页、缩放对齐与整笔橡皮](#2026-12-20-实书跨页与缩放对齐)已实测。[上滑后连续下滑](docs/superpowers/plans/2026-12-20-writing-gestures.md#task-7--复现上滑后连续下滑无反应)、贴掌换行和双指缩放在正常阅读版复测通过。[A3 校准页十轮量测](docs/research/2026-12-20-ipad-ink-drift.md)与实书对齐目测均通过，无需重复落点。
 
-**#7 新手观察（0/3）。** 先在隔离样书验证有内容的卡片被误删后能否及时撤销。三人试用时留意[目录、首次落笔和窄屏找回原卡](docs/research/2026-12-20-first-reader-review.md#仍有缺口)。保留直接删除和 10 秒撤销，长期恢复方案待定。[首次阅读评审的三组改进](docs/research/2026-12-20-first-reader-review.md#2026-12-21-三组开发进度)已在隔离样书通过自动化回归。[走查单 B11–B14](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md#卡片管理补测)涵盖删除、首次保存、跨页复制和历史消息。[长对话定向测试](docs/superpowers/plans/2026-12-21-chat-reply-visibility.md#界面实测)已通过。[横屏摘录及大字号页码](docs/superpowers/plans/2026-12-22-chat-excerpt.md#大字号页码复验)通过自动化。B14 人工走查仍待完成，观察读者能否找到展开摘录、页码和新回复入口，续写时是否需要重新点输入框。后续三人试用分开记录入口发现、操作完成与[本地模拟解释](ios/VibeReading/Cards/LocalExplanation.swift)命中情况。果果的评审和合成样例均不计入真人试用。
+**#7 现场验收挂起，新手观察 0/3。** 实笔就绪后先补齐末笔、误触、滑选、手写副本和恢复记录。使用[独立样书](output/pdf/Vibe-Reading-Issue7-Samples.zip)和[空白观察表](output/pdf/Vibe-Reading-Issue7-Observer.pdf)，先在隔离样书验证有内容的卡片被误删后能否及时撤销。三人试用时留意[目录、首次落笔和窄屏找回原卡](docs/research/2026-12-20-first-reader-review.md#仍有缺口)。保留直接删除和 10 秒撤销，长期恢复方案待定。[首次阅读评审的三组改进](docs/research/2026-12-20-first-reader-review.md#2026-12-21-三组开发进度)已在隔离样书通过自动化回归。[走查单 B11–B14](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md#卡片管理补测)涵盖删除、首次保存、跨页复制和历史消息。[长对话定向测试](docs/superpowers/plans/2026-12-21-chat-reply-visibility.md#界面实测)已通过。[横屏摘录及大字号页码](docs/superpowers/plans/2026-12-22-chat-excerpt.md#大字号页码复验)通过自动化。B14 人工走查仍待完成，观察读者能否找到展开摘录、页码和新回复入口，续写时是否需要重新点输入框。后续三人试用分开记录入口发现、操作完成与[本地模拟解释](ios/VibeReading/Cards/LocalExplanation.swift)命中情况。果果的评审和合成样例均不计入真人试用。
 
 **真机恢复提醒。** 2026-12-22 10:27 已原位装回正常阅读版和原有测试助手。正常阅读包在本机 `ios/.build/chat-page-digits-20261222/reader/Build/Products/Debug-iphoneos/VibeReading.app`。已核对安装回执，未再次打开个人书库。后续构建需保留手写修正、「文件」访问及[冷灰蓝白底右页窄书签](ios/AppIcon.icon)。旧版 `scroll-reader` 缺少起滑瞬间的修正。完全退出后从桌面打开会回到个人书库。恢复时区分[实书副本](#2026-12-20-实书跨页与缩放对齐)与[四页校准样书](#2026-12-20-原页手写实测)。
 
-按[现场走查单](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)安排后续验证。无笔期间可用手指走查离线模拟对话，末笔归页与手写副本更新留待实笔可用时再测。新手观察安排在手势教学前。
+按[现场走查单](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md)安排后续验证。#5 恢复后可用手指走查离线模拟对话，末笔归页与手写副本更新留待实笔可用时再测。新手观察安排在手势教学前。
 
 **卡片管理与双向定位实笔走查。** 实笔可用后，用独立测试卡按[补测 B7–B11](docs/superpowers/plans/2026-12-15-ipad-reader-field-check.md#卡片管理补测)观察笔点长短词和相邻高亮、重复定位、长按删除、拖柄精调和移除手写副本后的撤销。真机自动化已通过，实笔命中、笔压和手掌防误触仍需单独验收。当前个人开发签名有效至 2026-12-23 23:20（北京时间），续签需沿用原签名团队与应用标识覆盖安装，不卸载阅读 App。
 
@@ -350,20 +376,25 @@
 
 ## 验证与限制
 
+- 2026-12-23 18:03 独立签名测试包已编译 408 项单元与集成、69 项界面测试。核对名称后确认原有 476 项齐全，新增 1 项焦点组合测试。Mac Debug 和 Release 各通过 168 项独立逻辑测试。配对 iPad 需要解锁，此次未在真机执行，未使用模拟器。最终构建、审查和合并记录见 [PR #19](https://github.com/anbulang/vibe-reading/pull/19)。
 - 2026-12-23 18:02 `33b4eaf` 的 Mac 独立测试 Debug 和 Release 各 259/259，临时会话工程 201/201，其中 91 项重叠。核对自制样书的 5 份请求、短章 8 种选段组合和 3000 字选段及 3 段各 480 字的边界。通用 iPad 无签名 Debug 测试构建和 Release 构建均成功。521 个单元与集成、75 个界面用例只核对编译产物。未运行 iPad 或模拟器，未使用真实钥匙串或调用 DeepSeek。
 - 2026-12-23 17:37 `59bf85d` 的 Mac 独立测试 253/253，检索和编码 49 项。临时逻辑补验 183/183，包括 10 种书目路径和 8 种印刷页眉组合，原来会合并路径的样本均通过。
 - 2026-12-23 17:17 `5a2a64b` 的 Mac 独立测试 244/244，临时会话补验 169/169。16 种误标为解释的提示均不变色、不作为历史发送。一个括号内重复「来源」的变体留给分支终审核对。
 - 2026-12-23 17:11 `72211d2` 的 Mac 独立测试 241/241，临时会话补验 164/164。配置中断 15 种组合符合预期。若清理也失败，未配对的记录不能用于发送，可在恢复后重配覆盖。另补测发现书目中的主目录、相对路径、正斜线盘符及单斜线文件 URL 未过滤，计入任务 8。
 - 2026-12-23 17:05 `1466f39` 的 Mac 独立测试 238/238 通过，其中检索 27 项。临时会话补验 159/159，七词各两个方向的短章都未额外发送整段，五次请求的书目、问题、引文和历史符合记录。
+- 2026-12-23 17:01 [本轮证据与复现方法](docs/research/2026-12-23-ipad-issue7.md)已归档。核对原任务 `fix-all` 407 项单元与集成、69 项界面均通过。#7 两轮各 9/10，先修正测试的动态目录定位，后遇动画通知超时。保持测试包和时限，单独复跑通过 1/1，按各方法最后结果为 10/10。16:58 恢复独立 Release 后核对进程、启动参数、正常版安装位置及 #5 包校验值。未使用模拟器，未读取个人书库，未测真实断网、实笔和新手。
 - 2026-12-23 16:56 `a813954` 的 Mac 独立测试 231/231 通过。通用 iPad Debug 测试包和 Release 应用编译通过，未执行 iPad 用例。Mac 临时会话工程 147/147 通过，另复测同卡重开 1/1。五次本机拦截与记录相符，跨次追问、断网、重新授权也已演练。补测发现部首字形、配置写入中断、占位回答共 3 个用例失败，另列为任务 5 至 7。
+- 2026-12-23 16:49 `fix-all` 在 11 英寸 iPad Air（M3，iPadOS 27.2）单批通过 407 项单元与集成、5 项章节、32 项书库、32 项阅读，0 失败、0 跳过。应用日志中没有响应链循环，另有 13 次动画完成通知等待，对应 7 项用例均通过。Release 已核对签名、安装路径、启动参数和进程。正常阅读版的安装位置与版本未变，未读取个人书库。实笔和系统文件选择器未手动复测。
 - 2026-12-23 16:27 `7afdcea` 的 SwiftPM Debug 和 Release 各 228/228 通过，通用 iPad Debug 测试编译成功。另在 Mac 临时逻辑工程中使用自制 PDF 和可控传输，139/139 项通过。该工程去掉 UIKit 生命周期与实笔入口，未加载界面，测试数与项目有重叠。三条切书时序修正前共 11 处断言失败，修正后均通过。补测旧存档改选、写入空间不足和 161 页样书。
 - 2026-12-23 15:56 `b5a0151` 在独立源码副本执行 Mac Release 210/210 通过。仅编译并核对「书库验证」测试包签名和 114 个 Swift 源文件。此前只查询过配对设备状态，没有安装或启动应用。按用户新指示停止设备检查。
+- 2026-12-23 15:56 修复版点按复测与两项新增用例通过。补充测试在同一进程连续切换 5 次，包含旋转、橡皮、套索和侧栏。固定段落内长按位置后，选中 `creates`，卡片由 1 张增至 2 张。另存两张修复版原图。
 - 2026-12-23 15:53 `d05b93a` 的接口与配置定向 22/22、Mac 全量 210/210 通过。在 `60092c1` 的临时副本用测试传输检查 4 份真实编码的请求，第二次追问的材料和文档逐字段一致。通用 iPad Debug 测试包编译通过。未验证实际钥匙串、真机或真实服务。
 - 2026-12-23 15:33 `883defd` 已通过检索独立复审。新增三种书名、章名和页码次序，修正前 3 个断言失败，修正后同组及 Mac 全量 188/188 通过。只余疑似页码数字时减少自动补充。
 - 2026-12-23 15:29 `c2fef62` 用自制 PDF 在 Mac 跑过 188 项独立测试，书库 148、分章 20、检索 20，零失败。复跑检索 20/20 通过。PDF 页眉和折行识别依赖版面，复杂排版仍需实书校验。未调用外部服务或运行 #11 真机测试。
 - 2026-12-23 15:08 五项初始检索测试在 Mac 自制 PDF 上通过，仍在增加断行、短章等回归。核对独立「书库验证」与测试程序具备这台 iPad 的开发签名。设备已解锁，另有同项目测试在运行，未切换应用。尚未执行 #11 真机验证。
 - 2026-12-23 14:48 核对本次四份文档的 289 处本地链接、5 处相关锚点和 27 张表格，均通过。#11 的自动化和真服务验收仍待实施。
 - 2026-12-23 14:46 #11 起点 `16dee8d`。Mac 执行 `swift test --package-path ios --disable-swift-testing` 并指定临时构建目录，书库 148、分章 20，合计 168 项全部通过。用 `xcodegen generate --spec ios/project.yml` 生成工程，通用 iPad 无签名 Debug `build-for-testing` 成功。初次缓存写入和图标导出失败，沙盒外重试成功，另用 `SDK_STAT_CACHE_ENABLE=NO` 复核通过。仅验证原有代码，未运行 iPad 测试、模拟器或真实 AI 请求。
+- 2026-12-23 原始合并版的运行器重试、两项失败与三份主线程采样见[执行记录](docs/research/2026-12-23-ipad-merged-regression.md#原始合并版的执行记录)。补充验证覆盖整页布局、批量导入和删除、重开后进度与卡片、消息和程序生成的墨迹恢复，单独计数。
 - 2026-12-23 08:08 修订后应用代码 `9125762`，Mac 独立逻辑测试 Debug、Release 各通过 168/168（书库 148、分章 20）。通用 iPad Release 应用和 Debug 测试包均构建成功。源码与编译产物逐项相符，405 项单元与集成测试、69 项界面测试，两条分支原有用例均保留，另加 12 项回归。配对 iPad 仍需解锁，整合版 474 项未在设备执行。未使用模拟器。
 - 2026-12-23 07:53 整合后的 Mac Debug、Release 独立逻辑测试各通过 162/162。通用 iPad 测试构建通过。逐个核对编译产物，396 项单元与集成、69 项界面测试覆盖两分支原有用例及 3 项新增回归。设备显示需要解锁，尚未在 iPad 上执行整合后的测试。
 - 阅读版 0.1.0（1）的签名权限、描述文件和「文件」访问设置与上一版一致。核对安装回执和设备端应用路径，读取更新前后的 152 × 152 图标及更新后的 528 × 528 图标。书库中 PDF、当前书籍、阅读记录和两页墨迹共 5 个文件的相对路径、大小和修改时间未变。未读取文件正文，未截取桌面或切换系统外观，未运行应用回归或模拟器。

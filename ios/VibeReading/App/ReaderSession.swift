@@ -193,7 +193,15 @@ final class ReaderSession {
         if saveTips.announcedCard == id, toast == FirstSaveTips.Tip.card.text { toast = nil }
     }
 
-    var tools = ToolState()
+    var tools = ToolState() {
+        didSet {
+            guard oldValue.mode != tools.mode, let controller else { return }
+            // 启用和停用画布都会转移焦点。在 SwiftUI 刷新前切换，避免响应链重入。
+            controller.overlays.updateTools()
+            // 停用后焦点可能从 PencilKit 子视图转给画布，只结束 PDF 内的编辑。
+            if tools.mode == .select { controller.pdf.endEditing(true) }
+        }
+    }
     private(set) var panelMarkY: CGFloat?
     var showsSidebar = false {
         didSet { if !showsSidebar { panelMarkY = nil } }

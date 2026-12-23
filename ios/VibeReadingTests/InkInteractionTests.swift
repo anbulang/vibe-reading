@@ -337,6 +337,89 @@ final class InkInteractionTests: XCTestCase {
         }
     }
 
+    func testReturningToSelectionReleasesCanvasFocusBeforeViewUpdate() async throws {
+        // 手指接触正文后，第一响应者可能是画布的子视图。
+        final class ContactView: UIView {
+            override var canBecomeFirstResponder: Bool { true }
+        }
+        let (reader, window, key) = try await openReader()
+        let previous = window.windowScene?.keyWindow
+        defer {
+            reader.stop()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        window.makeKeyAndVisible()
+        let layer = try await canvas(reader, at: key)
+        let contact = ContactView(frame: layer.canvas.bounds)
+        layer.canvas.addSubview(contact)
+        for responder: UIView in [contact, layer.canvas] {
+            reader.session.tools.choose(.pencil)
+            XCTAssertTrue(layer.isUserInteractionEnabled)
+            XCTAssertTrue(layer.canvas.isDrawingEnabled)
+            reader.refreshTools()
+            XCTAssertTrue(responder.becomeFirstResponder())
+            reader.session.tools.choose(.pen)
+            XCTAssertTrue(responder.isFirstResponder)
+            XCTAssertTrue(layer.isUserInteractionEnabled)
+
+            reader.session.tools.choose(.select)
+            // 等 SwiftUI 刷新时再禁用，可能让响应链重入。
+            XCTAssertFalse(layer.isUserInteractionEnabled)
+            XCTAssertFalse(contact.isFirstResponder)
+            XCTAssertFalse(layer.canvas.isFirstResponder)
+            reader.refreshTools()
+            XCTAssertFalse(layer.canvas.isDrawingEnabled)
+        }
+    }
+
+    private func withDraftOutsidePDF(
+        _ check: @MainActor (ReaderController, PageKey, UITextField) async throws -> Void
+    ) async throws {
+        let (reader, window, key) = try await openReader()
+        let previous = window.windowScene?.keyWindow
+        defer {
+            reader.stop()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        window.makeKeyAndVisible()
+        let draft = UITextField(frame: CGRect(x: 0, y: 0, width: 160, height: 44))
+        reader.view.addSubview(draft)
+        try await check(reader, key, draft)
+    }
+
+    func testReturningToSelectionKeepsFocusOutsidePDF() async throws {
+        try await withDraftOutsidePDF { reader, _, draft in
+            XCTAssertTrue(draft.becomeFirstResponder())
+            reader.session.tools.choose(.select)
+            reader.refreshTools()
+            XCTAssertTrue(draft.isFirstResponder)
+        }
+    }
+
+    func testReturningToSelectionWithActiveCanvasKeepsFocusOutsidePDF() async throws {
+        try await withDraftOutsidePDF { reader, key, draft in
+            // 等待 PDFKit 挂载并恢复可写画布，再让正文外的输入框获得焦点。
+            let layer = try await canvas(reader, at: key)
+            XCTAssertTrue(draft.becomeFirstResponder())
+            XCTAssertTrue(draft.isFirstResponder)
+            XCTAssertTrue(layer.isDescendant(of: reader.pdf))
+            XCTAssertTrue(layer.isUserInteractionEnabled)
+            XCTAssertTrue(layer.canvas.isDrawingEnabled)
+
+            reader.session.tools.choose(.select)
+            XCTAssertFalse(layer.isUserInteractionEnabled)
+            XCTAssertFalse(layer.canvas.isDrawingEnabled)
+            XCTAssertTrue(draft.isFirstResponder, "切换模式时不能结束正文外的编辑")
+
+            reader.refreshTools()
+            XCTAssertFalse(layer.isUserInteractionEnabled)
+            XCTAssertFalse(layer.canvas.isDrawingEnabled)
+            XCTAssertTrue(draft.isFirstResponder, "刷新阅读工具后仍应保留输入焦点")
+        }
+    }
+
     func testWritingCancelsPendingSelectionAndOnlyAcceptsPencilAcrossTools() async throws {
         let (reader, window, key) = try await openReader()
         defer { reader.stop(); window.isHidden = true }
