@@ -69,7 +69,9 @@ enum CloudChat {
 
     /// 只拦截整条都是提示的内容，正常解答中可以说明哪些细节仍无法核实。
     private static func hasExplanation(_ text: String) -> Bool {
-        let words = text.filter { $0.isLetter || $0.isNumber }
+        // 先去掉方括号引用再忽略标点，避免把 [1] 内的数字误当正文。保留原回答和正文中的数值。
+        let body = text.replacing(/[\[【［]\s*\d+(?:\s*[,，、-]\s*\d+)*\s*[\]】］]/, with: "")
+        let words = body.filter { $0.isLetter || $0.isNumber }
         guard !words.isEmpty, LocalExplanation.providesContent(words) else { return false }
         return !["正在解释", "暂无解释", "暂无回答", "解答及其依据", "材料不足", "无法核实",
                  "材料不足无法核实", CloudAnswer.insufficient.text].contains(words)

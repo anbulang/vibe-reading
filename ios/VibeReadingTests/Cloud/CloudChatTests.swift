@@ -6,14 +6,23 @@ final class CloudChatTests: CloudPDFTestCase {
     func testOnlyAllowedTextIsEncoded() throws {
         var book = try makeBook(lines: [
             "温室夜间保温。暖风机的启动阈值是12度，气温低于它才启动。",
-            "水箱防溢。水位超过阈值才报警，这条线设在80厘米。", "水箱于2018年安装。"
+            "水箱防溢 ONLY-B。水位超过阈值才报警，这条线设在80厘米。", "水箱于2018年安装。"
         ])
         book.chapters = [Chapter(title: "控制", pages: 0..<2), Chapter(title: "附录", pages: 2..<3)]
-        let selected = try text("阈值", in: book)
-        var card = ReadingCard(id: UUID(), source: .text(selected), note: "NOTE-A")
-        card.conversation.draft = "DRAFT-A"
+        var cards = ChapterCards()
+        let a = try cards.upsert(text("阈值", in: book), action: .mark(.yellow))
+        let b = try cards.upsert(text("阈值", in: book, page: 1), action: .mark(.blue))
+        cards.update(a) {
+            $0.note = "NOTE-A"
+            $0.conversation.draft = "DRAFT-A"
+        }
+        cards.update(b) { $0.conversation.append(.reader, text: "ONLY-B", quote: "阈值") }
+        let otherCard = try XCTUnwrap(cards[b])
+        let otherContext = try ChapterRetrieval.context(book: book, anchor: XCTUnwrap(otherCard.source.text), question: nil)
+        XCTAssertEqual(otherCard.conversation.messages.last?.text, "ONLY-B")
+        XCTAssertTrue(otherContext.sources.contains { $0.quote.contains("ONLY-B") })
         let question = "比它低一度呢？"
-        let context = try ChapterRetrieval.context(book: book, anchor: XCTUnwrap(card.source.text), question: question)
+        let context = try ChapterRetrieval.context(book: book, anchor: XCTUnwrap(cards[a]?.source.text), question: question)
         let turn = CloudTurn(question: "恰好12度呢？", answer: "不会启动。")
         let request = try CloudChat.request(for: .init(root: "https://api.deepseek.com", model: "deepseek-flash",
                                                        context: context, question: question, history: [turn]),
@@ -25,7 +34,7 @@ final class CloudChatTests: CloudPDFTestCase {
         let data = try XCTUnwrap(request.httpBody)
         let body = String(decoding: data, as: UTF8.self)
         XCTAssertFalse(body.contains("DRAFT-A"))
-        for excluded in ["NOTE-A", "ONLY-B", "水箱", "2018", card.id.uuidString, book.id, book.url.lastPathComponent,
+        for excluded in ["NOTE-A", "ONLY-B", "水箱", "2018", a.uuidString, b.uuidString, book.id, book.url.lastPathComponent,
                          "synthetic-A", "ranges", "rects", "needsReview"] {
             XCTAssertFalse(body.contains(excluded), excluded)
         }
@@ -124,10 +133,36 @@ final class CloudChatTests: CloudPDFTestCase {
 
     func testAUsefulAnswerMayMentionSpecificLimitations() throws {
         let context = try sample()
-        let body = "低于阈值才启动。材料不足，无法核实具体安装时间。"
+        let body = "低于 12 度才启动。[1] 材料不足，无法核实具体安装时间。"
         let data = try response(#"{"type":"explanation","text":"\#(body)","sources":[1]}"#)
         XCTAssertEqual(try CloudChat.answer(data: data, status: 200, context: context),
                        .explanation(text: body, sources: Array(context.sources.prefix(1))))
+    }
+
+    func testCitationMarkersCannotTurnAnEmptyAnswerOrNoticeIntoAnExplanation() throws {
+        let context = try sample()
+        for body in ["[1]", "根据本章提供的内容无法核实。[1]", "[1, 2] 【2】", "[1] 材料不足。 [2]"] {
+            let data = try response(#"{"type":"explanation","text":"\#(body)","sources":[1]}"#)
+            XCTAssertThrowsError(try CloudChat.answer(data: data, status: 200, context: context), body) {
+                XCTAssertEqual($0 as? CloudError, .invalidResponse)
+            }
+        }
+    }
+
+    func testCitationOnlyAndUnsupportedHistoryDoesNotLeaveTheDevice() throws {
+        let context = try sample()
+        let history = [
+            CloudTurn(question: "何时启动？", answer: "低于 12 度才启动。[1]"),
+            CloudTurn(question: "只有引用", answer: "[1]"),
+            CloudTurn(question: "只有提示", answer: "根据本章提供的内容无法核实。[1]")
+        ]
+        let input = CloudChat.Input(root: "https://books.invalid", model: "reader", context: context,
+                                    question: "低一度呢？", history: history)
+        let request = try CloudChat.request(for: input, key: "synthetic")
+        let payload = try json(try XCTUnwrap(request.httpBody))
+        let messages = try XCTUnwrap(payload["messages"] as? [[String: String]])
+        XCTAssertEqual(messages.dropFirst().dropLast().compactMap { $0["content"] },
+                       ["何时启动？", "低于 12 度才启动。[1]"])
     }
 
     func testTruncatedBlankPlaceholderAndUnsupportedRepliesAreInvalid() throws {
