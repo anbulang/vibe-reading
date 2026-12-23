@@ -271,8 +271,10 @@ struct ConversationPane: View {
                 Label(chat.cloudFailure?.localizedDescription ?? "上次的解释未完成", systemImage: "exclamationmark.circle")
                     .font(.callout)
                 if !session.readOnly {
-                    if chat.cloud == nil { retryButton }
-                    else {
+                    if chat.cloud == nil {
+                        retryButton
+                        if card.source.text != nil { explainButton }
+                    } else {
                         switch session.cloudRetryState(cardID: card.id) {
                         case .enable: enableButton
                         case .ready, .confirm: retryButton

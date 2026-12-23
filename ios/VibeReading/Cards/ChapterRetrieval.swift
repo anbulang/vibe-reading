@@ -14,7 +14,7 @@ enum RetrievalError: Error {
 }
 
 enum ChapterRetrieval {
-    private typealias Headings = (names: Set<String>, paths: Set<String>)
+    private typealias Headings = (names: Set<String>, paths: Set<String>, originalTitle: String?)
 
     private struct Passage {
         let page: Int
@@ -54,7 +54,9 @@ enum ChapterRetrieval {
             let paths = Set([title.path, pdfTitle.path, author.path, chapterTitle.path].compactMap {
                 $0.flatMap(pathHeadingKey)
             })
-            sources += try retrieve(pdf: pdf, chapter: chapter, headings: (names, paths), anchor: anchor, question: question)
+            let originalTitle = pdfTitle.outbound.map { matchingText($0.trimmingCharacters(in: headingMargins)) }
+            sources += try retrieve(pdf: pdf, chapter: chapter, headings: (names, paths, originalTitle),
+                                    anchor: anchor, question: question)
         }
         try Task.checkCancellation()
         return ChapterContext(title: title.outbound ?? "未命名书籍", author: author.outbound,
@@ -178,7 +180,8 @@ enum ChapterRetrieval {
             }
         }
         // 长段的窗口会交叠，合并选段和补充来源在各页的实际范围，直到有正文未提供。
-        while !chosen.isEmpty, coversBody(passages, appearances: appearances, anchor: anchor, chosen: chosen) {
+        while !chosen.isEmpty, coversBody(passages, appearances: appearances, originalTitle: headings.originalTitle,
+                                          anchor: anchor, chosen: chosen) {
             chosen.removeLast()
         }
         return chosen.compactMap { item in
@@ -192,7 +195,7 @@ enum ChapterRetrieval {
         }
     }
 
-    private static func coversBody(_ passages: [Passage], appearances: [String: Int],
+    private static func coversBody(_ passages: [Passage], appearances: [String: Int], originalTitle: String?,
                                    anchor: TextAnchor, chosen: [Passage]) -> Bool {
         var covered = [Int: IndexSet]()
         func include(_ page: Int, _ range: NSRange) {
@@ -202,6 +205,8 @@ enum ChapterRetrieval {
         for item in chosen { include(item.page, item.range) }
         let excerpts = ([anchor.quote] + chosen.map(\.text)).map(matchingText)
         for item in passages where appearances[item.repetitionKey] == 1 {
+            // 改名后，独立印刷的原题不能证明还有正文未发送。同名正文仍可正常参与检索。
+            if let originalTitle, matchingText(item.text.trimmingCharacters(in: headingMargins)) == originalTitle { continue }
             let offsets = item.range.location..<NSMaxRange(item.range)
             let sent = covered[item.page, default: []]
             for gap in IndexSet(integersIn: offsets).subtracting(sent).rangeView {

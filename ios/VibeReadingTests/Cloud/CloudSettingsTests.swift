@@ -13,6 +13,7 @@ final class CloudSettingsTests: CloudPDFTestCase {
         XCTAssertNil(settings.authorization)
         XCTAssertFalse(settings.localOnly)
         XCTAssertFalse(settings.hasKey)
+        XCTAssertNil(settings.credentialForDeletion)
         XCTAssertThrowsError(try settings.enable())
         try settings.disable()
         XCTAssertTrue(CloudSettings(storage: storage).localOnly)
@@ -37,6 +38,7 @@ final class CloudSettingsTests: CloudPDFTestCase {
         let settings = CloudSettings(storage: storage)
         try settings.save(root: root, model: "one", key: "synthetic-A")
         let first = try settings.enable()
+        XCTAssertEqual(settings.credentialForDeletion, first.service)
         var revoked = 0
         settings.onRevoke = { revoked += 1 }
         try settings.save(root: root + "/", model: "two")
@@ -100,6 +102,7 @@ final class CloudSettingsTests: CloudPDFTestCase {
                 XCTAssertNil(current.authorization)
                 XCTAssertFalse(current.needsDisableRetry)
                 XCTAssertFalse(current.hasKey)
+                XCTAssertNil(current.credentialForDeletion)
                 XCTAssertNil(current.service)
                 XCTAssertThrowsError(try current.enable()) {
                     XCTAssertEqual($0 as? CloudError, .invalidKey)
@@ -159,11 +162,105 @@ final class CloudSettingsTests: CloudPDFTestCase {
             XCTAssertNil(current.authorization)
             XCTAssertNil(current.service)
             XCTAssertFalse(current.hasKey)
+            XCTAssertNotNil(current.credentialForDeletion)
+            XCTAssertNotEqual(current.credentialForDeletion, original.service)
             XCTAssertThrowsError(try current.enable())
         }
         try restored.save(root: root, model: "reader", key: "synthetic-R")
         XCTAssertNil(restored.authorization)
-        XCTAssertNotEqual(try restored.enable().service, original.service)
+        let replacement = try restored.enable()
+        XCTAssertNotEqual(replacement.service, original.service)
+        XCTAssertEqual(restored.credentialForDeletion, replacement.service)
+        try restored.deleteKey()
+        XCTAssertNil(restored.credentialForDeletion)
+    }
+
+    private func leaveUnpairedKey(in storage: IsolatedStorage, replacing: Bool = true) throws -> CloudSettings {
+        let settings = CloudSettings(storage: storage)
+        if replacing {
+            try settings.save(root: root, model: "reader", key: "synthetic-A")
+            try settings.enable()
+        }
+        storage.preferenceWritesRemaining = 1
+        storage.failDelete = true
+        XCTAssertThrowsError(try settings.save(root: root, model: "reader", key: "synthetic-B")) {
+            XCTAssertEqual($0 as? CloudError, .storage)
+        }
+        XCTAssertNotNil(storage.secret)
+        return settings
+    }
+
+    func testUnpairedKeyCanBeClearedExplicitlyEvenWhilePreferencesRemainUnwritable() throws {
+        for replacing in [false, true] {
+            for restart in [false, true] {
+                let storage = IsolatedStorage()
+                let first = try leaveUnpairedKey(in: storage, replacing: replacing)
+                let settings = restart ? CloudSettings(storage: storage) : first
+                let saved = storage.preferences
+                XCTAssertFalse(settings.hasKey)
+                XCTAssertNil(settings.service)
+                let target = try XCTUnwrap(settings.credentialForDeletion)
+                XCTAssertThrowsError(try settings.enable())
+                XCTAssertThrowsError(try settings.deleteKey())
+                XCTAssertNotNil(storage.secret)
+                XCTAssertEqual(settings.credentialForDeletion, target)
+                storage.failDelete = false
+                XCTAssertNoThrow(try settings.deleteKey())
+                XCTAssertNil(storage.secret)
+                XCTAssertEqual(storage.preferences, saved)
+                XCTAssertNil(settings.authorization)
+                XCTAssertNil(settings.credentialForDeletion)
+                let restored = CloudSettings(storage: storage)
+                XCTAssertFalse(restored.hasKey)
+                XCTAssertNil(restored.credentialForDeletion)
+            }
+        }
+    }
+
+    func testStaleUnpairedKeyCleanupDoesNotDeleteOrDisableAReplacement() throws {
+        let stale = try leaveUnpairedKey(in: storage)
+        let restored = CloudSettings(storage: storage)
+        storage.preferenceWritesRemaining = nil
+        storage.failDelete = false
+        let current = CloudSettings(storage: storage)
+        try current.save(root: root, model: "reader", key: "synthetic-C")
+        let grant = try current.enable()
+        let saved = storage.preferences
+        let secret = storage.secret
+        for old in [stale, restored] {
+            XCTAssertThrowsError(try old.deleteKey())
+            XCTAssertEqual(storage.secret, secret)
+            XCTAssertEqual(storage.preferences, saved)
+            XCTAssertEqual(CloudSettings(storage: storage).authorization?.service, grant.service)
+        }
+    }
+
+    func testChangingAnAddressWithoutAPairedKeyDoesNotSilentlyDeleteAnUnknownCredential() throws {
+        let settings = try leaveUnpairedKey(in: storage)
+        storage.preferenceWritesRemaining = nil
+        storage.failDelete = false
+        let unpaired = storage.secret
+        try settings.save(root: "https://other.invalid", model: "reader")
+        XCTAssertEqual(storage.secret, unpaired)
+        XCTAssertFalse(settings.hasKey)
+        XCTAssertThrowsError(try settings.enable())
+        try settings.deleteKey()
+        XCTAssertNil(storage.secret)
+    }
+
+    func testCleanupRechecksThatStoredSettingsStillDoNotMatchTheCredential() throws {
+        let current = CloudSettings(storage: storage)
+        try current.save(root: root, model: "reader", key: "synthetic-A")
+        let original = storage.preferences
+        try current.save(root: root, model: "reader", key: "synthetic-B")
+        let grant = try current.enable()
+        let saved = storage.preferences
+        storage.preferences = original
+        let stale = CloudSettings(storage: storage)
+        XCTAssertNil(stale.service)
+        storage.preferences = saved
+        XCTAssertThrowsError(try stale.deleteKey())
+        XCTAssertEqual(CloudSettings(storage: storage).authorization?.service, grant.service)
     }
 
     func testCredentialsCannotCrossServicesEvenWhenStoresAreOutOfSync() async throws {

@@ -15,6 +15,8 @@ private struct CloudDisclosure: View {
             } else {
                 Text("开启后适用于本机各本书。发送书名、可用作者、章名、页码、选段和本章相关段落。追问还会发送问题和本卡相关的已发送对话。")
             }
+            Text("选段会完整发送，最多 3000 字。选中整个短章就会发送整章。")
+                .accessibilityIdentifier("cloud.selectionScope")
             if chapterUnconfirmed {
                 Text("本次章界未确认，不附章名或补充段落。")
             }
@@ -40,7 +42,7 @@ struct CloudSettingsView: View {
     @State private var root: String
     @State private var model: String
     @State private var key = ""
-    @State private var deleting = false
+    @State private var deleting: CloudService?
     @State private var errorMessage: String?
     private enum Field { case root, model, key }
     @FocusState private var editing: Field?
@@ -72,15 +74,19 @@ struct CloudSettingsView: View {
                 } header: {
                     Text("服务地址、模型与 API 密钥")
                 } footer: {
-                    Text("密钥仅存入本机钥匙串。更换地址会移除旧密钥。修改配置会关闭授权，保存时不联网。")
+                    Text("密钥仅存入本机钥匙串。更换地址会移除已配对的旧密钥。修改配置会关闭授权，保存时不联网。")
                 }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                if settings.hasKey {
-                    Button("删除已保存的密钥", role: .destructive) { deleting = true }
-                        .accessibilityIdentifier("cloud.delete")
-                        .confirmationDialog("删除密钥并关闭云端文字辅助？", isPresented: $deleting, titleVisibility: .visible) {
-                            Button("删除密钥", role: .destructive) { save(delete: true) }
-                        }
+                if let credential = settings.credentialForDeletion {
+                    Button(settings.hasKey ? "删除已保存的密钥" : "清除未配对的密钥", role: .destructive) {
+                        deleting = credential
+                    }
+                    .accessibilityIdentifier("cloud.delete")
+                    .confirmationDialog(settings.hasKey ? "删除密钥并关闭云端文字辅助？" : "清除钥匙串中未配对的密钥？",
+                                        isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                        titleVisibility: .visible, presenting: deleting) { target in
+                        Button("删除密钥", role: .destructive) { save(deleting: target) }
+                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -91,7 +97,7 @@ struct CloudSettingsView: View {
                     Button(changed ? "取消" : "完成") { dismiss() }.accessibilityIdentifier("cloud.done")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存配置") { save(delete: false) }
+                    Button("保存配置") { save() }
                         .disabled(!changed)
                         .accessibilityIdentifier("cloud.save")
                 }
@@ -135,11 +141,18 @@ struct CloudSettingsView: View {
         .accessibilityIdentifier("cloud.disable")
     }
 
-    private func save(delete: Bool) {
+    private func save(deleting target: CloudService? = nil) {
         editing = nil
         do {
-            if delete { try settings.deleteKey() }
-            else { try settings.save(root: root, model: model, key: key.isEmpty ? nil : key) }
+            if let target {
+                guard target == settings.credentialForDeletion else {
+                    errorMessage = "密钥已变更，请重新核对。"
+                    return
+                }
+                try settings.deleteKey()
+            } else {
+                try settings.save(root: root, model: model, key: key.isEmpty ? nil : key)
+            }
             key = ""
             root = settings.root
             model = settings.model

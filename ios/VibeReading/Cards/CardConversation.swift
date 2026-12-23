@@ -114,8 +114,8 @@ extension ReaderSession {
         focus(on: id, reveal: cardReveal?.id == id)
         activeCardID = id
         revealSidebar()
-        let chat = card.conversation
-        guard !readOnly, chat.messages.isEmpty, chat.pendingID == nil, !chat.failed, chat.cloud == nil else {
+        // 与卡片和选段菜单的「继续对话」一致，只有草稿或已清空草稿也只恢复。
+        guard !readOnly, card.chat == nil else {
             changed(immediate: true)
             return
         }

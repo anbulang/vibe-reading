@@ -71,7 +71,16 @@ enum CloudChat {
     /// 只拦截整条都是提示的内容，正常解答中可以说明哪些细节仍无法核实。
     static func hasExplanation(_ text: String) -> Bool {
         // 仅在判断时去掉 [1]、【来源 1、2】等引用，保留回答原文和正文中的数值。
-        let citation = /[\[【［]\s*(?:来源(?:\s*[:：])?\s*)?\d+(?:\s*[,，、-]\s*\d+)*\s*[\]】］]/
+        let number = /(?:来源(?:\s*[:：])?\s*)?\d+/
+        let citation = Regex {
+            /[\[【［]\s*/
+            number
+            ZeroOrMore {
+                /\s*[,，、-]\s*/
+                number
+            }
+            /\s*[\]】］]/
+        }
         let body = text.replacing(citation, with: "")
         let words = body.filter { $0.isLetter || $0.isNumber }
         guard LocalExplanation.providesContent(words) else { return false }

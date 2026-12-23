@@ -384,6 +384,7 @@ final class ReaderJourneyTests: XCTestCase {
         let confirm = app.buttons["cloud.confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 4))
         XCTAssertFalse(confirm.isEnabled)
+        XCTAssertTrue(app.staticTexts["cloud.selectionScope"].label.contains("整章"))
         cloudTap("cloud.configure", in: app)
         let key = app.secureTextFields["cloud.key"]
         XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 4))
@@ -410,6 +411,50 @@ final class ReaderJourneyTests: XCTestCase {
         cloudTap("chat.back", in: app)
         XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons.matching(identifier: "card.open").count, 1)
+    }
+
+    func testInterruptedLocalCardOffersRetryAndExplicitCloudExplanation() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-cloud", "-vr-interrupted-local"])
+        cloudTap("card.open", in: app)
+        XCTAssertTrue(app.buttons["chat.retry"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["chat.local"].exists)
+        XCTAssertFalse(app.staticTexts["chat.reply"].exists)
+        cloudTap("chat.explain", in: app)
+        cloudTap("cloud.cancel", in: app)
+        XCTAssertTrue(app.buttons["chat.retry"].waitForExistence(timeout: 4))
+        cloudTap("chat.explain", in: app)
+        cloudTap("cloud.confirm", in: app)
+        XCTAssertTrue(app.staticTexts["chat.reply"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["chat.cloud"].exists)
+        XCTAssertEqual(app.textFields["chat.draft"].value as? String, "123")
+        XCTAssertFalse(app.buttons["chat.retry"].exists)
+    }
+
+    func testDraftOnlyCardWaitsForExplicitExplanationAfterSeparateAuthorization() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh", extra: ["-vr-cloud"])
+        cloudTap("card.open", in: app)
+        cloudTap("cloud.cancel", in: app)
+        let draft = app.textFields["chat.draft"]
+        XCTAssertTrue(draft.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        draft.tap()
+        draft.typeText("123")
+        cloudTap("chat.back", in: app)
+        cloudTap("book.chapters", in: app)
+        cloudTap("cloud.settings", in: app)
+        XCTAssertTrue(app.staticTexts["cloud.selectionScope"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["cloud.selectionScope"].label.contains("整章"))
+        cloudTap("cloud.enable", in: app)
+        cloudTap("cloud.done", in: app)
+        cloudTap("card.open", in: app)
+        XCTAssertTrue(app.buttons["chat.explain"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["chat.reply"].exists)
+        XCTAssertEqual(draft.value as? String, "123")
+        cloudTap("chat.explain", in: app)
+        XCTAssertTrue(app.staticTexts["chat.reply"].waitForExistence(timeout: 6))
+        XCTAssertEqual(draft.value as? String, "123")
+        XCTAssertFalse(app.staticTexts["chat.question"].exists)
     }
 
     func testLocalCardKeepsDraftThroughSeparateAuthorizationAndExplicitSwitch() {

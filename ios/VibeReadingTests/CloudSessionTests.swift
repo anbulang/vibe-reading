@@ -145,6 +145,100 @@ final class CloudSessionTests: CloudPDFTestCase {
         XCTAssertEqual(wire.bodies.count, 1)
     }
 
+    func testReopeningCancelledChoiceWithOnlyADraftDoesNotSend() async throws {
+        try await checkDraftResume(restart: false, clear: false)
+    }
+
+    func testReopeningRestoredDraftFromTheSelectionDoesNotSend() async throws {
+        try await checkDraftResume(restart: true, clear: false)
+    }
+
+    func testReopeningClearedDraftAfterRestartDoesNotSend() async throws {
+        try await checkDraftResume(restart: true, clear: true)
+    }
+
+    private func checkDraftResume(restart: Bool, clear: Bool) async throws {
+        let (first, _, id, _) = try await session(enabled: false)
+        first.openExplanation(cardID: id)
+        XCTAssertNotNil(first.cloudConfirmation)
+        first.cloudConfirmation = nil
+        let draft = "还没有发给 AI 的问题"
+        first.setDraft(draft, cardID: id)
+        if clear { first.setDraft("", cardID: id) }
+        first.closeConversation()
+        await first.flush()
+        try first.cloudSettings.enable()
+        let reader = restart ? ReaderSession(root: root, cloudSettings: first.cloudSettings) : first
+        if restart { await reader.restore() }
+        let card = try XCTUnwrap(reader.record.cards[id])
+        XCTAssertEqual(card.menuState.conversationTitle, "继续对话")
+        XCTAssertTrue(wire.bodies.isEmpty)
+        if restart && !clear {
+            XCTAssertEqual(reader.apply(.explain, to: try XCTUnwrap(card.source.text)), id)
+        } else {
+            reader.openExplanation(cardID: id)
+        }
+        XCTAssertEqual(reader.sidebar, .conversation(id))
+        XCTAssertNil(reader.cloudConfirmation)
+        XCTAssertEqual(reader.record.cards[id]?.conversation.draft, clear ? "" : draft)
+        XCTAssertNil(reader.record.cards[id]?.conversation.pendingID)
+        XCTAssertTrue(reader.conversationRequests.activeRequests.isEmpty)
+        if reader.record.cards[id]?.conversation.pendingID != nil {
+            try await eventually { !self.wire.bodies.isEmpty }
+        }
+        XCTAssertTrue(wire.bodies.isEmpty, "继续对话只恢复原卡")
+        reader.requestCloudExplanation(cardID: id)
+        try await eventually { self.wire.bodies.count == 1 }
+        XCTAssertTrue(wire.bodies[0].contains("暖风机"))
+        XCTAssertFalse(wire.bodies[0].contains(draft))
+        try wire.answer(0, "低于阈值时才会启动。")
+        try await waitForReply(reader, id)
+        XCTAssertEqual(reader.record.cards[id]?.conversation.messages.map(\.text), ["低于阈值时才会启动。"])
+        XCTAssertEqual(reader.record.cards[id]?.conversation.draft, clear ? "" : draft)
+        XCTAssertEqual(wire.bodies.count, 1)
+        await reader.flush()
+    }
+
+    func testInterruptedLocalCardCanStartCloudExplanationWithoutSendingOldQuestionOrDraft() async throws {
+        let (reader, _, a, b) = try await session(enabled: false)
+        for (index, id) in [a, b].enumerated() {
+            let old = index == 0 ? [] : ["本机示例", "未答的本机问题"]
+            reader.record.cards.update(id) { card in
+                if !old.isEmpty {
+                    card.conversation.append(.assistant, text: old[0], quote: "阈值")
+                    card.conversation.append(.reader, text: old[1], quote: "阈值")
+                }
+                card.conversation.pendingQuote = "阈值"
+                card.conversation.interrupt()
+            }
+            reader.openExplanation(cardID: id)
+            reader.setDraft("本机草稿", cardID: id)
+            XCTAssertTrue(reader.record.cards[id]?.conversation.failed == true)
+            reader.requestCloudExplanation(cardID: id)
+            let prompt = try XCTUnwrap(reader.cloudConfirmation)
+            XCTAssertEqual(prompt.action, .explain)
+            XCTAssertNil(prompt.question)
+            XCTAssertEqual(wire.bodies.count, index)
+            try reader.confirmCloud(prompt)
+            try await eventually { self.wire.bodies.count == index + 1 }
+            for excluded in old + ["本机草稿"] { XCTAssertFalse(wire.bodies[index].contains(excluded)) }
+            try wire.answer(index, "阈值是触发该动作的临界值。")
+            try await waitForReply(reader, id)
+            let chat = try XCTUnwrap(reader.record.cards[id]?.conversation)
+            XCTAssertFalse(chat.failed)
+            XCTAssertEqual(chat.messages.filter { $0.cloud == nil }.map(\.text), old)
+            XCTAssertEqual(chat.messages.count, old.count + 1)
+            XCTAssertEqual(chat.draft, "本机草稿")
+            reader.sendFollowUp(cardID: id)
+            XCTAssertEqual(reader.cloudConfirmation?.action, .draft)
+            XCTAssertEqual(reader.cloudConfirmation?.question, "本机草稿")
+            XCTAssertEqual(wire.bodies.count, index + 1)
+            reader.closeConversation()
+            try reader.cloudSettings.disable()
+        }
+        await reader.flush()
+    }
+
     func testReturningFromConfigurationRefreshesOnlyTheVisiblePromptWithoutSending() async throws {
         let (reader, _, id, _) = try await session(enabled: false)
         reader.openExplanation(cardID: id)

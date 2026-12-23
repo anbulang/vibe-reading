@@ -91,6 +91,8 @@ final class CloudSettings {
     private let storage: any CloudStorage
     private let transport: CloudTransport
     private var preferences = Preferences()
+    // 保存中断后只记住可确认清除的身份，不能据此授权或恢复历史。
+    private var unpairedCredential: CloudService?
     private(set) var authorization: CloudAuthorization?
     private(set) var needsDisableRetry = false
     @ObservationIgnored private var pending: [UUID: Task<CloudAnswer, Error>] = [:]
@@ -101,6 +103,7 @@ final class CloudSettings {
     var hasKey: Bool { preferences.credentialID != nil }
     var localOnly: Bool { preferences.localOnly }
     var service: CloudService? { preferences.credentialID.map { CloudService(root: root, credentialID: $0) } }
+    var credentialForDeletion: CloudService? { service ?? unpairedCredential }
 
     /// 正常应用显式选用设备存储与真实传输。默认初始化只使用进程内配置，不能联网。
     static func live() -> CloudSettings {
@@ -115,7 +118,9 @@ final class CloudSettings {
               (try? CloudChat.normalizedRoot(saved.root)) == saved.root, !saved.model.libraryNameKey.isEmpty
         else { return }
         preferences = saved
-        guard let service, (try? key(for: service)) != nil else {
+        let stored = try? storedCredential()
+        guard let service, stored?.service == service else {
+            unpairedCredential = stored?.service
             preferences.credentialID = nil
             preferences.enabled = false
             return
@@ -141,8 +146,9 @@ final class CloudSettings {
             let identity = CloudService(root: root, credentialID: UUID())
             let credential = Credential(service: identity, key: newKey)
             try storage.writeCredential(JSONEncoder().encode(credential))
+            unpairedCredential = nil
             updated.credentialID = identity.credentialID
-        } else if changedAddress {
+        } else if changedAddress && hasKey {
             try storage.writeCredential(nil)
             updated.credentialID = nil
         }
@@ -151,12 +157,26 @@ final class CloudSettings {
         } catch {
             // 钥匙串已变更，旧身份立即失效。只换模型时原配对仍有效。
             if changedAddress || newKey != nil { preferences.credentialID = nil }
-            if newKey != nil { try storage.writeCredential(nil) }
+            if newKey != nil, let id = updated.credentialID {
+                unpairedCredential = CloudService(root: root, credentialID: id)
+                try deleteKey()
+            }
             throw error
         }
     }
 
     func deleteKey() throws {
+        if let unpairedCredential {
+            // 确认后再核对两处存储。新配置可能已经替换或重新配对，不能撤销它的授权。
+            guard try storedCredential().service == unpairedCredential,
+                  let data = storage.preferences, let saved = try? JSONDecoder().decode(Preferences.self, from: data),
+                  saved.root != unpairedCredential.root || saved.credentialID != unpairedCredential.credentialID
+            else { throw CloudError.storage }
+            try storage.writeCredential(nil)
+            self.unpairedCredential = nil
+            return
+        }
+        guard hasKey else { throw CloudError.invalidKey }
         try revoke(localOnly: localOnly)
         try storage.writeCredential(nil)
         preferences.credentialID = nil
@@ -203,11 +223,17 @@ final class CloudSettings {
         needsDisableRetry = false
     }
 
-    private func key(for service: CloudService) throws -> String {
+    private func storedCredential() throws -> Credential {
         guard let data = try storage.readCredential(),
               let credential = try? JSONDecoder().decode(Credential.self, from: data),
-              credential.service == service, CloudChat.validKey(credential.key)
+              CloudChat.validKey(credential.key)
         else { throw CloudError.invalidKey }
+        return credential
+    }
+
+    private func key(for service: CloudService) throws -> String {
+        let credential = try storedCredential()
+        guard credential.service == service else { throw CloudError.invalidKey }
         return credential.key
     }
 

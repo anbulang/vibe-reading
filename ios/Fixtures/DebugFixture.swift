@@ -120,7 +120,13 @@ struct DebugFixture {
             session.showsSidebar = true
             // 预置卡来自样书，首次保存提示留给测试里的真实选文。
             let id = session.record.cards.upsert(anchor, action: .mark(.yellow))
-            if hasDelayedReply {
+            if cloud != nil, args.contains("-vr-interrupted-local") {
+                session.record.cards.update(id) { card in
+                    card.conversation.pendingQuote = anchor.quote
+                    card.conversation.interrupt()
+                    card.conversation.draft = "123"
+                }
+            } else if hasDelayedReply {
                 session.record.cards.update(id) { card in
                     for n in 1...14 {
                         card.conversation.append(.assistant, text: "历史解答 \(n) · 每个位置都要预测下一个词元。", quote: anchor.quote)

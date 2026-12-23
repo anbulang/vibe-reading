@@ -130,7 +130,8 @@ extension CloudConversationTests {
         let target = try origin(makeBook(lines: ["温室阈值是 12 度。"]))
         let anchor = target.source.anchor
         for notice in ["正在解释，请稍候…", "请稍候…", "加载中…", "[来源 1]", "资料不足，无法回答。",
-                       "本章没有足够信息，无法核实。", "【来源 1、2】请稍等…"] {
+                       "本章没有足够信息，无法核实。", "【来源 1、2】请稍等…",
+                       "【来源 1、来源 2】", "[来源 1, 来源 2]", "【来源 1、来源 2】 请稍候。"] {
             var card = ReadingCard(id: UUID(), source: .text(anchor), highlight: .yellow)
             let request = try start(&card, target)
             try finish(&card, request, .answer(.explanation(text: notice, sources: [anchor])))
@@ -147,7 +148,8 @@ extension CloudConversationTests {
         let anchor = target.source.anchor
         let prompt = CloudPrompt(origin: target, readerID: nil, selectionOnly: false)
         var card = ReadingCard(id: UUID(), source: .text(anchor), highlight: .yellow)
-        let notices = ["正在生成…", "【来源 1】", "暂无答案。", "本章没有足够信息，无法核实。"]
+        let notices = ["正在生成…", "【来源 1】", "暂无答案。", "本章没有足够信息，无法核实。",
+                       "【来源 1、来源 2】", "[来源 1, 来源 2]", "【来源 1、来源 2】 请稍候。"]
         card.conversation.cloud = prompt
         card.conversation.messages = notices.map {
             .init(role: .assistant, text: $0, cloud: prompt, sources: [anchor])
