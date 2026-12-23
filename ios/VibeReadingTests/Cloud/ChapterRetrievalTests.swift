@@ -1,0 +1,238 @@
+import XCTest
+import CoreText
+import PDFKit
+@testable import VibeReading
+
+@MainActor
+class CloudPDFTestCase: XCTestCase {
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+
+    func makeBook(lines: [String], author: String? = "Lin", header: String? = nil, lineStep: Int = 40) throws -> Book {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { [folder] in try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: UUID().uuidString + ".pdf")
+        var box = CGRect(x: 0, y: 0, width: 700, height: 800)
+        let metadata = author.map { [kCGPDFContextAuthor as String: $0] as CFDictionary }
+        let pdf = try XCTUnwrap(CGContext(file as CFURL, mediaBox: &box, metadata))
+        for line in lines {
+            pdf.beginPDFPage(nil)
+            let rows = (header.map { [$0] } ?? []) + line.components(separatedBy: "\n")
+            for (i, string) in rows.enumerated() {
+                let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, 12, nil)
+                let attr = NSAttributedString(string: string, attributes: [.init(kCTFontAttributeName as String): font])
+                let offset = header != nil && i > 0 ? 40 + lineStep * (i - 1) : lineStep * i
+                pdf.textPosition = CGPoint(x: 30, y: 750 - offset)
+                CTLineDraw(CTLineCreateWithAttributedString(attr), pdf)
+            }
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        return Book(id: try BookLibrary.digest(file), url: file, title: "实验手册",
+                    chapters: [Chapter(title: "控制", pages: 0..<lines.count)], pageCount: lines.count)
+    }
+
+    func text(_ quote: String, in book: Book, page index: Int = 0) throws -> TextAnchor {
+        let doc = try XCTUnwrap(PDFDocument(url: book.url))
+        let page = try XCTUnwrap(doc.page(at: index))
+        let range = (try XCTUnwrap(page.string) as NSString).range(of: quote)
+        guard range.location != NSNotFound else { throw CocoaError(.fileReadCorruptFile) }
+        let selection = try XCTUnwrap(page.selection(for: range))
+        return TextAnchor(page: PageKey(bookID: book.id, index: index), ranges: [range],
+                          rects: selection.selectionsByLine().map { $0.bounds(for: page) },
+                          quote: quote, needsReview: false)
+    }
+}
+
+@MainActor
+final class ChapterRetrievalTests: CloudPDFTestCase {
+    func testFindsRemoteDefinitionWithinChapter() throws {
+        var book = try makeBook(lines: [
+            "温室夜间保温的启动阈值", "水箱报警阈值为80厘米。", "气温记录存档。",
+            "温室夜间保温的启动阈值是12度，低于它才启动。", "温室夜间保温的启动阈值是95度。"
+        ], header: "温室阈值 · 练习册")
+        book.chapters = [Chapter(title: "温控", pages: 0..<4), Chapter(title: "附录", pages: 4..<5)]
+        let anchor = try text("温室夜间保温的启动阈值", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: "什么时候启动？")
+        XCTAssertEqual(context.sources.map { $0.page.index }, [0, 3])
+        XCTAssertTrue(try XCTUnwrap(context.sources.dropFirst().first).quote.contains("12度"))
+        XCTAssertEqual(context.title, "实验手册")
+        XCTAssertEqual(context.author, "Lin")
+        XCTAssertEqual(context.chapter, "温控")
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        for source in context.sources {
+            XCTAssertTrue(source.matches(try XCTUnwrap(pdf.page(at: source.page.index))))
+        }
+        book.chapters = [Chapter(title: "改后", pages: 0..<3), Chapter(title: "其他", pages: 3..<5)]
+        let revised = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(revised.sources, [anchor])
+    }
+
+    func testSameTermUsesItsOwnParagraphAndNotAnotherMeaning() throws {
+        let book = try makeBook(lines: [
+            "In a greenhouse the threshold starts the heater.", "A tank threshold controls the water alarm.",
+            "The heater threshold is 12 degrees in this greenhouse.", "The water alarm threshold is 80 cm."
+        ])
+        let a = try ChapterRetrieval.context(book: book, anchor: text("threshold", in: book), question: nil)
+        let b = try ChapterRetrieval.context(book: book, anchor: text("threshold", in: book, page: 1), question: nil)
+        XCTAssertEqual(a.sources.map { $0.page.index }, [0, 0, 2])
+        XCTAssertEqual(b.sources.map { $0.page.index }, [1, 1, 3])
+        XCTAssertTrue(try XCTUnwrap(a.sources.dropFirst().first).quote.contains("greenhouse"))
+        XCTAssertTrue(try XCTUnwrap(b.sources.dropFirst().first).quote.contains("water"))
+    }
+
+    func testSharedChineseCharactersAtTheSelectionEdgeDoNotDisambiguateATerm() throws {
+        let book = try makeBook(lines: [
+            "温室的启动阈值是按气温设置的。", "水箱的报警阈值是按水位设置的。",
+            "温室启动阈值为12度。", "水箱报警阈值为80厘米。", "日历与采购清单。"
+        ])
+        let heat = try ChapterRetrieval.context(book: book, anchor: text("阈值", in: book), question: "阈值是多少？")
+        let water = try ChapterRetrieval.context(book: book, anchor: text("阈值", in: book, page: 1), question: nil)
+        XCTAssertEqual(heat.sources.map { $0.page.index }, [0, 0, 2])
+        XCTAssertEqual(water.sources.map { $0.page.index }, [1, 1, 3])
+    }
+
+    func testIsolatedAmbiguousTermNeedsEvidenceFromTheQuestion() throws {
+        let book = try makeBook(lines: ["阈值", "温室阈值为12度。", "水箱阈值为80厘米。", "采购清单。"])
+        let anchor = try text("阈值", in: book)
+        let ambiguous = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(ambiguous.sources, [anchor])
+        let specific = try ChapterRetrieval.context(book: book, anchor: anchor, question: "温室呢？")
+        XCTAssertEqual(specific.sources.map { $0.page.index }, [0, 1])
+    }
+
+    func testWrappedChineseParagraphsPreserveTheOriginalPDFRanges() throws {
+        let book = try makeBook(lines: [
+            "温室夜间保温时，暖风机的\n启动阈值需要现场测定。\n另附档案编号 AA。",
+            "水箱防溢。水位超过阈值才报警，记录于 80 厘米。",
+            "温室夜间保温时，暖风机的\n启动条件是气温低于 12 ℃。\n独立记录不应附上。"
+        ], header: "温室夜间保温与阈值", lineStep: 17)
+        let anchor = try text("启动阈值", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.sources.map { $0.page.index }, [0, 0, 2])
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        for source in context.sources.dropFirst() {
+            XCTAssertTrue(source.quote.hasPrefix("温室夜间保温时"))
+            XCTAssertFalse(source.quote.contains("档案"))
+            XCTAssertFalse(source.quote.contains("独立"))
+            XCTAssertEqual(source.rects.count, 2)
+            XCTAssertTrue(source.matches(try XCTUnwrap(pdf.page(at: source.page.index))))
+        }
+        XCTAssertTrue(try XCTUnwrap(context.sources.last).quote.contains("12"))
+    }
+
+    func testLongParagraphKeepsDefinitionAtThe480CharacterBoundary() throws {
+        let rows = Array(repeating: String(repeating: "甲", count: 39), count: 11)
+            + [String(repeating: "乙", count: 33) + "温室阈值低于", "12 ℃ 才启动暖风机。"]
+        let book = try makeBook(lines: [rows.joined(separator: "\n"), "水箱位置另行通知。"], lineStep: 17)
+        let anchor = try text("阈值", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        XCTAssertEqual(context.sources.first, anchor)
+        let source = try XCTUnwrap(context.sources.dropFirst().first)
+        XCTAssertTrue(source.quote.contains("温室阈值"))
+        XCTAssertTrue(source.quote.contains("12"))
+        XCTAssertLessThanOrEqual(source.quote.count, 480)
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        XCTAssertTrue(source.matches(try XCTUnwrap(pdf.page(at: 0))))
+    }
+
+    func testShortChapterCannotBeReconstructedFromSupplementalPassages() throws {
+        let one = try makeBook(lines: ["温室暖风机的阈值为12度。"])
+        let selected = try text("阈值", in: one)
+        XCTAssertEqual(try ChapterRetrieval.context(book: one, anchor: selected, question: nil).sources, [selected])
+
+        let two = try makeBook(lines: ["温室暖风机的阈值为12度。", "温室暖风机低于阈值才启动。"], header: "控制手册")
+        let context = try ChapterRetrieval.context(book: two, anchor: text("阈值", in: two), question: nil)
+        XCTAssertEqual(context.sources.map { $0.page.index }, [0, 0])
+        XCTAssertTrue(try XCTUnwrap(context.sources.dropFirst().first).quote.contains("12"))
+    }
+
+    func testPageNumbersDoNotMakeRunningHeadersLookRelevant() throws {
+        let book = try makeBook(lines: [
+            "温室启动条件 · 第1页\n暖风机的温室启动条件", "温室启动条件 · 第2页\n水箱草图。",
+            "温室启动条件 · 第3页\n暖风机的温室启动条件是低于12度。"
+        ])
+        let anchor = try text("暖风机的温室启动条件", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: "温室启动条件？")
+        XCTAssertEqual(context.sources.map { $0.page.index }, [0, 2])
+        XCTAssertTrue(try XCTUnwrap(context.sources.last).quote.contains("12"))
+    }
+
+    func testUnreliableChapterOnlySendsSelectionAndOmitsMissingAuthor() throws {
+        var book = try makeBook(lines: ["Choose stride carefully.", "The stride can be two."], author: nil)
+        let anchor = try text("stride", in: book)
+        book.chapters[0].needsReview = true
+        let limited = try ChapterRetrieval.context(book: book, anchor: anchor, question: "two?")
+        XCTAssertEqual(limited.sources, [anchor])
+        XCTAssertNil(limited.author)
+        XCTAssertNil(limited.chapter)
+        book.chapters[0].needsReview = false
+        book.chapterLoadFailed = true
+        XCTAssertEqual(try ChapterRetrieval.context(book: book, anchor: anchor, question: nil).sources, [anchor])
+    }
+
+    func testMissingOrInconsistentOutlineCannotSelectAnAdjacentChapter() throws {
+        var book = try makeBook(lines: ["温室保温的启动阈值", "水箱防溢。", "温室保温的启动阈值是95度。"])
+        let anchor = try text("启动阈值", in: book)
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        for chapters in [
+            ChapterIndex.chapters(in: pdf), [],
+            [Chapter(title: "附录", pages: 1..<3)],
+            [Chapter(title: "控制", pages: 0..<3), Chapter(title: "附录", pages: 2..<3)]
+        ] {
+            book.chapters = chapters
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: "温室保温？")
+            XCTAssertEqual(context.sources, [anchor])
+            XCTAssertNil(context.chapter)
+        }
+    }
+
+    func testMismatchNeverSearchesForIdenticalWordsElsewhere() throws {
+        let book = try makeBook(lines: ["A match", "A match"])
+        var anchor = try text("match", in: book)
+        var rect = try XCTUnwrap(anchor.rects.first)
+        rect.origin.x += 70
+        anchor.rects = [rect]
+        XCTAssertThrowsError(try ChapterRetrieval.context(book: book, anchor: anchor, question: nil))
+        let other = try makeBook(lines: ["A match", "other"])
+        XCTAssertThrowsError(try ChapterRetrieval.context(book: book, anchor: text("match", in: other), question: nil))
+        let original = try text("match", in: book)
+        try Data(contentsOf: other.url).write(to: book.url)
+        XCTAssertThrowsError(try ChapterRetrieval.context(book: book, anchor: original, question: nil))
+    }
+
+    func testCancellationPrecedesPDFValidationAndOversizeSelectionIsRejected() async throws {
+        let book = try makeBook(lines: ["温室保温。"])
+        var anchor = try text("温室", in: book)
+        anchor.quote = String(repeating: "字", count: 3001)
+        XCTAssertThrowsError(try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)) { error in
+            XCTAssertEqual(error as? RetrievalError, .selectionTooLong)
+        }
+        let task = Task.detached { [anchor] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        }
+        do {
+            _ = try await task.value
+            XCTFail("已取消的检索不能返回可发送内容")
+        } catch is CancellationError {}
+    }
+
+    func testNumberedEvidenceIsNotMistakenForRepeatedPageNumbers() throws {
+        let book = try makeBook(lines: [
+            "Choose a heater threshold.", "The heater threshold is 12 degrees.",
+            "The heater threshold is 15 degrees.", "The pantry is closed."
+        ])
+        let context = try ChapterRetrieval.context(book: book, anchor: text("threshold", in: book), question: nil)
+        XCTAssertEqual(context.sources.map { $0.page.index }, [0, 0, 1, 2])
+    }
+
+    func testQuestionCanRetrieveADistantDistinctTermWithinBudget() throws {
+        let book = try makeBook(lines: (0..<9).map { "A sliding window creates sample \($0)." }
+                                + ["Overlap determines how many tokens are reused."])
+        let result = try ChapterRetrieval.context(book: book, anchor: text("sliding window", in: book),
+                                                  question: "What determines overlap?")
+        XCTAssertTrue(result.sources.contains { $0.page.index == 9 })
+        XCTAssertLessThanOrEqual(result.sources.count, 4)
+        XCTAssertTrue(result.sources.dropFirst().allSatisfy { $0.quote.count <= 480 })
+    }
+}
