@@ -340,13 +340,13 @@ final class ReaderSession {
             // 等待笔迹时可能收到回答。排空已开始的保存，后续变更只在删除失败时写回。
             holdingRecord = true
             await recordWriter?.value
-            guard !saveFailed else { throw LibraryError.unsaved }
         } else {
             await ink.flush()
         }
         try ink.beginRemoval(of: ids, closingReader: current)
         var deleted = false
         defer { ink.endRemoval(deleted: deleted) }
+        // saveFailed 保留全库的重试入口。已结束的写入只保护本次选中的书，包括当前书。
         guard try await !store.hasPending(for: ids) else { throw LibraryError.unsaved }
         let result = try await library.delete(confirmed)
         deleted = true

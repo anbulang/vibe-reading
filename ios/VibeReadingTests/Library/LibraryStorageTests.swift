@@ -67,6 +67,65 @@ final class LibraryStorageTests: LibraryTestCase {
         XCTAssertFalse(unrelated)
     }
 
+    func testRejectedSnapshotsBlockOnlyTheirBookUntilReplacedByValidData() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("存档不合法", pages: 2))
+        let other = try await library.importPDF(from: sample("已保存", pages: 3))
+        let store = ReaderStore(root: root)
+        var invalid = ReaderRecord()
+        invalid.version = 2
+        do { _ = try await store.saveRecord(invalid, for: book.id); XCTFail("无效记录不能写盘") }
+        catch LibraryError.damaged { }
+        let key = PageKey(bookID: book.id, index: 0)
+        let geometry = PageGeometry(canvasToPage: .identity, crop: CGRect(x: 0, y: 0, width: 100, height: 100), rotation: 0)
+        let badInk = InkPage(revision: .max, geometry: geometry, drawingData: PKDrawing().dataRepresentation())
+        do { _ = try await store.saveInk(badInk, for: key); XCTFail("无效笔迹不能写盘") }
+        catch LibraryError.damaged { }
+        try await store.retryPending()
+        let affected = try await store.hasPending(for: [other.id, book.id])
+        let unrelated = try await store.hasPending(for: other.id)
+        XCTAssertTrue(affected)
+        XCTAssertFalse(unrelated)
+        _ = try await store.saveRecord(ReaderRecord(), for: book.id)
+        let inkOutstanding = try await store.hasPending(for: book.id)
+        XCTAssertTrue(inkOutstanding)
+        _ = try await store.saveInk(.init(revision: 1, geometry: geometry, drawingData: badInk.drawingData), for: key)
+        let outstanding = await store.hasPending
+        XCTAssertFalse(outstanding)
+    }
+
+    func testDifferentContentAtRetriedRevisionCannotClearDeletionProtection() async throws {
+        try await checkRepeatedRevision(changeContent: true)
+    }
+
+    func testIdenticalContentAtRetriedRevisionClearsDeletionProtection() async throws {
+        try await checkRepeatedRevision(changeContent: false)
+    }
+
+    private func checkRepeatedRevision(changeContent: Bool) async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("存储空间不足", pages: 3))
+        let full = folder.appending(path: "full")
+        try Data().write(to: full)
+        let store = ReaderStore(root: root) { bytes, file in
+            if FileManager.default.fileExists(atPath: full.path) { throw CocoaError(.fileWriteOutOfSpace) }
+            try AtomicFiles.write(bytes, to: file)
+        }
+        var record = ReaderRecord()
+        record.revision = 2
+        record.color = .blue
+        do { _ = try await store.saveRecord(record, for: book.id); XCTFail("应当保留待写入版本") }
+        catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        try FileManager.default.removeItem(at: full)
+        if changeContent { record.color = .red }
+        let accepted = try await store.saveRecord(record, for: book.id)
+        XCTAssertEqual(accepted, !changeContent)
+        let before = try await store.loadRecord(book.id)
+        XCTAssertEqual(before?.color, .blue)
+        let blocked = try await store.hasPending(for: book.id)
+        XCTAssertEqual(blocked, changeContent, "原快照写入成功不代表同版本的另一份改动也已保存")
+    }
+
     func testVersionConflictBlocksOnlyDeletionBatchesContainingThatBook() async throws {
         let library = BookLibrary(root: root)
         let book = try await library.importPDF(from: sample("冲突书", pages: 4))

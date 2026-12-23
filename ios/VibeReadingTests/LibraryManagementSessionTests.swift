@@ -125,6 +125,14 @@ final class LibraryManagementSessionTests: LibraryTestCase {
     }
 
     func testLateInkConflictOnPreviousBookProtectsItsBatchAndLeavesOtherBooksEditable() async throws {
+        try await checkLateInkConflict(deleteCurrentInBatch: false)
+    }
+
+    func testLateInkConflictDoesNotBlockRemovingBatchIncludingSavedCurrentBook() async throws {
+        try await checkLateInkConflict(deleteCurrentInBatch: true)
+    }
+
+    private func checkLateInkConflict(deleteCurrentInBatch: Bool) async throws {
         let session = ReaderSession(root: root)
         try await session.open(.file(sample("有冲突", pages: 2)))
         let old = try XCTUnwrap(session.book)
@@ -146,11 +154,27 @@ final class LibraryManagementSessionTests: LibraryTestCase {
         } catch LibraryError.unsaved { }
         let after = try await session.library.shelf()
         XCTAssertEqual(after, before)
-        let removed = try await session.deleteBook(XCTUnwrap(others.first { $0.id != old.id }))
-        XCTAssertEqual(Set(removed.books.map(\.id)), [old.id, current.id])
+        XCTAssertTrue(session.saveFailed)
+        let result: BookDeletion
+        if deleteCurrentInBatch {
+            result = try await session.deleteBooks(before.filter { $0.id != old.id })
+        } else {
+            let removed = try await session.deleteBook(XCTUnwrap(others.first { $0.id != old.id }))
+            XCTAssertEqual(Set(removed.books.map(\.id)), [old.id, current.id])
+            XCTAssertEqual(session.book?.id, current.id)
+            result = try await session.deleteBook(XCTUnwrap(removed.books.first { $0.id == current.id }))
+        }
+        XCTAssertEqual(result.books.map(\.id), [old.id])
+        XCTAssertNil(session.book)
+        await session.retry()
+        XCTAssertTrue(session.saveFailed)
+        XCTAssertNotNil(session.message)
+        do {
+            _ = try await session.deleteBooks(result.books)
+            XCTFail("关闭其他书后仍须保护冲突的笔迹")
+        } catch LibraryError.unsaved { }
         let saved = try await disk.loadInk(key)
         XCTAssertEqual(saved?.revision, 4)
-        XCTAssertEqual(session.book?.id, current.id)
     }
 
     func testStaleBatchDoesNotRevokeCurrentInkOrLoseDraft() async throws {
