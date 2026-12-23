@@ -78,6 +78,94 @@ final class CloudSettingsTests: CloudPDFTestCase {
         XCTAssertEqual(settings.root, root)
     }
 
+    func testInterruptedCredentialChangeInvalidatesOldServiceUntilSavedAndEnabledAgain() async throws {
+        let context = try sample()
+        let other = "https://other.invalid"
+        for (address, key) in [(root, "synthetic-B"), (other, nil), (other, "synthetic-C")] {
+            let storage = IsolatedStorage()
+            var requests: [URLRequest] = []
+            let settings = CloudSettings(storage: storage) { request in
+                requests.append(request)
+                return (Self.reply, 200)
+            }
+            try settings.save(root: root, model: "reader", key: "synthetic-A")
+            let original = try settings.enable()
+            storage.preferenceWritesRemaining = 1 // 允许撤销授权落盘，拒绝后续配置。
+            XCTAssertThrowsError(try settings.save(root: address, model: "reader", key: key)) {
+                XCTAssertEqual($0 as? CloudError, .storage)
+            }
+            storage.preferenceWritesRemaining = nil
+            XCTAssertNil(storage.secret, "保存失败不能留下无法从设置中删除的密钥")
+            for current in [settings, CloudSettings(storage: storage)] {
+                XCTAssertNil(current.authorization)
+                XCTAssertFalse(current.needsDisableRetry)
+                XCTAssertFalse(current.hasKey)
+                XCTAssertNil(current.service)
+                XCTAssertThrowsError(try current.enable()) {
+                    XCTAssertEqual($0 as? CloudError, .invalidKey)
+                }
+                await expectFailure(.disabled, from: current, context: context, grant: original)
+            }
+
+            try settings.save(root: address, model: "retry", key: "synthetic-R")
+            XCTAssertNil(settings.authorization)
+            XCTAssertNil(CloudSettings(storage: storage).authorization)
+            await expectFailure(.disabled, from: settings, context: context, grant: original)
+            let recovered = try settings.enable()
+            XCTAssertNotEqual(recovered.service.credentialID, original.service.credentialID)
+            XCTAssertTrue(requests.isEmpty)
+            _ = try await settings.send(context: context, question: nil, history: [], authorization: recovered)
+            XCTAssertEqual(requests.count, 1)
+            XCTAssertEqual(requests.first?.url?.absoluteString, address + "/chat/completions")
+            XCTAssertEqual(requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-R")
+        }
+    }
+
+    func testInterruptedModelChangeKeepsThePairedCredentialAndLocalChoice() throws {
+        let settings = CloudSettings(storage: storage)
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        let original = try settings.enable()
+        try settings.disable()
+        storage.preferenceWritesRemaining = 1
+        XCTAssertThrowsError(try settings.save(root: root, model: "other")) {
+            XCTAssertEqual($0 as? CloudError, .storage)
+        }
+        storage.preferenceWritesRemaining = nil
+        for current in [settings, CloudSettings(storage: storage)] {
+            XCTAssertTrue(current.localOnly)
+            XCTAssertNil(current.authorization)
+            XCTAssertFalse(current.needsDisableRetry)
+            XCTAssertTrue(current.hasKey)
+            XCTAssertEqual(current.service, original.service)
+            XCTAssertEqual(current.model, "reader")
+        }
+        XCTAssertEqual(try settings.enable().service, original.service)
+    }
+
+    func testFailedCleanupDoesNotAdoptAnUnpairedCredentialAfterRestart() throws {
+        let settings = CloudSettings(storage: storage)
+        try settings.save(root: root, model: "reader", key: "synthetic-A")
+        let original = try settings.enable()
+        storage.preferenceWritesRemaining = 1
+        storage.failDelete = true
+        XCTAssertThrowsError(try settings.save(root: root, model: "reader", key: "synthetic-B")) {
+            XCTAssertEqual($0 as? CloudError, .storage)
+        }
+        storage.preferenceWritesRemaining = nil
+        storage.failDelete = false
+        XCTAssertNotNil(storage.secret)
+        let restored = CloudSettings(storage: storage)
+        for current in [settings, restored] {
+            XCTAssertNil(current.authorization)
+            XCTAssertNil(current.service)
+            XCTAssertFalse(current.hasKey)
+            XCTAssertThrowsError(try current.enable())
+        }
+        try restored.save(root: root, model: "reader", key: "synthetic-R")
+        XCTAssertNil(restored.authorization)
+        XCTAssertNotEqual(try restored.enable().service, original.service)
+    }
+
     func testCredentialsCannotCrossServicesEvenWhenStoresAreOutOfSync() async throws {
         let context = try sample()
         let settings = CloudSettings(storage: storage) { _ in XCTFail("意外使用旧密钥"); throw CloudError.offline }
@@ -88,6 +176,8 @@ final class CloudSettingsTests: CloudPDFTestCase {
         storage.failWrite = true
         XCTAssertThrowsError(try settings.save(root: "https://other.invalid", model: "new"))
         XCTAssertNil(settings.authorization)
+        XCTAssertEqual(settings.service, original.service)
+        XCTAssertEqual(CloudSettings(storage: storage).service, original.service)
         XCTAssertNil(CloudSettings(storage: storage).authorization)
         await expectFailure(.disabled, from: settings, context: context, grant: original)
         storage.failWrite = false
@@ -111,7 +201,7 @@ final class CloudSettingsTests: CloudPDFTestCase {
         let grant = try settings.enable()
         var revoked = 0
         settings.onRevoke = { revoked += 1 }
-        storage.ignorePreferences = true
+        storage.preferenceWritesRemaining = 0
         XCTAssertThrowsError(try settings.disable()) {
             XCTAssertEqual($0 as? CloudError, .storage)
         }
@@ -120,7 +210,7 @@ final class CloudSettingsTests: CloudPDFTestCase {
         XCTAssertTrue(settings.needsDisableRetry, "重新打开设置仍须提供手动保存入口")
         XCTAssertEqual(revoked, 1)
         await expectFailure(.disabled, from: settings, context: context, grant: grant)
-        storage.ignorePreferences = false
+        storage.preferenceWritesRemaining = nil
         try settings.disable()
         XCTAssertFalse(settings.needsDisableRetry)
         XCTAssertNil(CloudSettings(storage: storage).authorization)
@@ -250,18 +340,25 @@ final class CloudSettingsTests: CloudPDFTestCase {
 
 @MainActor
 private final class IsolatedStorage: CloudStorage {
-    var ignorePreferences = false
+    var preferenceWritesRemaining: Int?
     private var savedPreferences: Data?
     var preferences: Data? {
         get { savedPreferences }
-        set { if !ignorePreferences { savedPreferences = newValue } }
+        set {
+            if let remaining = preferenceWritesRemaining {
+                guard remaining > 0 else { return }
+                preferenceWritesRemaining = remaining - 1
+            }
+            savedPreferences = newValue
+        }
     }
     var secret: Data?
     var failWrite = false
+    var failDelete = false
 
     func readCredential() throws -> Data? { secret }
     func writeCredential(_ data: Data?) throws {
-        if failWrite { throw CloudError.storage }
+        if failWrite || (data == nil && failDelete) { throw CloudError.storage }
         secret = data
     }
 }

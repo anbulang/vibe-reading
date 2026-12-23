@@ -146,7 +146,14 @@ final class CloudSettings {
             try storage.writeCredential(nil)
             updated.credentialID = nil
         }
-        try persist(updated)
+        do {
+            try persist(updated)
+        } catch {
+            // 钥匙串已变更，旧身份立即失效。只换模型时原配对仍有效。
+            if changedAddress || newKey != nil { preferences.credentialID = nil }
+            if newKey != nil { try storage.writeCredential(nil) }
+            throw error
+        }
     }
 
     func deleteKey() throws {
