@@ -37,6 +37,7 @@ struct LibraryView: View {
     @State private var reload = 0
     @State private var importing = false
     @State private var openDirectly = false
+    @State private var showingCloudSettings = false
     @State private var destination: Destination?
     @State private var activity: String?
     @State private var failure: Failure?
@@ -78,9 +79,21 @@ struct LibraryView: View {
                         .accessibilityIdentifier("library.resume")
                 }
             }
+            if selection == nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    actionButton("云端文字辅助", icon: "cloud", compact: compactToolbar) {
+                        searchFocused = false
+                        showingCloudSettings = true
+                    }
+                    .accessibilityIdentifier("library.cloudSettings")
+                }
+            }
         }
         .navigationDestination(item: $destination) { page in
             destinationView(page)
+        }
+        .sheet(isPresented: $showingCloudSettings) {
+            CloudSettingsView(settings: session.cloudSettings)
         }
         .task(id: reload) { await load() }
         .disabled(activity != nil)
