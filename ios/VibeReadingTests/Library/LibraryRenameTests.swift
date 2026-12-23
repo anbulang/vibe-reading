@@ -2,6 +2,17 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryRenameTests: LibraryTestCase {
+    func testInvisibleEdgesDoNotHideNamesakesOrAllowBlankBookTitles() {
+        let a = ShelfBook(id: "aaaaaa", title: "同名", pageCount: 3)
+        let b = ShelfBook(id: "bbbbbb", title: "\u{200D} 同名\u{2060}", pageCount: 3)
+        let c = ShelfBook(id: "cccccc", title: "👩‍💻", pageCount: 3)
+        let d = ShelfBook(id: "dddddd", title: "👩💻", pageCount: 3)
+        XCTAssertEqual(ShelfBook.distinguishingCodes(for: [a, b, c, d]), [a.id: "AAAAAA", b.id: "BBBBBB"])
+        for name in ["\u{2060}", "\u{200D} \u{FE0F}", b.title] { XCTAssertNil(a.newTitle(name)) }
+        XCTAssertEqual(a.newTitle("👩‍💻 ❤️"), "👩‍💻 ❤️")
+        XCTAssertEqual(ShelfBook.displayTitle(" \u{2060}", document: nil, id: a.id), "本地 PDF · AAAAAA")
+    }
+
     func testRenamePreservesPositionOrderAndTitleAcrossReimport() async throws {
         let library = BookLibrary(root: root)
         let original = try sample("原文件", pages: 7)

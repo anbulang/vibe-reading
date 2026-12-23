@@ -8,6 +8,20 @@ final class ChapterDraftTests: XCTestCase {
                     chapters: ChapterIndex.make(pageCount: pages, entries: entries), pageCount: pages)
     }
 
+    func testInvisibleChapterNamesRequireCorrectionWithoutChangingEmoji() throws {
+        var draft = ChapterDraft(book: book())
+        for title in ["\u{2060}", "\u{200D} \u{FE0F}"] {
+            XCTAssertThrowsError(try draft.apply(.update(title: title, firstPage: 1), at: 0))
+            XCTAssertThrowsError(try draft.apply(.split(title: title, firstPage: 2), at: 0))
+            let chapters = ChapterIndex.make(pageCount: 2, entries: [.init(title: title, start: 0)])
+            XCTAssertEqual(chapters.first?.title, "第 1 页")
+            XCTAssertEqual(chapters.first?.needsReview, true)
+        }
+        XCTAssertFalse(draft.hasChanges)
+        try draft.apply(.update(title: " 👩‍💻 ❤️ ", firstPage: 1), at: 0)
+        XCTAssertEqual(draft.chapters.first?.title, "👩‍💻 ❤️")
+    }
+
     func testSplitMoveMergeAndUndo() throws {
         let original = book()
         var draft = ChapterDraft(book: original)

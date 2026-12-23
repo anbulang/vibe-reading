@@ -16,7 +16,8 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
 
     func newTitle(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty, value != title, !value.contains(where: \.isNewline),
+        let key = value.libraryNameKey
+        guard !key.isEmpty, key != title.libraryNameKey, !value.contains(where: \.isNewline),
               !value.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
         return value
     }
@@ -24,7 +25,7 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     /// 同名文件可能连页码也相同。短标识只用于展示，切书和重新排序不会改写原书名。
     static func distinguishingCodes(for books: [ShelfBook]) -> [String: String] {
         var codes: [String: String] = [:]
-        for group in Dictionary(grouping: books, by: \.title).values where group.count > 1 {
+        for group in Dictionary(grouping: books, by: \.title.libraryNameKey).values where group.count > 1 {
             var length = 6
             while length < 64 && Set(group.map { $0.id.prefix(length) }).count < group.count {
                 length += 1
@@ -47,7 +48,7 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     static func displayTitle(_ known: String?, document: PDFDocument?, id: String) -> String {
         let embedded = document?.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
         for value in [known, embedded] {
-            if let title = value?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
+            if let title = value?.trimmingCharacters(in: .whitespacesAndNewlines), !title.libraryNameKey.isEmpty { return title }
         }
         return "本地 PDF · \(id.prefix(6).uppercased())"
     }
@@ -229,8 +230,7 @@ extension BookLibrary {
         var books = [ShelfBook]()
         for book in index.recent ?? [] where Self.validBookID(book.id) {
             if let offset = offsets[book.id] {
-                if books[offset].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   !book.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if books[offset].title.libraryNameKey.isEmpty, !book.title.libraryNameKey.isEmpty {
                     books[offset] = book
                 }
                 continue
@@ -241,7 +241,7 @@ extension BookLibrary {
         for offset in books.indices {
             let id = books[offset].id
             // 书名损坏时只补名字。即使副本也丢失，书目身份、分组和置顶仍有效。
-            if books[offset].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if books[offset].title.libraryNameKey.isEmpty {
                 books[offset].title = legacyBook(id: id, title: index.id == id ? index.title : nil).title
             }
             if books[offset].importedAt == nil && books[offset].importDateUnknown != true {

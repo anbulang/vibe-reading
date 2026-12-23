@@ -51,8 +51,9 @@ enum ChapterIndex {
         return ordered.indices.map { index in
             let entry = ordered[index]
             let end = index + 1 < ordered.count ? ordered[index + 1].start : pageCount
-            return Chapter(title: entry.title.isEmpty ? "第 \(entry.start + 1) 页" : entry.title,
-                           pages: entry.start..<end, needsReview: entry.title.isEmpty || uncertain.contains(entry.start))
+            let missing = entry.title.libraryNameKey.isEmpty
+            return Chapter(title: missing ? "第 \(entry.start + 1) 页" : entry.title,
+                           pages: entry.start..<end, needsReview: missing || uncertain.contains(entry.start))
         }
     }
 }

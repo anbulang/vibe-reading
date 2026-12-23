@@ -106,7 +106,7 @@ struct ChapterDraft {
             let end = index + 1 < entries.count ? entries[index + 1].start : book.pageCount
             guard entry.start >= 0, entry.start < end, end <= book.pageCount else { throw ChapterEditError.invalidPage }
             let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty else { throw ChapterEditError.emptyTitle }
+            guard !title.libraryNameKey.isEmpty else { throw ChapterEditError.emptyTitle }
             return Chapter(title: title, pages: entry.start..<end, needsReview: uncertain[entry.start] == title)
         }
     }

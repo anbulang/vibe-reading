@@ -23,14 +23,7 @@ struct LibraryGroup: Identifiable, Codable, Equatable, Sendable {
     }
 
     private static func nameKey(_ name: String) -> String {
-        // 粘贴时带入的不可见边界不能伪装成系统分类。保留字间连接符和组合表情。
-        let scalars = name.unicodeScalars
-        func visible(_ scalar: Unicode.Scalar) -> Bool {
-            !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
-        }
-        guard let first = scalars.firstIndex(where: visible), let last = scalars.lastIndex(where: visible)
-        else { return "" }
-        return String(scalars[first...last]).folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+        name.libraryNameKey.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
     }
 
     static func checkedName(_ input: String, in groups: [LibraryGroup], except id: UUID? = nil) throws -> String {
