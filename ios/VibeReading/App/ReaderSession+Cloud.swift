@@ -155,7 +155,10 @@ extension ReaderSession {
                                                        selectionOnly: prompt.selectionOnly)
                 let answer = try await cloudSettings.send(context: context, question: request.question,
                                                           history: history, authorization: grant) { [weak self] in
-                    await self?.canTransmit(request, prompt: prompt, original: book, origin: origin) == true
+                    guard let self else { return false }
+                    return await self.conversationRequests.validateBeforeSend {
+                        await self.matchesSource(request, prompt: prompt, original: book, origin: origin)
+                    }
                 }
                 return .answer(answer)
             } catch RetrievalError.selectionTooLong { return .failure(.selectionTooLong) }
@@ -167,22 +170,19 @@ extension ReaderSession {
     }
 
     /// 发出前核对当时选中位置与获准使用的位置。只有明确确认旧选段时二者才会不同。
-    private func canTransmit(_ request: ExplanationRequest, prompt: CloudConfirmation,
-                             original: Book, origin: CloudOrigin) async -> Bool {
-        await conversationRequests.waitForTransition()
-        guard !Task.isCancelled, !chapterSaving else { return false }
+    private func matchesSource(_ request: ExplanationRequest, prompt: CloudConfirmation,
+                               original: Book, origin: CloudOrigin) async -> Bool {
         let latest: Book
         let card: ReadingCard?
         if let book, book.id == request.bookID {
-            guard !readOnly else { return false }
+            guard !readOnly, !chapterSaving else { return false }
             latest = book
             card = record.cards[request.cardID]
         } else {
-            guard let saved = try? await store.loadRecord(request.bookID),
+            guard let saved = try? await lookup.storedCard(store, request),
                   let title = try? await library.knownTitle(for: request.bookID), title == original.title else { return false }
             latest = await library.restoringChapters(in: original)
-            guard !busy, self.book?.id != request.bookID else { return false }
-            card = saved.cards[request.cardID]
+            card = saved
         }
         return latest.title == prompt.bookTitle && card?.source.text == prompt.selected &&
             CloudSource(book: latest, anchor: prompt.source.anchor) == prompt.source &&

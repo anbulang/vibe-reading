@@ -3,6 +3,9 @@ import Foundation
 /// 保持检索和网络在同一可取消任务里。PDFKit 的同步工作在并发执行器执行。
 struct CloudLookup: Sendable {
     let retrieve: @Sendable (Book, TextAnchor, String?, Bool) throws -> ChapterContext
+    var storedCard: @Sendable (ReaderStore, ExplanationRequest) async throws -> ReadingCard? = { store, request in
+        try await store.loadRecord(request.bookID)?.cards[request.cardID]
+    }
 
     init(retrieve: @escaping @Sendable (Book, TextAnchor, String?, Bool) throws -> ChapterContext = ChapterRetrieval.context) {
         self.retrieve = retrieve
@@ -32,6 +35,7 @@ final class ConversationRequests {
     private var active: [UUID: Work] = [:]
     private var held: [UUID: ConversationReply] = [:]
     private var changingBook = false
+    private var transitionID = UUID()
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var writer: Task<Void, Never>?
 
@@ -66,7 +70,10 @@ final class ConversationRequests {
         return requests
     }
 
-    func beginTransition() { changingBook = true }
+    func beginTransition() {
+        transitionID = UUID()
+        changingBook = true
+    }
 
     func holdIfNeeded(_ reply: ConversationReply) -> Bool {
         guard changingBook else { return false }
@@ -83,10 +90,18 @@ final class ConversationRequests {
         return replies
     }
 
-    func waitForTransition() async {
-        while changingBook && !Task.isCancelled {
-            await withCheckedContinuation { waiting.append($0) }
+    /// 读存档的等待期间可能切回原书，甚至改选后又离开。只重做本地核验，传输始终在循环外。
+    func validateBeforeSend(_ validate: @MainActor () async -> Bool) async -> Bool {
+        while !Task.isCancelled {
+            if changingBook {
+                await withCheckedContinuation { waiting.append($0) }
+                continue
+            }
+            let before = transitionID
+            let valid = await validate()
+            if transitionID == before { return valid && !Task.isCancelled }
         }
+        return false
     }
 
     /// 新的切书和删书会先等之前的离书写入结束，避免在一次读取后又写回过期记录。

@@ -527,3 +527,129 @@ extension CloudSessionTests {
         await reader.flush()
     }
 }
+
+private extension BookLibrary {
+    /// 只在测试中占住书库队列，让真实 saveChapters 已进入等待却还没提交。
+    func pauseChapterWrite(started: XCTestExpectation, release: DispatchSemaphore) {
+        started.fulfill()
+        XCTAssertEqual(release.wait(timeout: .now() + 10), .success)
+    }
+}
+
+@MainActor
+private final class StoredCardGate {
+    private let release = AsyncStream<Void>.makeStream()
+    private(set) var loaded = false
+
+    func pause() async {
+        loaded = true
+        for await _ in release.stream { break }
+    }
+
+    func resume() { release.continuation.finish() }
+}
+
+extension CloudSessionTests {
+    /// A 已完成 PDF 检索，等 B 切入后再交付。离书核验时，读到 A 的真实存档后再暂停一次。
+    private func pausedLookup() async throws -> (ReaderSession, Book, UUID, DispatchSemaphore, StoredCardGate) {
+        let retrieved = expectation(description: "A 检索完成")
+        let release = DispatchSemaphore(value: 0)
+        let gate = StoredCardGate()
+        var lookup = CloudLookup { book, anchor, question, related in
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: question, includeRelated: related)
+            retrieved.fulfill()
+            guard release.wait(timeout: .now() + 10) == .success else { throw CancellationError() }
+            return context
+        }
+        let read = lookup.storedCard
+        lookup.storedCard = { store, request in
+            let current = try await read(store, request)
+            await gate.pause()
+            return current
+        }
+        let (reader, sample, id, _) = try await session(lookup: lookup)
+        reader.openExplanation(cardID: id)
+        await fulfillment(of: [retrieved], timeout: 3)
+        let other = try makeBook(lines: ["另一册的文字"])
+        try await reader.open(.file(other.url))
+        XCTAssertEqual(reader.book?.id, other.id)
+        return (reader, sample, id, release, gate)
+    }
+
+    func testSavingChaptersInBookBDoesNotInterruptBookALookup() async throws {
+        let (reader, original, id, release, gate) = try await pausedLookup()
+        let libraryGate = DispatchSemaphore(value: 0)
+        defer { release.signal(); libraryGate.signal(); gate.resume() }
+        let blocked = expectation(description: "阻塞 B 目录写入")
+        let holder = Task { await reader.library.pauseChapterWrite(started: blocked, release: libraryGate) }
+        await fulfillment(of: [blocked], timeout: 3)
+        var draft = ChapterDraft(book: try XCTUnwrap(reader.book))
+        try draft.apply(.update(title: "另一册的修订", firstPage: 1), at: 0)
+        let editing = Task { try await reader.saveChapters(draft) }
+        try await eventually { reader.chapterSaving }
+        release.signal()
+        try await eventually { gate.loaded || reader.conversationRequests.activeRequests.isEmpty }
+        XCTAssertTrue(reader.chapterSaving)
+        XCTAssertTrue(gate.loaded, "B 的分章不能阻止 A 的离书核验")
+        libraryGate.signal()
+        await holder.value
+        try await editing.value
+        gate.resume()
+        try await eventually { !self.wire.bodies.isEmpty || reader.conversationRequests.activeRequests.isEmpty }
+        XCTAssertEqual(wire.bodies.count, 1)
+        if !wire.bodies.isEmpty {
+            XCTAssertFalse(wire.bodies[0].contains("另一册"))
+            try wire.answer(0, "原书说明")
+        }
+        try await eventually { reader.conversationRequests.activeRequests.isEmpty }
+        XCTAssertTrue(reader.record.cards.items.isEmpty)
+        try await reader.open(.shelf(original.id))
+        XCTAssertEqual(reader.record.cards[id]?.conversation.messages.map(\.text), ["原书说明"])
+        XCTAssertNil(reader.record.cards[id]?.conversation.cloudFailure)
+        XCTAssertEqual(wire.bodies.count, 1)
+    }
+
+    func testReturningToBookADuringStoredCardReadChecksReopenedCardAndSendsExactlyOnce() async throws {
+        let (reader, original, id, release, gate) = try await pausedLookup()
+        defer { release.signal(); gate.resume() }
+        release.signal()
+        try await eventually { gate.loaded }
+        try await reader.open(.shelf(original.id))
+        XCTAssertNotNil(reader.record.cards[id]?.conversation.pendingID)
+        reader.openExplanation(cardID: id)
+        reader.setDraft("回到 A 后的新草稿", cardID: id)
+        gate.resume()
+        try await eventually { !self.wire.bodies.isEmpty || reader.conversationRequests.activeRequests.isEmpty }
+        XCTAssertEqual(wire.bodies.count, 1)
+        if !wire.bodies.isEmpty {
+            XCTAssertFalse(wire.bodies[0].contains("新草稿"))
+            try wire.answer(0, "原卡说明")
+        }
+        try await waitForReply(reader, id)
+        XCTAssertEqual(reader.record.cards[id]?.conversation.messages.map(\.text), ["原卡说明"])
+        XCTAssertEqual(reader.record.cards[id]?.conversation.draft, "回到 A 后的新草稿")
+        XCTAssertNil(reader.record.cards[id]?.conversation.cloudFailure)
+        XCTAssertEqual(wire.bodies.count, 1)
+        await reader.flush()
+    }
+
+    func testSelectionEditedDuringStoredCardReadCannotUseOriginalAuthorization() async throws {
+        let (reader, original, id, release, gate) = try await pausedLookup()
+        defer { release.signal(); gate.resume() }
+        release.signal()
+        try await eventually { gate.loaded }
+        try await reader.open(.shelf(original.id))
+        XCTAssertTrue(reader.adjustHighlight(id, to: try text("暖风机", in: original)))
+        let other = try makeBook(lines: ["又一次离开原书"])
+        try await reader.open(.file(other.url))
+        gate.resume()
+        try await eventually { !self.wire.bodies.isEmpty || reader.conversationRequests.activeRequests.isEmpty }
+        XCTAssertTrue(wire.bodies.isEmpty, "即使最终又离开 A，也不能使用切换前读出的等候记录")
+        if !wire.bodies.isEmpty { try wire.fail(0) }
+        try await reader.open(.shelf(original.id))
+        try await waitForReply(reader, id)
+        XCTAssertEqual(reader.record.cards[id]?.conversation.cloudFailure, .sourceChanged)
+        XCTAssertEqual(reader.record.cards[id]?.source.text?.quote, "暖风机")
+        await reader.flush()
+    }
+}

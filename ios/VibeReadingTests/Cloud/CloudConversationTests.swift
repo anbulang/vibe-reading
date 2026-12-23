@@ -352,3 +352,57 @@ extension CloudConversationTests {
         XCTAssertTrue(chat.needsDraftConfirmation(for: target))
     }
 }
+
+extension CloudConversationTests {
+    func testOffBookCheckReloadsOnlyTheRequestedCardOnEveryRead() async throws {
+        var (record, replies) = try storedPair()
+        let request = replies[0].request
+        let store = ReaderStore(root: folder)
+        _ = try await store.saveRecord(record, for: request.bookID)
+        let lookup = CloudLookup()
+        let first = try await lookup.storedCard(store, request)
+        XCTAssertEqual(first?.id, request.cardID)
+        XCTAssertEqual(first?.conversation.pendingID, request.requestID)
+        record.cards.remove(request.cardID)
+        record.revision += 1
+        _ = try await store.saveRecord(record, for: request.bookID)
+        let deleted = try await lookup.storedCard(store, request)
+        XCTAssertNil(deleted)
+    }
+}
+
+extension CloudConversationTests {
+    func testValidationRechecksAcrossACompletedRoundTripInsteadOfAcceptingStaleApproval() async {
+        let requests = ConversationRequests()
+        var reads = 0
+        let accepted = await requests.validateBeforeSend {
+            reads += 1
+            guard reads == 1 else { return false }
+            requests.beginTransition()
+            _ = requests.endTransition()
+            requests.beginTransition()
+            _ = requests.endTransition()
+            return true
+        }
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testCancellingDuringValidationCannotApproveAnOldRead() async {
+        let requests = ConversationRequests()
+        let reading = expectation(description: "等待存档")
+        let gate = AsyncStream<Void>.makeStream()
+        let authorization = Task {
+            await requests.validateBeforeSend {
+                reading.fulfill()
+                for await _ in gate.stream { break }
+                return true
+            }
+        }
+        await fulfillment(of: [reading], timeout: 3)
+        authorization.cancel()
+        gate.continuation.finish()
+        let accepted = await authorization.value
+        XCTAssertFalse(accepted)
+    }
+}
