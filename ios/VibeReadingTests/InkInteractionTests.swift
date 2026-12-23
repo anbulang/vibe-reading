@@ -337,6 +337,60 @@ final class InkInteractionTests: XCTestCase {
         }
     }
 
+    func testReturningToSelectionReleasesCanvasFocusBeforeViewUpdate() async throws {
+        // 手指接触正文后，第一响应者可能是画布的子视图。
+        final class ContactView: UIView {
+            override var canBecomeFirstResponder: Bool { true }
+        }
+        let (reader, window, key) = try await openReader()
+        let previous = window.windowScene?.keyWindow
+        defer {
+            reader.stop()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        window.makeKeyAndVisible()
+        let layer = try await canvas(reader, at: key)
+        let contact = ContactView(frame: layer.canvas.bounds)
+        layer.canvas.addSubview(contact)
+        for responder: UIView in [contact, layer.canvas] {
+            reader.session.tools.choose(.pencil)
+            XCTAssertTrue(layer.isUserInteractionEnabled)
+            XCTAssertTrue(layer.canvas.isDrawingEnabled)
+            reader.refreshTools()
+            XCTAssertTrue(responder.becomeFirstResponder())
+            reader.session.tools.choose(.pen)
+            XCTAssertTrue(responder.isFirstResponder)
+            XCTAssertTrue(layer.isUserInteractionEnabled)
+
+            reader.session.tools.choose(.select)
+            // 等 SwiftUI 刷新时再禁用，可能让响应链重入。
+            XCTAssertFalse(layer.isUserInteractionEnabled)
+            XCTAssertFalse(contact.isFirstResponder)
+            XCTAssertFalse(layer.canvas.isFirstResponder)
+            reader.refreshTools()
+            XCTAssertFalse(layer.canvas.isDrawingEnabled)
+        }
+    }
+
+    func testReturningToSelectionKeepsFocusOutsidePDF() async throws {
+        let (reader, window, _) = try await openReader()
+        let previous = window.windowScene?.keyWindow
+        defer {
+            reader.stop()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        window.makeKeyAndVisible()
+        let draft = UITextField(frame: CGRect(x: 0, y: 0, width: 160, height: 44))
+        reader.view.addSubview(draft)
+        XCTAssertTrue(draft.becomeFirstResponder())
+
+        reader.session.tools.choose(.select)
+        reader.refreshTools()
+        XCTAssertTrue(draft.isFirstResponder)
+    }
+
     func testWritingCancelsPendingSelectionAndOnlyAcceptsPencilAcrossTools() async throws {
         let (reader, window, key) = try await openReader()
         defer { reader.stop(); window.isHidden = true }
