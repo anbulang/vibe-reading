@@ -414,6 +414,7 @@ final class InkInteractionTests: XCTestCase {
             XCTAssertTrue(draft.isFirstResponder, "切换模式时不能结束正文外的编辑")
 
             reader.refreshTools()
+            XCTAssertFalse(layer.isUserInteractionEnabled)
             XCTAssertFalse(layer.canvas.isDrawingEnabled)
             XCTAssertTrue(draft.isFirstResponder, "刷新阅读工具后仍应保留输入焦点")
         }
