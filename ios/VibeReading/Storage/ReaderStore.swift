@@ -73,6 +73,17 @@ actor ReaderStore {
         try AtomicFiles.read(recordURL(bookID), in: root).map { try decodeRecord($0, for: bookID) }
     }
 
+    func loadForOpening(_ bookID: String) throws -> (record: ReaderRecord, highestPageIndex: Int?) {
+        let record = try loadRecord(bookID) ?? ReaderRecord()
+        // 解码已排除负页码。只需在书库拿到 PDF 实际页数后核对所有来源页的上界。
+        var highest = record.position?.pageIndex ?? 0
+        for card in record.cards.items {
+            highest = max(highest, card.source.page.index)
+            for copy in card.attachments { highest = max(highest, copy.page.index) }
+        }
+        return (record, highest)
+    }
+
     func loadInk(_ key: PageKey) throws -> InkPage? {
         try AtomicFiles.read(inkURL(key), in: root).map(decodePage)
     }

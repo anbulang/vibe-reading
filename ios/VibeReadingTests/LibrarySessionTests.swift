@@ -5,6 +5,29 @@ import XCTest
 @MainActor
 final class LibrarySessionTests: XCTestCase {
     func testOutOfRangeRecordBlocksShelfAndReimportUntilChoiceAndRemainsReadOnlyOnRestart() async throws {
+        try await verifyReadOnlyRecovery { record, book in
+            record.position = .init(pageIndex: book.pageCount, pagePoint: .zero, fitRatio: 1)
+        }
+    }
+
+    func testOutOfRangeCardWithValidProgressStaysReadOnlyOnRestart() async throws {
+        try await verifyReadOnlyRecovery { record, book in
+            _ = record.cards.upsert(CardSample.anchor(page: book.pageCount, book: book.id), action: .mark(.yellow))
+        }
+    }
+
+    func testOutOfRangeCopyWithValidCardStaysReadOnlyOnRestart() async throws {
+        try await verifyReadOnlyRecovery { record, book in
+            let id = record.cards.upsert(CardSample.anchor(page: 0, book: book.id), action: .mark(.blue))
+            let ink = DrawingSample.make(1)
+            record.cards.update(id) {
+                $0.attachments = [.init(page: .init(bookID: book.id, index: .max), region: ink.geometry.crop,
+                                        geometry: ink.geometry, drawingData: ink.drawingData)]
+            }
+        }
+    }
+
+    private func verifyReadOnlyRecovery(damage: (inout ReaderRecord, Book) -> Void) async throws {
         let session = ReaderSession(root: root)
         let source = try file("甲", pages: 8)
         try await session.open(.file(source))
@@ -14,7 +37,8 @@ final class LibrarySessionTests: XCTestCase {
         let recordURL = a.url.deletingLastPathComponent().appending(path: "reader.json")
         var damaged = ReaderRecord()
         damaged.revision = 5
-        damaged.position = .init(pageIndex: 8, pagePoint: .zero, fitRatio: 1)
+        damaged.position = .init(pageIndex: 1, pagePoint: .zero, fitRatio: 1)
+        damage(&damaged, a)
         let bytes = try JSONEncoder().encode(damaged)
         try bytes.write(to: recordURL, options: .atomic)
         let marker = root.appending(path: "current.json")
@@ -29,11 +53,13 @@ final class LibrarySessionTests: XCTestCase {
         XCTAssertTrue(session.readOnly)
         XCTAssertEqual(session.book?.id, a.id)
         XCTAssertEqual(session.page, 0)
+        XCTAssertTrue(session.record.cards.items.isEmpty)
         await session.flush()
         let restart = ReaderSession(root: root)
         await restart.restore()
         XCTAssertEqual(restart.book?.id, a.id)
         XCTAssertTrue(restart.readOnly)
+        XCTAssertTrue(restart.record.cards.items.isEmpty)
         await restart.flush()
         XCTAssertEqual(try Data(contentsOf: recordURL), bytes)
     }

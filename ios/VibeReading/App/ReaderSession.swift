@@ -278,10 +278,7 @@ final class ReaderSession {
     }
 
     private var loadRecord: BookRecord<ReaderRecord>.Loader {
-        { [store] id in
-            let record = try await store.loadRecord(id) ?? ReaderRecord()
-            return (record, record.position?.pageIndex)
-        }
+        { [store] id in try await store.loadForOpening(id) }
     }
 
     func open(_ choice: BookChoice, allowReadOnly: Bool = false) async throws {

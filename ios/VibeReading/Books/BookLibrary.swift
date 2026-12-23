@@ -9,8 +9,8 @@ enum BookChoice: Sendable {
 
 // 异步读取完成后再核实 PDF 副本和实际页数，核对至更新当前书之间不再跨队列等待。
 struct BookRecord<Value: Sendable>: Sendable {
-    typealias Loader = @Sendable (String) async throws -> (record: Value, pageIndex: Int?)
-    private let saved: (record: Value, pageIndex: Int?)?
+    typealias Loader = @Sendable (String) async throws -> (record: Value, highestPageIndex: Int?)
+    private let saved: (record: Value, highestPageIndex: Int?)?
 
     init(for id: String, load: Loader) async throws {
         do { saved = try await load(id) }
@@ -20,7 +20,7 @@ struct BookRecord<Value: Sendable>: Sendable {
     }
 
     func checked(for book: Book, allowReadOnly: Bool) throws -> Value? {
-        guard let saved, (0..<book.pageCount).contains(saved.pageIndex ?? 0) else {
+        guard let saved, (0..<book.pageCount).contains(saved.highestPageIndex ?? 0) else {
             guard allowReadOnly else { throw LibraryError.damagedRecord }
             return nil
         }
