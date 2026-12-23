@@ -49,6 +49,10 @@ private struct FirstSaveTips {
 final class ReaderSession {
     let library: BookLibrary
     let explanation: any ExplanationProviding
+    let cloudSettings: CloudSettings
+    let lookup: CloudLookup
+    let conversationRequests = ConversationRequests()
+    var cloudConfirmation: CloudConfirmation?
     let store: ReaderStore
     let ink: InkSession
     let removals = CardRemovalHistory()
@@ -159,7 +163,9 @@ final class ReaderSession {
             changed(immediate: true)
         case .explain:
             // 直接滑到「解释」时同样标记，但不覆盖原有颜色。
-            if record.cards[id]?.displayHighlight == nil { record.cards.update(id) { $0.mark(.yellow) } }
+            if record.cards[id]?.displayHighlight == nil, record.cards[id]?.highlightPreference != .removed {
+                record.cards.update(id) { $0.mark(.yellow) }
+            }
             openExplanation(cardID: id)
         }
         return id
@@ -191,7 +197,13 @@ final class ReaderSession {
             (tools.activity == .idle || tools.activity == .editing)
     }
     var toast: String?
-    var busy = false
+    var busy = false {
+        didSet {
+            guard oldValue != busy else { return }
+            if busy { conversationRequests.beginTransition() }
+            else { for reply in conversationRequests.endTransition() { deliver(reply) } }
+        }
+    }
     var readOnly = false
     var pendingReadOnlyImport: URL?
     var message: String?
@@ -215,13 +227,24 @@ final class ReaderSession {
     @ObservationIgnored private var saveTips: FirstSaveTips
 
     init(root: URL = BookLibrary.defaultRoot, tipDefaults: UserDefaults? = nil,
+         cloudSettings: CloudSettings? = nil, lookup: CloudLookup = .init(),
          writer: @escaping ReaderStore.Write = AtomicFiles.write,
          explanation: any ExplanationProviding = LocalExplanation()) {
         saveTips = FirstSaveTips(defaults: tipDefaults ?? (root == BookLibrary.defaultRoot ? .standard : nil))
         self.explanation = explanation
+        self.lookup = lookup
+        if let cloudSettings { self.cloudSettings = cloudSettings }
+        else if root == BookLibrary.defaultRoot { self.cloudSettings = .live() }
+        else {
+            // 注入目录的测试与 DEBUG 样书不读取设备配置，沿用本地解释。
+            let local = CloudSettings()
+            try? local.disable()
+            self.cloudSettings = local
+        }
         library = BookLibrary(root: root)
         store = ReaderStore(root: root, write: writer)
         ink = InkSession(store:store)
+        self.cloudSettings.onRevoke = { [weak self] in self?.revokeCloudRequests() }
         ink.writeProgress = { [weak self] writing in
             self?.inkSaving = writing
             if !writing { self?.showFirstSaveTip() }
@@ -342,6 +365,7 @@ final class ReaderSession {
             await recordWriter?.value
         } else {
             await ink.flush()
+            await conversationRequests.flush()
         }
         try ink.beginRemoval(of: ids, closingReader: current)
         var deleted = false
@@ -350,6 +374,7 @@ final class ReaderSession {
         guard try await !store.hasPending(for: ids) else { throw LibraryError.unsaved }
         let result = try await library.delete(confirmed)
         deleted = true
+        conversationRequests.invalidate { ids.contains($0.bookID) }
         for id in ids { controller?.overlays.discardOverlays(for: id) }
         if current {
             controller?.selection.cancel()
@@ -384,8 +409,9 @@ final class ReaderSession {
         panelMarkY = nil
         focus(on: nil)
         activeCardID = nil
+        cloudConfirmation = nil
         record = incoming
-        record.cards.recoverInterruptedRequests()
+        record.cards.recoverInterruptedRequests(retaining: conversationRequests.activeRequests)
         tools = ToolState()
         tools.color = incoming.color
         tools.lastInk = incoming.inkTool
@@ -484,6 +510,7 @@ final class ReaderSession {
         enqueueRecord()
         await recordWriter?.value
         await ink.flush()
+        await conversationRequests.flush()
         if await store.hasPending { saveFailed = true }
     }
 

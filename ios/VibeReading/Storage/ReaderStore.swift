@@ -13,18 +13,20 @@ actor ReaderStore {
     private let root: URL
     private let write: Write
     private var pending: [URL: Pending] = [:]
+    // 旧书还有失败的快照时，只排队这次结果。重试先恢复快照，再合并仍有效的等待。
+    private var pendingReplies: [UUID: ConversationReply] = [:]
     // 版本冲突不能靠重写旧快照恢复。只隔离本次会话的冲突文件，其他文件仍可正常保存。
     private var conflicts: Set<URL> = []
     // 未通过校验或编码的快照没有可重试的字节。直到同一文件收到有效快照，都不能报告已保存或允许删除。
     private var rejected: Set<URL> = []
-    var hasPending: Bool { !pending.isEmpty || !conflicts.isEmpty || !rejected.isEmpty }
+    var hasPending: Bool { !pending.isEmpty || !pendingReplies.isEmpty || !conflicts.isEmpty || !rejected.isEmpty }
 
     func hasPending(for bookID: String) throws -> Bool {
         let directory = try AtomicFiles.folder(bookID, root: root).pathComponents
         // 冲突文件已退出自动重试队列，但对应的书仍有未写入的记录或笔迹。
         func belongsToBook(_ url: URL) -> Bool { url.pathComponents.starts(with: directory) }
         return pending.keys.contains(where: belongsToBook) || conflicts.contains(where: belongsToBook)
-            || rejected.contains(where: belongsToBook)
+            || rejected.contains(where: belongsToBook) || pendingReplies.values.contains { $0.request.bookID == bookID }
     }
 
     func hasPending(for bookIDs: Set<String>) throws -> Bool {
@@ -108,6 +110,20 @@ actor ReaderStore {
         }
     }
 
+    /// 只由已经离开的书调用。读最新存档、匹配请求和落盘共用同一个 actor，不以发起时的快照写回。
+    func mergeReply(_ reply: ConversationReply) throws {
+        let request = reply.request
+        let file = try recordURL(request.bookID)
+        pendingReplies[request.requestID] = reply
+        guard !conflicts.contains(file) else { throw VersionConflict() }
+        guard pending[file] == nil, !rejected.contains(file) else { throw LibraryError.unsaved }
+        if var latest = try loadRecord(request.bookID), latest.cards.receive(reply) {
+            latest.revision += 1
+            guard try saveRecord(latest, for: request.bookID) else { throw VersionConflict() }
+        }
+        pendingReplies[request.requestID] = nil
+    }
+
     // 预览由用户决定重试或取消。一次失败的预览不能留在普通记录的自动重试队列里。
     func commitPreview(_ candidate: ReaderRecord, for bookID: String) throws {
         let file = try recordURL(bookID)
@@ -178,6 +194,7 @@ actor ReaderStore {
 
     func retryPending() throws {
         for file in Array(pending.keys) { try replacePending(at: file) }
+        for reply in Array(pendingReplies.values) { try mergeReply(reply) }
         if !conflicts.isEmpty { throw VersionConflict() }
     }
 }

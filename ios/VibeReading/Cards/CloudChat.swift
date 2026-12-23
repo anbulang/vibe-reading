@@ -68,7 +68,7 @@ enum CloudChat {
     private static let initialQuestion = "请解释选段。"
 
     /// 只拦截整条都是提示的内容，正常解答中可以说明哪些细节仍无法核实。
-    private static func hasExplanation(_ text: String) -> Bool {
+    static func hasExplanation(_ text: String) -> Bool {
         // 先去掉方括号引用再忽略标点，避免把 [1] 内的数字误当正文。保留原回答和正文中的数值。
         let body = text.replacing(/[\[【［]\s*\d+(?:\s*[,，、-]\s*\d+)*\s*[\]】］]/, with: "")
         let words = body.filter { $0.isLetter || $0.isNumber }

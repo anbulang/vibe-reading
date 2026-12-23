@@ -199,11 +199,14 @@ final class CloudSettings {
 
     /// 捕获授权后可在后台检索。回到主线程真正发出请求时重新核对授权、服务和钥匙串。
     func send(context: ChapterContext, question: String?, history: [CloudTurn],
-              authorization grant: CloudAuthorization) async throws -> CloudAnswer {
+              authorization grant: CloudAuthorization,
+              beforeSend: @escaping @MainActor @Sendable () async -> Bool = { true }) async throws -> CloudAnswer {
         try Task.checkCancellation()
         guard authorization == grant else { throw CloudError.disabled }
         let id = UUID()
         let task = Task {
+            try Task.checkCancellation()
+            guard await beforeSend() else { throw CloudError.invalidInput }
             try Task.checkCancellation()
             guard authorization == grant, let data = storage.preferences,
                   (try? JSONDecoder().decode(Preferences.self, from: data)) == preferences

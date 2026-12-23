@@ -64,7 +64,7 @@ struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
     enum HighlightPreference: String, Codable, Sendable { case manual, removed }
     var highlightPreference: HighlightPreference?
     var hasExplanation: Bool {
-        chat?.messages.contains { $0.role == .assistant && LocalExplanation.providesContent($0.text) } == true
+        chat?.messages.contains(where: \.isExplanation) == true
     }
     var displayHighlight: HighlightColor? {
         guard highlightPreference != .removed else { return nil }
@@ -113,10 +113,13 @@ struct ChapterCards: Codable, Equatable, Sendable {
         edit(&items[index])
     }
 
-    mutating func recoverInterruptedRequests() {
-        for index in items.indices where items[index].conversation.pendingID != nil {
-            items[index].conversation.pendingID = nil
-            items[index].conversation.failed = true
+    mutating func recoverInterruptedRequests(retaining active: [ExplanationRequest] = []) {
+        for index in items.indices {
+            let card = items[index]
+            guard let id = card.conversation.pendingID, !active.contains(where: {
+                $0.bookID == card.source.page.bookID && $0.cardID == card.id && $0.requestID == id
+            }) else { continue }
+            items[index].conversation.interrupt()
         }
     }
 

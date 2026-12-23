@@ -23,7 +23,8 @@ enum ChapterRetrieval {
     }
 
     /// 在非 UI 线程调用，PDFDocument 和所有 PDFPage 只在本次检索中使用。
-    static func context(book: Book, anchor: TextAnchor, question: String?) throws -> ChapterContext {
+    static func context(book: Book, anchor: TextAnchor, question: String?,
+                        includeRelated: Bool = true) throws -> ChapterContext {
         try Task.checkCancellation()
         guard anchor.quote.count <= 3000 else { throw RetrievalError.selectionTooLong }
         let pageIndex = anchor.page.index
@@ -42,7 +43,7 @@ enum ChapterRetrieval {
             ? metadata(attributes?[PDFDocumentAttribute.titleAttribute] as? String) : metadata(book.title)
         let chapter = verifiedChapter(in: book, containing: pageIndex)
         var sources = [anchor]
-        if let chapter, zip(anchor.ranges, anchor.ranges.dropFirst()).allSatisfy({ NSMaxRange($0) == $1.location }) {
+        if includeRelated, let chapter, zip(anchor.ranges, anchor.ranges.dropFirst()).allSatisfy({ NSMaxRange($0) == $1.location }) {
             let headings = Set([title, author, metadata(chapter.title)].compactMap {
                 $0?.trimmingCharacters(in: headingMargins)
             })
