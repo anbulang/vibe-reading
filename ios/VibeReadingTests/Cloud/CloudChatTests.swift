@@ -129,19 +129,34 @@ final class CloudChatTests: CloudPDFTestCase {
         }
     }
 
-    func testRenamingABookCannotMakeItsPrintedOriginalTitleCountAsUnsentBody() throws {
+    func testRenamingABookCannotMakeItsPrintedOriginalTitleCountAsUnsentBody() async throws {
         let body = "连接需要三次握手。"
-        for heading in ["网络基础", "《网络基础》"] {
-            var book = try makeBook(lines: [heading + "\n" + body], pdfTitle: "网络基础")
-            let anchor = try text("握手", in: book)
-            for title in ["网络基础", "网络手册"] {
-                book.title = title
-                let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
-                XCTAssertEqual(context.sources, [anchor], title)
-                let material = try encodedMaterial(context)
-                XCTAssertEqual(material["title"] as? String, title)
-                let sources = try XCTUnwrap(material["sources"] as? [[String: Any]])
-                XCTAssertEqual(sources.compactMap { $0["text"] as? String }, ["握手"], title)
+        for pdfTitle in [nil, "网络基础", "编辑部存档"] as [String?] {
+            for heading in ["网络基础", "《网络基础》"] {
+                let sample = try makeBook(lines: [heading + "\n" + body], pdfTitle: pdfTitle)
+                let source = folder.appending(path: "网络基础.pdf")
+                try FileManager.default.copyItem(at: sample.url, to: source)
+                defer { try? FileManager.default.removeItem(at: source) }
+                let root = folder.appending(path: UUID().uuidString)
+                let library = BookLibrary(root: root)
+                let imported = try await library.importPDF(from: source)
+                var draft = ChapterDraft(book: imported)
+                try draft.apply(.update(title: "连接", firstPage: 1), at: 0)
+                let before = try await library.saveChapters(draft, for: imported)
+                let anchor = try text("握手", in: before)
+                let shelf = try await library.shelf()
+                _ = try await library.rename(XCTUnwrap(shelf.first), to: "网络手册")
+                let reopened = try await BookLibrary(root: root).open(id: imported.id)
+                for (book, title) in [(before, "网络基础"), (reopened, "网络手册")] {
+                    let label = "\(heading) → \(title), PDF \(pdfTitle ?? "nil")"
+                    let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+                    XCTAssertEqual(context.sources, [anchor], label)
+                    let material = try encodedMaterial(context)
+                    XCTAssertEqual(material["title"] as? String, title, label)
+                    XCTAssertEqual(material["chapter"] as? String, "连接", label)
+                    let sources = try XCTUnwrap(material["sources"] as? [[String: Any]])
+                    XCTAssertEqual(sources.compactMap { $0["text"] as? String }, ["握手"], label)
+                }
             }
         }
     }

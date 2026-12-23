@@ -204,7 +204,18 @@ enum ChapterRetrieval {
         for range in anchor.ranges { include(anchor.page.index, range) }
         for item in chosen { include(item.page, item.range) }
         let excerpts = ([anchor.quote] + chosen.map(\.text)).map(matchingText)
+        var atChapterStart = true
         for item in passages where appearances[item.repetitionKey] == 1 {
+            // 书名可能来自导入文件名，改名后 PDF 元数据未必能识别它。章首扣除页码后
+            // 独立、未结句的短行可能只是印刷书名，不能单凭它认定还有正文未发。
+            if atChapterStart {
+                let lines = item.text.split(whereSeparator: \.isNewline).filter {
+                    !resemblesPageLabel($0.trimmingCharacters(in: headingMargins))
+                }
+                guard let first = lines.first else { continue }
+                atChapterStart = false
+                if lines.count == 1, first.count <= 80, let last = first.last, !"。！？.!?".contains(last) { continue }
+            }
             // 改名后，独立印刷的原题不能证明还有正文未发送。同名正文仍可正常参与检索。
             if let originalTitle, matchingText(item.text.trimmingCharacters(in: headingMargins)) == originalTitle { continue }
             let offsets = item.range.location..<NSMaxRange(item.range)

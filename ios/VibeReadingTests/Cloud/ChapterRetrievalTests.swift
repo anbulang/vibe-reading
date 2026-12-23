@@ -263,6 +263,32 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         XCTAssertEqual(result.sources.map(\.quote), ["阈值", body])
     }
 
+    func testUnidentifiedPrintedTitleNearChapterAndPageLabelsCannotCompleteAShortChapter() throws {
+        let body = "连接需要三次握手。"
+        for (pages, step) in [
+            (["控制\n7\n《网络基础》\n" + body], 40),
+            (["网络基础\n控制\n" + body + "\n第 1 页"], 17),
+            (["网络基础\n" + body], 17),
+            (["控制\n7\n网络基础", body], 17),
+            (["第 1 页\n网络基础", "控制\n" + body], 17)
+        ] {
+            let book = try makeBook(lines: pages, lineStep: step)
+            let anchor = try text("握手", in: book, page: pages.count - 1)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: "为什么是三次？")
+            XCTAssertEqual(context.sources, [anchor], pages.description)
+        }
+    }
+
+    func testUnsentProseStillAllowsTheSelectedParagraphOnAnotherPage() throws {
+        let body = "连接需要三次握手。"
+        for first in ["先核对地址。", "网络基础\n先核对地址。", "先核对\n地址和端口"] {
+            let book = try makeBook(lines: [first, body], lineStep: 17)
+            let anchor = try text("握手", in: book, page: 1)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources, [anchor, try text(body, in: book, page: 1)], first)
+        }
+    }
+
     func testOverlappingWindowIsCoveredByTheSelectionAndTheLastPassageTogether() throws {
         // 前 768 字是选段。384..<864 的中间窗口同时与选段、末段交叠，没有额外正文。
         let prefix = Array(repeating: String(repeating: "甲", count: 44), count: 17)
