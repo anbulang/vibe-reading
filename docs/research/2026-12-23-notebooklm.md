@@ -1,6 +1,6 @@
 # NotebookLM 的来源与引用如何用于原卡阅读
 
-2026-12-23。为 [#11](https://github.com/anbulang/vibe-reading/issues/11) 查阅 Google 官方帮助和产品团队公开说明。这里比较可观察的设计，不推测 Google 的索引、排序或提示词实现。未在 Google 服务上传书籍或进行账号实测。
+2026-12-23。为 [#11](https://github.com/anbulang/vibe-reading/issues/11) 查阅 Google 官方帮助和产品团队公开说明。所引[对话帮助页](https://support.google.com/gemininotebook/answer/16179559?hl=en)当前使用 Gemini Notebook 这个名称。这里比较可观察的设计，不推测 Google 的索引、排序或提示词实现。未在 Google 服务上传书籍或进行账号实测。
 
 ## 先决定可用材料，再解释
 
@@ -15,6 +15,8 @@
 | [复杂问题的定向检索和范围控制](https://blog.google/innovation-and-ai/products/gemini-notebook/better-quality-speed-gemini-notebook/) | 在设备上分别考虑本次问题、选段和所在段的区分词，优先选能支持问题的段落，合并重复内容，不凑满数量。不使用外部搜索 | 专有名词的定义离选段多页，区别于另一处同名词。重复页眉、无关行、邻章与其他卡不入选 |
 
 ## 本次边界
+
+Google 的[来源帮助页](https://support.google.com/gemininotebook/answer/16215270?hl=en)介绍了导入副本或同步资料。Vibe Reading 将选源和提取留在 iPad。以[双卡演练](2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)为例，询问水箱安装年份时，第二章即使有年份，也不会因为这次提问被加入第一章的请求。读者可以在原文中核对依据。
 
 Google 的产品支持多份材料、笔记和多种输出。这里仍保持每张卡的一条会话，引用绑定到那次回答。保留原文、个人笔迹和试读草稿的现有存放方式，不自动生成新卡、笔记或学习结论。首次授权要写明接收服务和实际可能送出的书目信息。作者来自 PDF 元数据，有可能缺失或是制作者姓名。首次授权需向读者说明作者字段的来源，未知字段不编造。
 
