@@ -114,6 +114,37 @@ final class CloudSessionTests: CloudPDFTestCase {
         await reader.flush()
     }
 
+    func testReopeningSameHighlightFromCitationRestoresConversationWithoutResending() async throws {
+        let (reader, _, id, _) = try await session()
+        reader.openExplanation(cardID: id)
+        try await eventually { self.wire.bodies.count == 1 }
+        try wire.answer(0, "暖风机的启动条件。")
+        try await waitForReply(reader, id)
+        reader.setDraft("这条草稿先留着", cardID: id)
+        let original = try XCTUnwrap(reader.record.cards[id]?.source.text)
+        let saved = try XCTUnwrap(reader.record.cards[id]?.conversation)
+        XCTAssertEqual(saved.messages.map(\.text), ["暖风机的启动条件。"])
+        XCTAssertEqual(saved.draft, "这条草稿先留着")
+
+        reader.viewingCitation = true
+        XCTAssertEqual(reader.apply(.explain, to: original), id)
+        XCTAssertFalse(reader.viewingCitation, "再次解释原选段应显示原对话")
+        XCTAssertTrue(reader.showsSidebar)
+        XCTAssertEqual(reader.sidebar, .conversation(id))
+        XCTAssertEqual(reader.record.cards[id]?.conversation, saved)
+
+        reader.viewingCitation = true
+        reader.focusMark(id, existing: false)
+        XCTAssertTrue(reader.viewingCitation, "只标记时保留原有侧栏开合")
+        reader.focusMark(id, existing: true)
+        XCTAssertFalse(reader.viewingCitation, "直接轻点已有高亮也应显示当前对话")
+        XCTAssertTrue(reader.showsSidebar)
+        XCTAssertEqual(reader.sidebar, .conversation(id))
+        XCTAssertEqual(reader.record.cards[id]?.conversation, saved)
+        await reader.flush()
+        XCTAssertEqual(wire.bodies.count, 1)
+    }
+
     func testReturningFromConfigurationRefreshesOnlyTheVisiblePromptWithoutSending() async throws {
         let (reader, _, id, _) = try await session(enabled: false)
         reader.openExplanation(cardID: id)

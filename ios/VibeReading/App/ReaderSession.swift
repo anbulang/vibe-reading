@@ -99,14 +99,20 @@ final class ReaderSession {
         cardReveal = reveal ? id.map { CardReveal(id: $0) } : nil
     }
 
+    func revealSidebar() {
+        // 同一张卡再次打开时 ID 不变，也要退出窄屏的引用回看。
+        viewingCitation = false
+        showsSidebar = true
+        syncPreferences()
+    }
+
     func focusMark(_ id: UUID, existing: Bool, markY: CGFloat? = nil) {
         guard let book, let card = record.cards[id], card.source.page.bookID == book.id,
               card.displayHighlight != nil else { return }
         if existing {
             if activeCardID != nil, activeCardID != id { closeConversation() }
             panelMarkY = markY
-            showsSidebar = true
-            syncPreferences()
+            revealSidebar()
         }
         guard activeCardID == nil else { return }
         focus(on: id, reveal: true)

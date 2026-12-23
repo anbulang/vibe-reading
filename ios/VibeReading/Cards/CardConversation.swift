@@ -113,8 +113,7 @@ extension ReaderSession {
         cloudConfirmation = nil
         focus(on: id, reveal: cardReveal?.id == id)
         activeCardID = id
-        showsSidebar = true
-        syncPreferences()
+        revealSidebar()
         let chat = card.conversation
         guard !readOnly, chat.messages.isEmpty, chat.pendingID == nil, !chat.failed, chat.cloud == nil else {
             changed(immediate: true)
