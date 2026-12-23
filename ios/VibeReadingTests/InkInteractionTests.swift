@@ -373,8 +373,10 @@ final class InkInteractionTests: XCTestCase {
         }
     }
 
-    func testReturningToSelectionKeepsFocusOutsidePDF() async throws {
-        let (reader, window, _) = try await openReader()
+    private func withDraftOutsidePDF(
+        _ check: @MainActor (ReaderController, PageKey, UITextField) async throws -> Void
+    ) async throws {
+        let (reader, window, key) = try await openReader()
         let previous = window.windowScene?.keyWindow
         defer {
             reader.stop()
@@ -384,11 +386,37 @@ final class InkInteractionTests: XCTestCase {
         window.makeKeyAndVisible()
         let draft = UITextField(frame: CGRect(x: 0, y: 0, width: 160, height: 44))
         reader.view.addSubview(draft)
-        XCTAssertTrue(draft.becomeFirstResponder())
+        try await check(reader, key, draft)
+    }
 
-        reader.session.tools.choose(.select)
-        reader.refreshTools()
-        XCTAssertTrue(draft.isFirstResponder)
+    func testReturningToSelectionKeepsFocusOutsidePDF() async throws {
+        try await withDraftOutsidePDF { reader, _, draft in
+            XCTAssertTrue(draft.becomeFirstResponder())
+            reader.session.tools.choose(.select)
+            reader.refreshTools()
+            XCTAssertTrue(draft.isFirstResponder)
+        }
+    }
+
+    func testReturningToSelectionWithActiveCanvasKeepsFocusOutsidePDF() async throws {
+        try await withDraftOutsidePDF { reader, key, draft in
+            // 等待 PDFKit 挂载并恢复可写画布，再让正文外的输入框获得焦点。
+            let layer = try await canvas(reader, at: key)
+            XCTAssertTrue(draft.becomeFirstResponder())
+            XCTAssertTrue(draft.isFirstResponder)
+            XCTAssertTrue(layer.isDescendant(of: reader.pdf))
+            XCTAssertTrue(layer.isUserInteractionEnabled)
+            XCTAssertTrue(layer.canvas.isDrawingEnabled)
+
+            reader.session.tools.choose(.select)
+            XCTAssertFalse(layer.isUserInteractionEnabled)
+            XCTAssertFalse(layer.canvas.isDrawingEnabled)
+            XCTAssertTrue(draft.isFirstResponder, "切换模式时不能结束正文外的编辑")
+
+            reader.refreshTools()
+            XCTAssertFalse(layer.canvas.isDrawingEnabled)
+            XCTAssertTrue(draft.isFirstResponder, "刷新阅读工具后仍应保留输入焦点")
+        }
     }
 
     func testWritingCancelsPendingSelectionAndOnlyAcceptsPencilAcrossTools() async throws {
