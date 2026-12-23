@@ -16,54 +16,44 @@ private extension LibrarySort.Field {
 }
 
 /// 即使在长书单中也能直接换排序，先选字段，再按需调整方向。
-struct LibrarySortBar: View {
+struct LibrarySortMenu: View {
     @Binding var sort: LibrarySort
-    let searching: Bool
-    let count: Int
 
     var body: some View {
-        HStack(spacing: 8) {
-            Menu {
-                ForEach(LibrarySort.Field.allCases, id: \.self) { field in
-                    let selected = sort.field == field
-                    option(field.title, id: field.rawValue, selected: selected) {
-                        if !selected { sort = LibrarySort(field) }
-                    }
+        Menu {
+            ForEach(LibrarySort.Field.allCases, id: \.self) { field in
+                let selected = sort.field == field
+                option(field.title, id: field.rawValue, selected: selected) {
+                    if !selected { sort = LibrarySort(field) }
                 }
-                Divider()
-                option(sort.field.direction(reversed: false), id: "forward", selected: !sort.reversed) {
-                    sort.reversed = false
-                }
-                option(sort.field.direction(reversed: true), id: "reverse", selected: sort.reversed) {
-                    sort.reversed = true
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.up.arrow.down")
-                    ViewThatFits(in: .horizontal) {
-                        Text("\(sort.field.title) · \(direction)").fixedSize(horizontal: true, vertical: false)
-                        Text(sort.field.title).fixedSize(horizontal: true, vertical: false)
-                        Text("排序")
-                    }
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
             }
-            .menuOrder(.fixed)
-            .accessibilityLabel("排序，\(sort.field.title)，\(direction)")
-            .accessibilityIdentifier("library.sort")
-            Spacer(minLength: 0)
+            Divider()
+            option(sort.field.direction(reversed: false), id: "forward", selected: !sort.reversed) {
+                sort.reversed = false
+            }
+            option(sort.field.direction(reversed: true), id: "reverse", selected: sort.reversed) {
+                sort.reversed = true
+            }
+        } label: {
             ViewThatFits(in: .horizontal) {
-                if searching { Text("搜索结果 · \(count) 本").fixedSize(horizontal: true, vertical: false) }
-                Text("\(count) 本")
+                HStack(spacing: 5) {
+                    Text(sort.field == .recent ? "最近阅读" : sort.field.title)
+                    Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                        .font(.caption.weight(.semibold))
+                }
+                .fixedSize()
+                Image(systemName: "arrow.up.arrow.down")
             }
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .font(.subheadline.weight(.medium))
+        .menuOrder(.fixed)
+        .accessibilityLabel("排序，\(sort.field.title)，\(sort.field.direction(reversed: sort.reversed))")
+        .accessibilityIdentifier("library.sort")
     }
 
-    private var direction: String { sort.field.direction(reversed: sort.reversed) }
+    private var ascending: Bool { sort.field == .title ? !sort.reversed : sort.reversed }
 
     private func option(_ title: String, id: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {

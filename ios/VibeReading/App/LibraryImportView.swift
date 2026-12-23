@@ -10,7 +10,6 @@ struct LibraryImportView: View {
     let library: BookLibrary
     let update: (LibraryCatalog) -> Void
     let select: (Set<String>) -> Void
-    let done: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var progress: LibraryImportProgress?
     @State private var operation: Task<LibraryImportReport, Never>?
@@ -44,10 +43,7 @@ struct LibraryImportView: View {
                 }
             } else {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        done()
-                        dismiss()
-                    }
+                    Button("完成") { dismiss() }
                     .accessibilityIdentifier("library.import.done")
                 }
             }

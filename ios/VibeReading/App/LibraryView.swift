@@ -17,7 +17,7 @@ struct LibraryView: View {
         case rename(String)
         case groups(LibraryGroupRoute)
         case review(LibraryDeletionReview)
-        case importing(LibraryImportRequest, previousQuery: String)
+        case importing(LibraryImportRequest)
     }
 
     private struct Failure {
@@ -43,7 +43,6 @@ struct LibraryView: View {
     @State private var failure: Failure?
     @State private var deleting: Target?
     @State private var query = ""
-    @State private var searchPresented = false
     @FocusState private var searchFocused: Bool
     @State private var scope = LibraryScope.all
     @State private var selection: LibrarySelection?
@@ -129,9 +128,9 @@ struct LibraryView: View {
 
     @ViewBuilder private func destinationView(_ page: Destination) -> some View {
         switch page {
-        case .importing(let request, let previousQuery):
+        case .importing(let request):
             LibraryImportView(request: request, library: session.library, update: display,
-                              select: selectImported, done: { query = previousQuery })
+                              select: selectImported)
         case .rename(let id):
             if case .loaded(let catalog) = shelf, let book = catalog.books.first(where: { $0.id == id }) {
                 LibraryRenameView(book: book, code: catalog.codes[id], session: session, didSave: replaceBooks)
@@ -182,30 +181,19 @@ struct LibraryView: View {
                 }
                 VStack(spacing: 0) {
                     if width == 0 {
-                        HStack(spacing: 12) {
-                            scopes(catalog, compact: true)
-                            if !typeSize.isAccessibilitySize {
-                                LibraryLayoutPicker(layout: $layout).frame(width: 104)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 4)
+                        scopes(catalog, compact: true)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 4)
                         Divider()
                     }
                     if !catalog.books.isEmpty {
-                        HStack(spacing: 16) {
-                            LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
-                            if width > 0 || typeSize.isAccessibilitySize {
-                                LibraryLayoutPicker(layout: $layout).frame(width: 104)
+                        LibraryTools(width: proxy.size.width - width - (width > 0 ? 1 : 0),
+                                     count: books.count, searching: !search.isEmpty, query: $query,
+                                     focused: $searchFocused, sort: $sort, layout: $layout)
+                            .onChange(of: sort) {
+                                searchFocused = false
+                                visibleBook = books.first?.id
                             }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 6)
-                        .background(Color(uiColor: .systemGroupedBackground))
-                        .onChange(of: sort) {
-                            searchFocused = false
-                            visibleBook = books.first?.id
-                        }
                     }
                     if books.isEmpty {
                         emptyResults(catalog, searching: !search.isEmpty)
@@ -246,14 +234,9 @@ struct LibraryView: View {
                 }
             }
         }
-        .searchable(text: $query, isPresented: $searchPresented,
-                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
-        // 普通切换只收起键盘，保留搜索词、分组和已勾选的书。
-        .searchFocused($searchFocused)
         .onChange(of: destination) { if destination != nil { searchFocused = false } }
         .onChange(of: scope) { searchFocused = false }
         .onChange(of: layout) { searchFocused = false }
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
     }
 
     private func scopes(_ catalog: LibraryCatalog, compact: Bool) -> some View {
@@ -380,11 +363,7 @@ struct LibraryView: View {
             case .open(let file):
                 open(.file(file))
             case .batch(let files):
-                // 搜索框失焦后，系统可能只清掉可见文字。同步清空绑定，让「完成」能恢复文字和书目。
-                let previousQuery = query
-                searchPresented = false
-                query = ""
-                destination = .importing(LibraryImportRequest(files: files), previousQuery: previousQuery)
+                destination = .importing(LibraryImportRequest(files: files))
             }
         case .failure(let error):
             guard !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled else { return }
@@ -398,6 +377,7 @@ struct LibraryView: View {
         guard let first = added.first else { return }
         var picked = LibrarySelection()
         picked.toggleAll(in: added)
+        query = ""
         scope = .all
         selection = picked
         visibleBook = first.id

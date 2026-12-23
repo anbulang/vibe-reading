@@ -60,7 +60,7 @@ final class LibraryJourneyTests: XCTestCase {
     func testLibraryImportSelectsOnlyNewBooksForGroupingAcrossFilters() {
         let app = launch(extra: ["-vr-import-mixed"])
         showLibrary(app)
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("missing")
         XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
@@ -91,7 +91,7 @@ final class LibraryJourneyTests: XCTestCase {
         importBooks(app, expecting: "导入 1 本 · 跳过 0 份 · 失败 0 份")
         tap(app.buttons["library.import.done"])
         XCTAssertTrue(row(app, "教材", containing: "第 1 页").exists)
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("missing")
         importBooks(app, expecting: "导入 0 本 · 跳过 1 份 · 失败 0 份")
@@ -110,7 +110,7 @@ final class LibraryJourneyTests: XCTestCase {
     func testImportDoneRestoresVisibleQueryWhenKeyboardHasAlreadyClosed() {
         let app = launch(extra: ["-vr-import-single"])
         showLibrary(app)
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("missing")
         XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
@@ -126,6 +126,39 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tap(app.buttons["library.clearSearch"])
         XCTAssertTrue(row(app, "教材", containing: "第 1 页").exists)
+    }
+
+    func testSearchIsShortAndClearableInsideTheResultsPane() {
+        let app = launch()
+        showLibrary(app)
+        let search = app.textFields["library.search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertLessThan(search.frame.width, app.frame.width / 2)
+        XCTAssertGreaterThan(search.frame.minX, app.buttons["library.scope.all"].frame.maxX)
+        XCTAssertLessThan(search.frame.maxX, app.buttons["library.sort"].frame.minX)
+        tap(search)
+        search.typeText("missing")
+        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
+        tap(app.buttons["library.search.clear"])
+        XCTAssertTrue(row(app, "滑动窗口", containing: "正在读").exists)
+        XCTAssertTrue(app.buttons["library.search.clear"].waitForNonExistence(timeout: 6))
+    }
+
+    func testAccessibilitySearchCanExpandFilterAndCancel() {
+        let app = launch(extra: ["-UIPreferredContentSizeCategoryName",
+                                 "UICTContentSizeCategoryAccessibilityMedium"])
+        showLibrary(app)
+        tap(app.buttons["library.search.show"])
+        let search = app.textFields["library.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+        search.typeText("missing")
+        switchTo("列表", in: app)
+        XCTAssertEqual(search.value as? String, "missing")
+        XCTAssertTrue(app.buttons["library.sort"].isHittable)
+        tap(app.buttons["library.search.cancel"])
+        XCTAssertTrue(app.buttons["library.search.show"].waitForExistence(timeout: 6))
+        XCTAssertTrue(row(app, "滑动窗口", containing: "正在读").exists)
     }
 
     func testBatchDeleteRequiresReviewAndCancelRetainsSelection() {
@@ -144,7 +177,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons[currentID].wait(for: \.isSelected, toEqual: true, timeout: 6))
         XCTAssertFalse(app.buttons[currentID.replacingOccurrences(of: "library.book.", with: "library.actions.")].exists)
         switchTo("列表", in: app)
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("atlas")
         XCTAssertTrue(app.buttons[currentID].waitForNonExistence(timeout: 6))
@@ -361,7 +394,7 @@ final class LibraryJourneyTests: XCTestCase {
         let groupID = String(group.identifier.dropFirst("groups.row.".count))
         tap(app.buttons["groups.done"])
         selectScope(groupID, in: app)
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("atla")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -457,7 +490,7 @@ final class LibraryJourneyTests: XCTestCase {
         let groupID = String(group.identifier.dropFirst("groups.row.".count))
         tap(app.buttons["groups.done"])
         selectScope(groupID, in: app)
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("atla")
         for layout in ["列表", "网格"] {
@@ -590,7 +623,7 @@ final class LibraryJourneyTests: XCTestCase {
         newGroup("read", in: app)
         tap(app.buttons["groups.save"])
         let selected = row(app, "swift guide", containing: "read")
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("GUIDE swi")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -661,7 +694,7 @@ final class LibraryJourneyTests: XCTestCase {
         let member = first.replacingOccurrences(of: "library.book.", with: "groups.member.")
         tap(app.buttons[member])
         assertPage("选择书籍", in: app)
-        let search = app.navigationBars["选择书籍"].searchFields.firstMatch
+        let search = app.textFields["groups.search"]
         tap(search)
         search.typeText("atla")
         XCTAssertTrue(app.buttons[member].waitForNonExistence(timeout: 6))
@@ -1039,7 +1072,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
         showLibrary(app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["library.search"]
         tap(search)
         search.typeText("missing")
         XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
