@@ -131,10 +131,17 @@ final class CloudChatTests: CloudPDFTestCase {
 
     func testRenamingABookCannotMakeItsPrintedOriginalTitleCountAsUnsentBody() async throws {
         let body = "连接需要三次握手。"
-        for pdfTitle in [nil, "网络基础", "编辑部存档"] as [String?] {
-            for heading in ["网络基础", "《网络基础》"] {
-                let sample = try makeBook(lines: [heading + "\n" + body], pdfTitle: pdfTitle)
-                let source = folder.appending(path: "网络基础.pdf")
+        for (original, page) in [
+            ("网络基础", "网络基础\n" + body), ("网络基础", "《网络基础》\n" + body),
+            ("网络基础", body + "\n网络基础"), ("为什么要握手？", "为什么要握手？\n" + body),
+            ("网络基础", body + "\n网络基础 1"), ("网络基础", body + "\n1 网络基础"),
+            ("网络基础", body + "\n《网络基础》 · 第 1 页"), ("网络基础", body + "\n1 / 4　网络基础"),
+            ("网络基础", body + "\n网络基础 Page 1 of 4"),
+            ("风机控制", body + "\n《⻛机 控制》")
+        ] {
+            for pdfTitle in [nil, original, "编辑部存档"] as [String?] {
+                let sample = try makeBook(lines: [page], pdfTitle: pdfTitle)
+                let source = folder.appending(path: original + ".pdf")
                 try FileManager.default.copyItem(at: sample.url, to: source)
                 defer { try? FileManager.default.removeItem(at: source) }
                 let root = folder.appending(path: UUID().uuidString)
@@ -143,12 +150,13 @@ final class CloudChatTests: CloudPDFTestCase {
                 var draft = ChapterDraft(book: imported)
                 try draft.apply(.update(title: "连接", firstPage: 1), at: 0)
                 let before = try await library.saveChapters(draft, for: imported)
-                let anchor = try text("握手", in: before)
+                // 问句书名也有「握手」，定位正文里的最后一次出现。
+                let anchor = try text("握手", in: before, options: .backwards)
                 let shelf = try await library.shelf()
                 _ = try await library.rename(XCTUnwrap(shelf.first), to: "网络手册")
                 let reopened = try await BookLibrary(root: root).open(id: imported.id)
-                for (book, title) in [(before, "网络基础"), (reopened, "网络手册")] {
-                    let label = "\(heading) → \(title), PDF \(pdfTitle ?? "nil")"
+                for (book, title) in [(before, original), (reopened, "网络手册")] {
+                    let label = "\(page.debugDescription) → \(title), PDF \(pdfTitle ?? "nil")"
                     let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
                     XCTAssertEqual(context.sources, [anchor], label)
                     let material = try encodedMaterial(context)
@@ -158,6 +166,72 @@ final class CloudChatTests: CloudPDFTestCase {
                     XCTAssertEqual(sources.compactMap { $0["text"] as? String }, ["握手"], label)
                 }
             }
+        }
+    }
+
+    func testBatchRenameAndColdRestoreKeepTheOriginalTitleLocalAfterEditingChapters() async throws {
+        let body = "连接需要三次握手。"
+        let sample = try makeBook(lines: [body + "\n网络基础", "文件另存。"])
+        let file = folder.appending(path: "网络基础.pdf")
+        try FileManager.default.copyItem(at: sample.url, to: file)
+        let root = folder.appending(path: "Books")
+        let library = BookLibrary(root: root)
+        let report = await library.importPDFs([file])
+        let item = try XCTUnwrap(report.catalog?.books.first)
+        let first = try await library.rename(item, to: "新名")
+        _ = try await library.rename(XCTUnwrap(first.first), to: "手册")
+        let opened = try await library.open(id: item.id)
+        let anchor = try text("握手", in: opened)
+        var draft = ChapterDraft(book: opened)
+        try draft.apply(.update(title: "连接", firstPage: 1), at: 0)
+        let whole = try await library.saveChapters(draft, for: opened)
+        XCTAssertEqual(try ChapterRetrieval.context(book: whole, anchor: anchor, question: nil).sources,
+                       [anchor, try text(body, in: whole)])
+        var split = ChapterDraft(book: whole)
+        try split.apply(.split(title: "附录", firstPage: 2), at: 0)
+        let revised = try await library.saveChapters(split, for: whole)
+        let current = try await BookLibrary(root: root).current()
+        for book in [revised, try XCTUnwrap(current)] {
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources, [anchor])
+            let material = try encodedMaterial(context)
+            XCTAssertEqual(Set(material.keys), ["title", "chapter", "author", "sources", "question"])
+            XCTAssertEqual(material["title"] as? String, "手册")
+            let sources = try XCTUnwrap(material["sources"] as? [[String: Any]])
+            XCTAssertEqual(sources.compactMap { $0["text"] as? String }, ["握手"])
+            let title = try text("网络基础", in: book)
+            XCTAssertEqual(try ChapterRetrieval.context(book: book, anchor: title, question: nil).sources, [title])
+        }
+    }
+
+    func testMissingOrMalformedOldTitleDigestKeepsRenamedBooksReadableWithoutCompletingTheChapter() async throws {
+        let sample = try makeBook(lines: ["连接需要三次握手。\n网络基础"])
+        let root = folder.appending(path: "Books")
+        let library = BookLibrary(root: root)
+        let imported = try await library.importPDF(from: sample.url)
+        var draft = ChapterDraft(book: imported)
+        try draft.apply(.update(title: "连接", firstPage: 1), at: 0)
+        _ = try await library.saveChapters(draft, for: imported)
+        let anchor = try text("握手", in: imported)
+        let marker = root.appending(path: "current.json")
+        let data = try Data(contentsOf: marker)
+        var index = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var recent = try XCTUnwrap(index["recent"] as? [[String: Any]])
+        index["title"] = "旧版改名"
+        recent[0]["title"] = "旧版改名"
+        recent[0]["customTitle"] = true
+        for invalid in [nil, true, "YWJj"] as [Any?] {
+            recent[0]["originalTitleDigest"] = invalid
+            index["recent"] = recent
+            try JSONSerialization.data(withJSONObject: index).write(to: marker)
+            let restart = BookLibrary(root: root)
+            let shelf = try await restart.shelf()
+            _ = try await restart.rename(XCTUnwrap(shelf.first), to: "再次改名")
+            let restored = try await restart.current()
+            let context = try ChapterRetrieval.context(book: XCTUnwrap(restored), anchor: anchor, question: nil)
+            XCTAssertEqual(context.title, "再次改名")
+            XCTAssertEqual(context.chapter, "连接")
+            XCTAssertEqual(context.sources, [anchor])
         }
     }
 

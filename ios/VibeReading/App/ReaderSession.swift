@@ -353,7 +353,7 @@ final class ReaderSession {
         defer { busy = false }
         let books = try await library.rename(item, to: title)
         if book?.id == item.id, let renamed = books.first(where: { $0.id == item.id }) {
-            book?.title = renamed.title
+            book?.applyRename(renamed)
         }
         return books
     }

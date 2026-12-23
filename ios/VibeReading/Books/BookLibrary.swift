@@ -32,6 +32,8 @@ struct Book: Sendable, Identifiable {
     let id: String
     let url: URL
     var title: String
+    // 改名前可直接从显示名计算。仅旧版已改名或摘要损坏的记录无法还原。
+    private(set) var originalTitleDigest: Data?
     let automaticChapters: [Chapter]
     let pageCount: Int
     var chapters: [Chapter]
@@ -42,9 +44,16 @@ struct Book: Sendable, Identifiable {
         self.id = id
         self.url = url
         self.title = title
+        self.originalTitleDigest = PDFText.titleDigest(title, bookID: id)
         self.automaticChapters = chapters
         self.chapters = chapters
         self.pageCount = pageCount
+    }
+
+    mutating func applyRename(_ item: ShelfBook) {
+        guard item.id == id, item.customTitle == true else { return }
+        title = item.title
+        originalTitleDigest = item.originalTitleDigest
     }
 
     /// 自动目录和经过校验的修订都按页连续排列。阅读、选文和手写选卡共用这个边界。
@@ -209,7 +218,9 @@ actor BookLibrary {
     func current() async throws -> Book? {
         try recoverDeletion()
         guard let ref = try currentReference() else { return nil }
-        return try existingBook(id: ref.id, title: ref.title)
+        var book = try existingBook(id: ref.id, title: ref.title)
+        if let item = ref.item { book.applyRename(item) }
+        return book
     }
 
     private func existingBook(id: String, title: String) throws -> Book {

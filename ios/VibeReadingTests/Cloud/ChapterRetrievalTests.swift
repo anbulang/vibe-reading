@@ -34,10 +34,11 @@ class CloudPDFTestCase: XCTestCase {
                     chapters: [Chapter(title: "控制", pages: 0..<lines.count)], pageCount: lines.count)
     }
 
-    func text(_ quote: String, in book: Book, page index: Int = 0) throws -> TextAnchor {
+    func text(_ quote: String, in book: Book, page index: Int = 0,
+              options: NSString.CompareOptions = []) throws -> TextAnchor {
         let doc = try XCTUnwrap(PDFDocument(url: book.url))
         let page = try XCTUnwrap(doc.page(at: index))
-        let range = (try XCTUnwrap(page.string) as NSString).range(of: quote)
+        let range = (try XCTUnwrap(page.string) as NSString).range(of: quote, options: options)
         guard range.location != NSNotFound else { throw CocoaError(.fileReadCorruptFile) }
         let selection = try XCTUnwrap(page.selection(for: range))
         return TextAnchor(page: PageKey(bookID: book.id, index: index), ranges: [range],
@@ -341,6 +342,25 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         XCTAssertNil(context.author)
         XCTAssertEqual(context.chapter, "控制")
         XCTAssertEqual(context.sources, [anchor])
+    }
+
+    func testPrintedPDFTitlesWithSpacingAndYearsAreNotUnsentBody() throws {
+        for (title, footer) in [("风机控制", "《⻛机 控制》"), ("2026 网络基础", "2026 网络基础 · 第2页")] {
+            let book = try makeBook(lines: ["连接需要三次握手。\n" + footer], pdfTitle: title)
+            let anchor = try text("握手", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources, [anchor], footer)
+        }
+    }
+
+    func testDigitsInAnIndependentUnitAreNotPageLabelsNextToATitle() throws {
+        let body = "连接需要三次握手。"
+        for evidence in ["m2", "2m", "m 2 千克", "m 2.5"] {
+            let book = try makeBook(lines: [body, evidence], pdfTitle: "m")
+            let anchor = try text("握手", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources, [anchor, try text(body, in: book)], evidence)
+        }
     }
 
     func testMultilinePathMetadataMatchesItsPrintedHeadingButNotTheSelectedText() throws {

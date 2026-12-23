@@ -14,7 +14,12 @@ enum RetrievalError: Error {
 }
 
 enum ChapterRetrieval {
-    private typealias Headings = (names: Set<String>, paths: Set<String>, originalTitle: String?)
+    private struct Headings {
+        let names: Set<String>
+        let paths: Set<String>
+        let titleDigests: Set<Data>
+        let missingOriginalTitle: Bool
+    }
 
     private struct Passage {
         let page: Int
@@ -49,13 +54,16 @@ enum ChapterRetrieval {
         if includeRelated, let chapter, zip(anchor.ranges, anchor.ranges.dropFirst()).allSatisfy({ NSMaxRange($0) == $1.location }) {
             let names = Set([title.outbound, author.outbound, chapterTitle.outbound].compactMap {
                 $0?.trimmingCharacters(in: headingMargins)
-            }.map(matchingText))
+            }.map(PDFText.matchingText))
             // 书库改名后仍要识别印在页上的路径型原题，避免随相邻段落发出。
             let paths = Set([title.path, pdfTitle.path, author.path, chapterTitle.path].compactMap {
                 $0.flatMap(pathHeadingKey)
             })
-            let originalTitle = pdfTitle.outbound.map { matchingText($0.trimmingCharacters(in: headingMargins)) }
-            sources += try retrieve(pdf: pdf, chapter: chapter, headings: (names, paths, originalTitle),
+            let printed = pdfTitle.outbound.map { PDFText.titleDigest($0, bookID: book.id) }
+            let headings = Headings(names: names, paths: paths,
+                                    titleDigests: Set([printed, book.originalTitleDigest].compactMap { $0 }),
+                                    missingOriginalTitle: book.originalTitleDigest == nil)
+            sources += try retrieve(pdf: pdf, chapter: chapter, headings: headings,
                                     anchor: anchor, question: question)
         }
         try Task.checkCancellation()
@@ -86,23 +94,6 @@ enum ChapterRetrieval {
         return (nil, String(line.prefix(160)))
     }
 
-    // PDFKit 可能提取出部首，分词前仅在匹配副本上替换。引文、行框和范围始终取自原文。
-    private static func matchingText(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: \.properties.isRadical) else { return text }
-        var result = ""
-        for scalar in text.unicodeScalars {
-            switch scalar.value {
-            case 0x2F00...0x2FD5: // 仅对康熙部首做兼容分解，保留单位中的上标等其他符号。
-                result += String(scalar).decomposedStringWithCompatibilityMapping
-            case 0x2EDB: // 简体风部首没有兼容分解，按 Unicode 等价表处理。
-                result += "风"
-            default:
-                result.unicodeScalars.append(scalar)
-            }
-        }
-        return result
-    }
-
     private static func retrieve(pdf: PDFDocument, chapter: Chapter, headings: Headings,
                                  anchor: TextAnchor, question: String?) throws -> [TextAnchor] {
         func read(_ index: Int) -> [Passage] {
@@ -111,9 +102,9 @@ enum ChapterRetrieval {
                 return split(text, on: page, index: index, headings: headings)
             }
         }
-        let selectionText = matchingText(anchor.quote)
+        let selectionText = PDFText.matchingText(anchor.quote)
         let selected = terms(selectionText)
-        let asked = terms(matchingText(question ?? "")).subtracting(requestWords)
+        let asked = terms(PDFText.matchingText(question ?? "")).subtracting(requestWords)
         func overlaps(_ item: Passage) -> Bool {
             item.page == anchor.page.index && anchor.ranges.contains { NSIntersectionRange($0, item.range).length > 0 }
         }
@@ -141,7 +132,7 @@ enum ChapterRetrieval {
             }
         }
         var chosen = [Passage]()
-        if let local, !selectionText.contains(matchingText(local.text)) { chosen.append(local) }
+        if let local, !selectionText.contains(PDFText.matchingText(local.text)) { chosen.append(local) }
         func weight(_ matches: Set<String>) -> Double {
             matches.sorted().reduce(0) { total, word in
                 total + log(1 + Double(passages.count) / Double(frequency[word, default: 1]))
@@ -151,7 +142,7 @@ enum ChapterRetrieval {
         for item in passages {
             try Task.checkCancellation()
             guard !item.words.isEmpty, !overlaps(item), appearances[item.repetitionKey] == 1,
-                  !selectionText.contains(matchingText(item.text)) else { continue }
+                  !selectionText.contains(PDFText.matchingText(item.text)) else { continue }
             let exact = item.words.intersection(selected)
             let context = item.words.intersection(related)
             let query = item.words.intersection(asked)
@@ -180,7 +171,7 @@ enum ChapterRetrieval {
             }
         }
         // 长段的窗口会交叠，合并选段和补充来源在各页的实际范围，直到有正文未提供。
-        while !chosen.isEmpty, coversBody(passages, appearances: appearances, originalTitle: headings.originalTitle,
+        while !chosen.isEmpty, coversBody(passages, appearances: appearances, headings: headings,
                                           anchor: anchor, chosen: chosen) {
             chosen.removeLast()
         }
@@ -195,7 +186,7 @@ enum ChapterRetrieval {
         }
     }
 
-    private static func coversBody(_ passages: [Passage], appearances: [String: Int], originalTitle: String?,
+    private static func coversBody(_ passages: [Passage], appearances: [String: Int], headings: Headings,
                                    anchor: TextAnchor, chosen: [Passage]) -> Bool {
         var covered = [Int: IndexSet]()
         func include(_ page: Int, _ range: NSRange) {
@@ -203,8 +194,9 @@ enum ChapterRetrieval {
         }
         for range in anchor.ranges { include(anchor.page.index, range) }
         for item in chosen { include(item.page, item.range) }
-        let excerpts = ([anchor.quote] + chosen.map(\.text)).map(matchingText)
+        let excerpts = ([anchor.quote] + chosen.map(\.text)).map(PDFText.matchingText)
         var atChapterStart = true
+        var possibleOldTitles = Set<Data>()
         for item in passages where appearances[item.repetitionKey] == 1 {
             // 书名可能来自导入文件名，改名后 PDF 元数据未必能识别它。章首扣除页码后
             // 独立、未结句的短行可能只是印刷书名，不能单凭它认定还有正文未发。
@@ -216,25 +208,32 @@ enum ChapterRetrieval {
                 atChapterStart = false
                 if lines.count == 1, first.count <= 80, let last = first.last, !"。！？.!?".contains(last) { continue }
             }
-            // 改名后，独立印刷的原题不能证明还有正文未发送。同名正文仍可正常参与检索。
-            if let originalTitle, matchingText(item.text.trimmingCharacters(in: headingMargins)) == originalTitle { continue }
             let offsets = item.range.location..<NSMaxRange(item.range)
             let sent = covered[item.page, default: []]
             for gap in IndexSet(integersIn: offsets).subtracting(sent).rangeView {
                 let range = NSRange(location: gap.lowerBound - item.range.location, length: gap.count)
                 let gapText = (item.text as NSString).substring(with: range)
-                let unsent = matchingText(gapText.trimmingCharacters(in: .whitespacesAndNewlines))
+                let unsent = PDFText.matchingText(gapText.trimmingCharacters(in: .whitespacesAndNewlines))
                 // 允许引用折行数字，但只剩疑似页码时不能据此认定仍有未提供的正文。
                 if resemblesPageLabel(unsent.trimmingCharacters(in: headingMargins)) { continue }
                 // 另一页出现的短句也可能已包含在选段或某个补充段落里。
-                if unsent.contains(where: { $0.isLetter || $0.isNumber }),
-                   !excerpts.contains(where: { $0.contains(unsent) }) { return false }
+                guard unsent.contains(where: { $0.isLetter || $0.isNumber }),
+                      !excerpts.contains(where: { $0.contains(unsent) }) else { continue }
+                // 只在核对剩余正文时比对印刷原题。同名正文仍可正常参与检索。
+                let titles = titleCandidates(unsent, bookID: anchor.page.bookID)
+                if !headings.titleDigests.isDisjoint(with: titles) { continue }
+                // 旧版已改名的书可能丢失原题。只剩一种独立短行时，它也可能是页脚书名。
+                if headings.missingOriginalTitle, unsent.count <= 160, !unsent.contains(where: \.isNewline) {
+                    if possibleOldTitles.isEmpty { possibleOldTitles = titles }
+                    if !possibleOldTitles.isDisjoint(with: titles) { continue }
+                }
+                return false
             }
         }
         return true
     }
 
-    private static let headingMargins = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+    private static let headingMargins = PDFText.headingMargins
     private static let pathLeadingMargins = headingMargins.subtracting(CharacterSet(charactersIn: "/\\.~"))
 
     // 保留路径前缀，忽略末尾的标点和分隔符。根目录 D:/ 仍须保留首个分隔符。
@@ -243,12 +242,28 @@ enum ChapterRetrieval {
         guard let separator = scalars.firstIndex(where: { $0 == "/" || $0 == "\\" }),
               let start = scalars.firstIndex(where: { !pathLeadingMargins.contains($0) }) else { return nil }
         let last = scalars.lastIndex(where: { !headingMargins.contains($0) }) ?? separator
-        return matchingText(String(scalars[start...max(separator, last)]))
+        return PDFText.matchingText(String(scalars[start...max(separator, last)]))
+    }
+
+    private static var pageLabel: Regex<Substring> {
+        #/(?:page\s*|第\s*)?\d+(?:\s*页)?(?:\s*(?:/|of|共)\s*\d+(?:\s*页)?)?/#.ignoresCase()
     }
 
     private static func resemblesPageLabel(_ line: String) -> Bool {
-        let pattern = #/(?:page\s*|第\s*)?\d+\s*页?(?:\s*(?:/|of|共)\s*\d+\s*页?)?/#.ignoresCase()
-        return line.wholeMatch(of: pattern) != nil
+        line.wholeMatch(of: pageLabel) != nil
+    }
+
+    // 页码必须在一端且与书名分开。书名可能自带年份，两端分别比较，不改动原文。
+    private static func titleCandidates(_ text: String, bookID: String) -> Set<Data> {
+        var candidates: Set<Data> = [PDFText.titleDigest(text, bookID: bookID)]
+        let line = text.trimmingCharacters(in: headingMargins)
+        for label in line.matches(of: pageLabel) {
+            let before = line[..<label.range.lowerBound], after = line[label.range.upperBound...]
+            guard before.isEmpty || after.isEmpty, let boundary = before.isEmpty ? after.first : before.last,
+                  boundary.isWhitespace || boundary.isPunctuation else { continue }
+            candidates.insert(PDFText.titleDigest(String(before.isEmpty ? after : before), bookID: bookID))
+        }
+        return candidates
     }
 
     // PDFKit 的换行也可能是排版折行。仅连接相邻、未结句的两行，引用仍使用含换行的原始范围。
@@ -271,7 +286,7 @@ enum ChapterRetrieval {
                       let end = part.lastIndex(where: { !$0.isWhitespace }) else { continue }
                 let trimmed = part[start...end]
                 let value = String(trimmed)
-                let match = matchingText(value)
+                let match = PDFText.matchingText(value)
                 // 只对页首、页末的短行归一化页码，不改动正文或实际引用。
                 let edge = start == text.startIndex || trimmed.endIndex == text.endIndex
                 let key = edge && value.count <= 80
@@ -303,7 +318,7 @@ enum ChapterRetrieval {
                 (edge || line.hasSuffix("页") || line.lowercased().hasPrefix("page"))
             let pathHeading = !headings.paths.isEmpty &&
                 pathHeadingKey(String(text[range])).map(headings.paths.contains) == true
-            if line.isEmpty || headings.names.contains(matchingText(line)) || pathHeading || isPageLabel {
+            if line.isEmpty || headings.names.contains(PDFText.matchingText(line)) || pathHeading || isPageLabel {
                 if let paragraph { append(paragraph) }
                 paragraph = nil
                 priorLine = nil

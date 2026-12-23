@@ -114,6 +114,36 @@ final class CloudSessionTests: CloudPDFTestCase {
         await reader.flush()
     }
 
+    func testRenameInReadingSessionUsesCurrentTitleWithoutCompletingShortChapter() async throws {
+        let sample = try makeBook(lines: ["连接需要三次握手。\n网络基础"])
+        let file = folder.appending(path: "网络基础.pdf")
+        try FileManager.default.copyItem(at: sample.url, to: file)
+        addTeardownBlock { [wire] in await wire.finish() }
+        let settings = CloudSettings(transport: wire.send)
+        try settings.save(root: address, model: "reader", key: "synthetic-A")
+        try settings.enable()
+        let reader = ReaderSession(root: root, cloudSettings: settings)
+        try await reader.open(.file(file))
+        var draft = ChapterDraft(book: try XCTUnwrap(reader.book))
+        try draft.apply(.update(title: "建立连接", firstPage: 1), at: 0)
+        try await reader.saveChapters(draft)
+        let id = try XCTUnwrap(reader.apply(.mark(.yellow), to: text("握手", in: sample)))
+        let shelf = try await reader.library.shelf()
+        _ = try await reader.renameBook(XCTUnwrap(shelf.first), to: "网络手册")
+        XCTAssertTrue(wire.bodies.isEmpty)
+        reader.openExplanation(cardID: id)
+        try await eventually { self.wire.bodies.count == 1 }
+        let body = wire.bodies[0]
+        XCTAssertTrue(body.contains("网络手册"))
+        XCTAssertTrue(body.contains("建立连接"))
+        XCTAssertTrue(body.contains("握手"))
+        XCTAssertFalse(body.contains("网络基础"))
+        XCTAssertFalse(body.contains("连接需要三次握手"))
+        try wire.answer(0, "无法核实", sources: [])
+        try await waitForReply(reader, id)
+        await reader.flush()
+    }
+
     func testReopeningSameHighlightFromCitationRestoresConversationWithoutResending() async throws {
         let (reader, _, id, _) = try await session()
         reader.openExplanation(cardID: id)
