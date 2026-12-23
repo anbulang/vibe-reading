@@ -137,6 +137,8 @@ final class CloudChatTests: CloudPDFTestCase {
             ("网络基础", body + "\n网络基础 1"), ("网络基础", body + "\n1 网络基础"),
             ("网络基础", body + "\n《网络基础》 · 第 1 页"), ("网络基础", body + "\n1 / 4　网络基础"),
             ("网络基础", body + "\n网络基础 Page 1 of 4"),
+            ("网络基础", body + "\n网络基础 | 1"), ("1984", body + "\n1984 | 第 1 页"),
+            ("网络基础 2026", body + "\n网络基础 2026 / 1"),
             ("风机控制", body + "\n《⻛机 控制》")
         ] {
             for pdfTitle in [nil, original, "编辑部存档"] as [String?] {

@@ -345,8 +345,22 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
     }
 
     func testPrintedPDFTitlesWithSpacingAndYearsAreNotUnsentBody() throws {
-        for (title, footer) in [("风机控制", "《⻛机 控制》"), ("2026 网络基础", "2026 网络基础 · 第2页")] {
+        for (title, footer) in [
+            ("风机控制", "《⻛机 控制》"), ("2026 网络基础", "2026 网络基础 · 第2页"),
+            ("网络基础", "1 | 网络基础"), ("网络基础", "网络基础│1"), ("网络基础", "网络基础｜1"),
+            ("2026 网络基础", "1 / 2026 网络基础"), ("C++", "C++ | 1")
+        ] {
             let book = try makeBook(lines: ["连接需要三次握手。\n" + footer], pdfTitle: title)
+            let anchor = try text("握手", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources, [anchor], footer)
+        }
+    }
+
+    func testPageNumbersBesideCurrentBookChapterOrAuthorAreNotUnsentBody() throws {
+        for footer in ["控制 1", "Lin | 1", "第1页 │ 网络手册"] {
+            var book = try makeBook(lines: ["连接需要三次握手。\n" + footer])
+            book.title = "网络手册"
             let anchor = try text("握手", in: book)
             let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
             XCTAssertEqual(context.sources, [anchor], footer)

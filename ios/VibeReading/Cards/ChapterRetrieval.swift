@@ -17,7 +17,7 @@ enum ChapterRetrieval {
     private struct Headings {
         let names: Set<String>
         let paths: Set<String>
-        let titleDigests: Set<Data>
+        let digests: Set<Data>
         let missingOriginalTitle: Bool
     }
 
@@ -59,9 +59,10 @@ enum ChapterRetrieval {
             let paths = Set([title.path, pdfTitle.path, author.path, chapterTitle.path].compactMap {
                 $0.flatMap(pathHeadingKey)
             })
-            let printed = pdfTitle.outbound.map { PDFText.titleDigest($0, bookID: book.id) }
-            let headings = Headings(names: names, paths: paths,
-                                    titleDigests: Set([printed, book.originalTitleDigest].compactMap { $0 }),
+            var digests = Set(names.map { PDFText.titleDigest($0, bookID: book.id) })
+            if let printed = pdfTitle.outbound { digests.insert(PDFText.titleDigest(printed, bookID: book.id)) }
+            if let original = book.originalTitleDigest { digests.insert(original) }
+            let headings = Headings(names: names, paths: paths, digests: digests,
                                     missingOriginalTitle: book.originalTitleDigest == nil)
             sources += try retrieve(pdf: pdf, chapter: chapter, headings: headings,
                                     anchor: anchor, question: question)
@@ -219,9 +220,9 @@ enum ChapterRetrieval {
                 // 另一页出现的短句也可能已包含在选段或某个补充段落里。
                 guard unsent.contains(where: { $0.isLetter || $0.isNumber }),
                       !excerpts.contains(where: { $0.contains(unsent) }) else { continue }
-                // 只在核对剩余正文时比对印刷原题。同名正文仍可正常参与检索。
-                let titles = titleCandidates(unsent, bookID: anchor.page.bookID)
-                if !headings.titleDigests.isDisjoint(with: titles) { continue }
+                // 只在核对剩余正文时比对带页码的书目和原题。同名正文仍可正常参与检索。
+                let titles = headingCandidates(unsent, bookID: anchor.page.bookID)
+                if !headings.digests.isDisjoint(with: titles) { continue }
                 // 旧版已改名的书可能丢失原题。只剩一种独立短行时，它也可能是页脚书名。
                 if headings.missingOriginalTitle, unsent.count <= 160, !unsent.contains(where: \.isNewline) {
                     if possibleOldTitles.isEmpty { possibleOldTitles = titles }
@@ -245,23 +246,24 @@ enum ChapterRetrieval {
         return PDFText.matchingText(String(scalars[start...max(separator, last)]))
     }
 
-    private static var pageLabel: Regex<Substring> {
-        #/(?:page\s*|第\s*)?\d+(?:\s*页)?(?:\s*(?:/|of|共)\s*\d+(?:\s*页)?)?/#.ignoresCase()
-    }
-
     private static func resemblesPageLabel(_ line: String) -> Bool {
-        line.wholeMatch(of: pageLabel) != nil
+        let pattern = #/(?:page\s*|第\s*)?\d+(?:\s*页)?(?:\s*(?:/|of|共)\s*\d+(?:\s*页)?)?/#.ignoresCase()
+        return line.wholeMatch(of: pattern) != nil
     }
 
-    // 页码必须在一端且与书名分开。书名可能自带年份，两端分别比较，不改动原文。
-    private static func titleCandidates(_ text: String, bookID: String) -> Set<Data> {
+    // 分隔符两侧分别尝试完整页码，避免把「年鉴 2026 / 1」的年份当成页码的一部分。
+    // 只比对另一侧，不拆开 m2 等连续正文，也不改动选段。
+    private static func headingCandidates(_ text: String, bookID: String) -> Set<Data> {
         var candidates: Set<Data> = [PDFText.titleDigest(text, bookID: bookID)]
+        guard text.contains(where: \.isNumber) else { return candidates }
         let line = text.trimmingCharacters(in: headingMargins)
-        for label in line.matches(of: pageLabel) {
-            let before = line[..<label.range.lowerBound], after = line[label.range.upperBound...]
-            guard before.isEmpty || after.isEmpty, let boundary = before.isEmpty ? after.first : before.last,
-                  boundary.isWhitespace || boundary.isPunctuation else { continue }
-            candidates.insert(PDFText.titleDigest(String(before.isEmpty ? after : before), bookID: bookID))
+        for index in line.indices {
+            let separator = line[index]
+            guard separator.isWhitespace || separator.isPunctuation || separator.isSymbol else { continue }
+            let before = line[..<index].trimmingCharacters(in: headingMargins)
+            let after = line[line.index(after: index)...].trimmingCharacters(in: headingMargins)
+            if resemblesPageLabel(before) { candidates.insert(PDFText.titleDigest(after, bookID: bookID)) }
+            if resemblesPageLabel(after) { candidates.insert(PDFText.titleDigest(before, bookID: bookID)) }
         }
         return candidates
     }
