@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-24 00:36（Asia/Shanghai）
+最后更新：2026-12-24 00:58（Asia/Shanghai）
 更新者：Codex
 交接基线：[`a9ee483`](https://github.com/anbulang/vibe-reading/commit/a9ee48389b77c9cd567c09734237d78545993a72)（每次接手时重新核对当前分支）
 
@@ -20,6 +20,7 @@
 
 ## 已完成
 
+- 2026-12-24 00:58 #11 的 [PR #20](https://github.com/anbulang/vibe-reading/pull/20) 补上[改名与短章回归](docs/research/2026-12-23-card-ai-baseline.md#pr-审查补验)。首次手动改名时，只在本机书目保留原题摘要供比对。页脚、问句标题、同行页码及缺失摘要的旧书均有验证。空书库也能直接关闭云端文字辅助和删除密钥。
 - 2026-12-24 00:36 #11 已在 [PR #20](https://github.com/anbulang/vibe-reading/pull/20) 提交合并审查。整合提交 `5c3719b` 的 `ReaderSession` 同时保留原卡回写与工具切换时的焦点保护。审查记录、最终提交和合并结果见该 PR。
 - 2026-12-24 00:31 #11 分支整合了 [PR #17](https://github.com/anbulang/vibe-reading/pull/17) 的画布焦点修复、[PR #18](https://github.com/anbulang/vibe-reading/pull/18) 的现场验收资料与 [PR #19](https://github.com/anbulang/vibe-reading/pull/19) 的焦点组合测试。保留第一阶段验收记录和第二阶段任务清单。
 - 2026-12-23 18:03 [PR #19](https://github.com/anbulang/vibe-reading/pull/19) 补上 [PR #17](https://github.com/anbulang/vibe-reading/pull/17) 审查建议的[焦点组合测试](ios/VibeReadingTests/InkInteractionTests.swift)。保留原有两项焦点用例。新用例等待 PDFKit 挂载可写画布，再让正文外的草稿框获得焦点。切回「选文」时和刷新工具后都检查草稿框仍有焦点、画布已停用。应用代码未改动。
@@ -237,7 +238,7 @@
 
 ## 下一步
 
-**#11 原卡对话。** 对照[真机与模型待验收](docs/research/2026-12-23-card-ai-baseline.md#真机与模型待验收)，在获准后分别检查 iPad 原卡交互、引用定位与钥匙串，以及 DeepSeek 实际解释、两轮追问和引用质量。当前不占用 iPad，不使用个人密钥或付费服务。
+**#11 原卡对话。** 真机回归加入空书库关闭授权和确认删除密钥。对照[真机与模型待验收](docs/research/2026-12-23-card-ai-baseline.md#真机与模型待验收)，在获准后分别检查 iPad 原卡交互、引用定位与钥匙串，以及 DeepSeek 实际解释、两轮追问和引用质量。当前不占用 iPad，不使用个人密钥或付费服务。
 
 **焦点回归。** 另获准使用配对 iPad 且设备空闲、解锁后，在独立「书库验证」中运行 `testReturningToSelectionWithActiveCanvasKeepsFocusOutsidePDF` 和两项原有焦点测试。用自制 PDF，结束后恢复不带测试插件的独立 Release。
 
@@ -377,6 +378,7 @@
 
 ## 验证与限制
 
+- 2026-12-24 00:58 `46dedbb` 的 Mac Debug、Release 各通过 266/266，临时会话工程通过 213/213，含 97 项重叠、25 项原卡会话用例。60 次本机拦截仅取主动选词，双卡 20 份请求与预期一致。通用 iPad 无签名 Debug 测试构建和 Release 构建通过。532 项单元与集成、76 项界面用例已编译，未在设备执行。实际交互、钥匙串和真实服务仍待验收。最终审查与合并记录见 [PR #20](https://github.com/anbulang/vibe-reading/pull/20)。
 - 2026-12-24 00:36 `5c3719b` 整合后从 Git 文件树独立导出。Mac Debug、Release 各 259/259 通过。临时会话工程 201/201，含 91 项重叠，20 份自制请求与已核对的样本一致。通用 iPad 无签名 Debug 测试构建及 Release 构建通过。已核对 524 个单元与集成和 75 个界面测试方法均已编译，含三项焦点测试。发布包未附测试样书或调试入口。未执行设备测试或真实服务联调。
 - 2026-12-23 18:03 独立签名测试包已编译 408 项单元与集成、69 项界面测试。核对名称后确认原有 476 项齐全，新增 1 项焦点组合测试。Mac Debug 和 Release 各通过 168 项独立逻辑测试。配对 iPad 需要解锁，此次未在真机执行，未使用模拟器。最终构建、审查和合并记录见 [PR #19](https://github.com/anbulang/vibe-reading/pull/19)。
 - 2026-12-23 18:02 `33b4eaf` 的 Mac 独立测试 Debug 和 Release 各 259/259，临时会话工程 201/201，其中 91 项重叠。核对自制样书的 5 份请求、短章 8 种选段组合和 3000 字选段及 3 段各 480 字的边界。通用 iPad 无签名 Debug 测试构建和 Release 构建均成功。521 个单元与集成、75 个界面用例只核对编译产物。未运行 iPad 或模拟器，未使用真实钥匙串或调用 DeepSeek。
