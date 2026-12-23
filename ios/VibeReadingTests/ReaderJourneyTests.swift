@@ -12,6 +12,12 @@ final class ReaderJourneyTests: XCTestCase {
         let manual = try XCTUnwrap(DebugFixture.open(arguments: ["-vr-fixture", "fresh"], defaults: defaults))
         let auto = try XCTUnwrap(DebugFixture.open(arguments: ["-vr-fixture", "fresh", "-vr-automation"], defaults: defaults))
         XCTAssertNotEqual(manual.root, auto.root)
+        let cloud = try XCTUnwrap(DebugFixture.open(arguments: ["-vr-fixture", "fresh", "-vr-automation", "-vr-cloud"],
+                                                    defaults: defaults))
+        XCTAssertTrue(cloud.root.path.hasPrefix(URL.temporaryDirectory.path))
+        XCTAssertFalse(cloud.makeSession().cloudSettings.localOnly)
+        XCTAssertTrue(cloud.makeSession().cloudSettings.hasKey)
+        XCTAssertTrue(auto.makeSession().cloudSettings.localOnly)
         XCTAssertEqual(DebugFixture.open(arguments: ["-vr-fixture", "resume"], defaults: defaults)?.root, manual.root)
         XCTAssertEqual(DebugFixture.open(arguments: ["-vr-fixture", "resume", "-vr-automation"], defaults: defaults)?.root,
                        auto.root)

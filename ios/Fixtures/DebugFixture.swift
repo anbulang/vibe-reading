@@ -7,6 +7,7 @@ import PencilKit
 struct DebugFixture {
     let root: URL
     let fresh: Bool
+    private var cloud: (key: Bool, hold: Bool, failOnce: Bool)?
     var hasDelayedReply: Bool { fresh && ProcessInfo.processInfo.arguments.contains("-vr-chat-history") }
 
     func deliverReply(_ session: ReaderSession, card: ReadingCard) {
@@ -27,6 +28,13 @@ struct DebugFixture {
     static let current = open(arguments: ProcessInfo.processInfo.arguments, defaults: .standard)
 
     static func open(arguments args: [String], defaults: UserDefaults) -> DebugFixture? {
+        if args.contains("-vr-cloud") {
+            // 只用临时样书，不读取或改写任何续读标识。
+            let root = URL.temporaryDirectory.appending(path: "\(UUID().uuidString)/Books", directoryHint: .isDirectory)
+            return DebugFixture(root: root, fresh: true, cloud: (!args.contains("-vr-no-key"),
+                                                                  args.contains("-vr-hold-reply"),
+                                                                  args.contains("-vr-fail-once")))
+        }
         guard let index = args.firstIndex(of: "-vr-fixture"), args.indices.contains(index + 1) else { return nil }
         let mode = args[index + 1]
         guard mode == "fresh" || mode == "resume" else { return nil }
@@ -59,6 +67,23 @@ struct DebugFixture {
     }
 
     func makeSession() -> ReaderSession {
+        if let cloud {
+            var failOnce = cloud.failOnce
+            let settings = CloudSettings { _ in
+                if cloud.hold { try await Task.sleep(for: .seconds(60)) }
+                if failOnce {
+                    failOnce = false
+                    throw CloudError.timeout
+                }
+                let reply = #"""
+                {"choices":[{"finish_reason":"stop","message":{"role":"assistant",
+                "content":"{\"type\":\"explanation\",\"text\":\"每个输入都与下一个词元配对。\",\"sources\":[1]}"}}]}
+                """#
+                return (Data(reply.utf8), 200)
+            }
+            try? settings.save(root: "https://books.invalid", model: "sample", key: cloud.key ? "synthetic" : nil)
+            return ReaderSession(root: root, cloudSettings: settings)
+        }
         guard fresh, ProcessInfo.processInfo.arguments.contains("-vr-fail-draft-once") else {
             return ReaderSession(root: root)
         }
@@ -95,7 +120,13 @@ struct DebugFixture {
             session.showsSidebar = true
             // 预置卡来自样书，首次保存提示留给测试里的真实选文。
             let id = session.record.cards.upsert(anchor, action: .mark(.yellow))
-            if hasDelayedReply {
+            if cloud != nil, args.contains("-vr-interrupted-local") {
+                session.record.cards.update(id) { card in
+                    card.conversation.pendingQuote = anchor.quote
+                    card.conversation.interrupt()
+                    card.conversation.draft = "123"
+                }
+            } else if hasDelayedReply {
                 session.record.cards.update(id) { card in
                     for n in 1...14 {
                         card.conversation.append(.assistant, text: "历史解答 \(n) · 每个位置都要预测下一个词元。", quote: anchor.quote)

@@ -218,6 +218,16 @@ final class ReaderController: UIViewController {
         overlays.updateTools()
     }
 
+    func locateCitation(_ anchor: TextAnchor) -> Bool {
+        // 普通卡片即使失配仍能定位到大致区域，历史引用必须先逐行核对。
+        guard session.canNavigate, let bookID, session.book?.id == bookID,
+              let document = pdf.document, anchor.canLocate(in: document, bookID: bookID) else {
+            session.notice("这条引用与原文不符，请核对原书。")
+            return false
+        }
+        return go(to: .text(anchor), flash: true)
+    }
+
     @discardableResult
     func go(to source: CardSource, flash: Bool = true) -> Bool {
         let key = source.page

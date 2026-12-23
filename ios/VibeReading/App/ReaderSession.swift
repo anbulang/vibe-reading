@@ -49,6 +49,10 @@ private struct FirstSaveTips {
 final class ReaderSession {
     let library: BookLibrary
     let explanation: any ExplanationProviding
+    let cloudSettings: CloudSettings
+    let lookup: CloudLookup
+    let conversationRequests = ConversationRequests()
+    var cloudConfirmation: CloudConfirmation?
     let store: ReaderStore
     let ink: InkSession
     let removals = CardRemovalHistory()
@@ -64,7 +68,11 @@ final class ReaderSession {
             focus(on: nil)
         }
     }
-    var activeCardID: UUID?
+    var activeCardID: UUID? {
+        didSet { if oldValue != activeCardID { viewingCitation = false } }
+    }
+    // 窄栏回看引用时暂时让出纸面，保留当前对话和消息位置。
+    var viewingCitation = false
     // 定位原文不发起解释。每次明确点选都允许把滚远的列表移回同一张卡。
     struct CardReveal: Equatable {
         let id: UUID
@@ -91,14 +99,20 @@ final class ReaderSession {
         cardReveal = reveal ? id.map { CardReveal(id: $0) } : nil
     }
 
+    func revealSidebar() {
+        // 同一张卡再次打开时 ID 不变，也要退出窄屏的引用回看。
+        viewingCitation = false
+        showsSidebar = true
+        syncPreferences()
+    }
+
     func focusMark(_ id: UUID, existing: Bool, markY: CGFloat? = nil) {
         guard let book, let card = record.cards[id], card.source.page.bookID == book.id,
               card.displayHighlight != nil else { return }
         if existing {
             if activeCardID != nil, activeCardID != id { closeConversation() }
             panelMarkY = markY
-            showsSidebar = true
-            syncPreferences()
+            revealSidebar()
         }
         guard activeCardID == nil else { return }
         focus(on: id, reveal: true)
@@ -159,7 +173,9 @@ final class ReaderSession {
             changed(immediate: true)
         case .explain:
             // 直接滑到「解释」时同样标记，但不覆盖原有颜色。
-            if record.cards[id]?.displayHighlight == nil { record.cards.update(id) { $0.mark(.yellow) } }
+            if record.cards[id]?.displayHighlight == nil, record.cards[id]?.highlightPreference != .removed {
+                record.cards.update(id) { $0.mark(.yellow) }
+            }
             openExplanation(cardID: id)
         }
         return id
@@ -199,7 +215,13 @@ final class ReaderSession {
             (tools.activity == .idle || tools.activity == .editing)
     }
     var toast: String?
-    var busy = false
+    var busy = false {
+        didSet {
+            guard oldValue != busy else { return }
+            if busy { conversationRequests.beginTransition() }
+            else { for reply in conversationRequests.endTransition() { deliver(reply) } }
+        }
+    }
     var readOnly = false
     var pendingReadOnlyImport: URL?
     var message: String?
@@ -223,13 +245,24 @@ final class ReaderSession {
     @ObservationIgnored private var saveTips: FirstSaveTips
 
     init(root: URL = BookLibrary.defaultRoot, tipDefaults: UserDefaults? = nil,
+         cloudSettings: CloudSettings? = nil, lookup: CloudLookup = .init(),
          writer: @escaping ReaderStore.Write = AtomicFiles.write,
          explanation: any ExplanationProviding = LocalExplanation()) {
         saveTips = FirstSaveTips(defaults: tipDefaults ?? (root == BookLibrary.defaultRoot ? .standard : nil))
         self.explanation = explanation
+        self.lookup = lookup
+        if let cloudSettings { self.cloudSettings = cloudSettings }
+        else if root == BookLibrary.defaultRoot { self.cloudSettings = .live() }
+        else {
+            // 注入目录的测试与 DEBUG 样书不读取设备配置，沿用本地解释。
+            let local = CloudSettings()
+            try? local.disable()
+            self.cloudSettings = local
+        }
         library = BookLibrary(root: root)
         store = ReaderStore(root: root, write: writer)
         ink = InkSession(store:store)
+        self.cloudSettings.onRevoke = { [weak self] in self?.revokeCloudRequests() }
         ink.writeProgress = { [weak self] writing in
             self?.inkSaving = writing
             if !writing { self?.showFirstSaveTip() }
@@ -320,7 +353,7 @@ final class ReaderSession {
         defer { busy = false }
         let books = try await library.rename(item, to: title)
         if book?.id == item.id, let renamed = books.first(where: { $0.id == item.id }) {
-            book?.title = renamed.title
+            book?.applyRename(renamed)
         }
         return books
     }
@@ -350,6 +383,7 @@ final class ReaderSession {
             await recordWriter?.value
         } else {
             await ink.flush()
+            await conversationRequests.flush()
         }
         try ink.beginRemoval(of: ids, closingReader: current)
         var deleted = false
@@ -358,6 +392,7 @@ final class ReaderSession {
         guard try await !store.hasPending(for: ids) else { throw LibraryError.unsaved }
         let result = try await library.delete(confirmed)
         deleted = true
+        conversationRequests.invalidate { ids.contains($0.bookID) }
         for id in ids { controller?.overlays.discardOverlays(for: id) }
         if current {
             controller?.selection.cancel()
@@ -392,8 +427,9 @@ final class ReaderSession {
         panelMarkY = nil
         focus(on: nil)
         activeCardID = nil
+        cloudConfirmation = nil
         record = incoming
-        record.cards.recoverInterruptedRequests()
+        record.cards.recoverInterruptedRequests(retaining: conversationRequests.activeRequests)
         tools = ToolState()
         tools.color = incoming.color
         tools.lastInk = incoming.inkTool
@@ -492,6 +528,7 @@ final class ReaderSession {
         enqueueRecord()
         await recordWriter?.value
         await ink.flush()
+        await conversationRequests.flush()
         if await store.hasPending { saveFailed = true }
     }
 

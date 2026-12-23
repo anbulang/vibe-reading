@@ -170,6 +170,8 @@ extension ReaderSession {
     }
 
     private func didDelete(_ card: ReadingCard) {
+        conversationRequests.invalidate { $0.cardID == card.id && $0.bookID == card.source.page.bookID }
+        if cloudConfirmation?.cardID == card.id { cloudConfirmation = nil }
         removals.push(.card(card))
         if activeCardID == card.id {
             activeCardID = nil
@@ -213,10 +215,7 @@ extension ReaderSession {
                 record.cards.remove(current.id)
                 clearMissingListPosition(current.id)
             }
-            if card.conversation.pendingID != nil {
-                card.conversation.pendingID = nil
-                card.conversation.failed = true
-            }
+            if card.conversation.pendingID != nil { card.conversation.interrupt() }
             record.cards.insert(card)
         case .highlight(let id, let color, let preference):
             guard let card = editableCard(id), card.displayHighlight == nil else { return }

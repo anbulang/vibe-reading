@@ -215,6 +215,7 @@ final class LibraryJourneyTests: XCTestCase {
         rename(other, to: "atlas", in: app)
         tap(app.buttons["library.select"])
         tap(app.buttons["library.selectAll"])
+        XCTAssertFalse(app.buttons["library.cloudSettings"].exists)
         tap(app.buttons["library.batch.delete"])
         for id in ids {
             let key = id.replacingOccurrences(of: "library.book.", with: "library.batch.review.")
@@ -372,6 +373,7 @@ final class LibraryJourneyTests: XCTestCase {
         showLibrary(app)
         if app.frame.width >= 800 {
             checkAction("library.resume", title: "继续阅读", in: app)
+            checkAction("library.cloudSettings", title: "云端文字辅助", in: app)
             checkAction("book.open", title: "打开 PDF", in: app)
             checkAction("library.import", title: "导入 PDF", in: app)
         }
@@ -909,6 +911,41 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertFalse(app.buttons["book.open"].frame.intersects(app.buttons["library.import"].frame))
     }
 
+    func testEmptyLibraryCanRevokeCloudAccessAndDeleteTheSavedKey() {
+        let app = launch(extra: ["-vr-cloud", "-vr-empty-library"])
+        assertLibraryHome(app)
+        XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
+        let settings = app.buttons["library.cloudSettings"]
+        tap(settings)
+        let receiver = app.staticTexts["cloud.receiver"]
+        guard receiver.waitForExistence(timeout: 6), receiver.label.contains("books.invalid") else {
+            return XCTFail("未进入隔离的云端测试配置")
+        }
+        let enable = app.buttons["cloud.enable"]
+        tap(enable)
+        XCTAssertTrue(enable.waitForNonExistence(timeout: 6))
+        tap(app.buttons["cloud.done"])
+
+        tap(settings)
+        let disable = app.buttons["cloud.disable"]
+        XCTAssertTrue(disable.waitForExistence(timeout: 6))
+        XCTAssertFalse(enable.exists)
+        tap(disable)
+        XCTAssertTrue(enable.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        let delete = app.buttons["cloud.delete"]
+        if !delete.exists || !delete.isHittable { app.swipeUp() }
+        tap(delete)
+        tap(app.buttons["删除密钥"])
+        XCTAssertTrue(delete.waitForNonExistence(timeout: 6))
+        tap(app.buttons["cloud.done"])
+
+        tap(settings)
+        XCTAssertTrue(enable.waitForExistence(timeout: 6))
+        XCTAssertFalse(enable.isEnabled)
+        tap(app.buttons["cloud.done"])
+        assertLibraryHome(app)
+    }
+
     func testPortraitReturnToBookKeepsThePageAndSidebarFitsBesideResults() {
         let app = launch()
         showLibrary(app)
@@ -1006,9 +1043,12 @@ final class LibraryJourneyTests: XCTestCase {
         assertLibraryHome(app)
         let open = app.buttons["book.open"]
         let add = app.buttons["library.import"]
+        let settings = app.buttons["library.cloudSettings"]
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
             XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            XCTAssertTrue(settings.isHittable)
+            XCTAssertEqual(settings.label, "云端文字辅助")
             capture(orientation.isPortrait ? "Pages-Empty-Large-Portrait" : "Pages-Empty-Large")
             XCTAssertLessThanOrEqual(open.frame.maxY, add.frame.minY)
             for button in [open, add] {

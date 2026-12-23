@@ -69,6 +69,7 @@ struct ReaderScreen: View {
     @State private var readerHost = PDFReaderHost()
     @State private var path: [Page] = []
     @State private var choosingBook = false
+    @State private var showingCloudSettings = false
 
     var body: some View {
         Group {
@@ -173,6 +174,15 @@ struct ReaderScreen: View {
             .padding(.top, 64)
         }
         .disabled(session.busy)
+        .sheet(isPresented: $showingCloudSettings) {
+            CloudSettingsView(settings: session.cloudSettings)
+        }
+        .sheet(isPresented: Binding(
+            get: { session.cloudConfirmation != nil },
+            set: { if !$0 { session.cloudConfirmation = nil } }
+        )) {
+            CloudConfirmationView(session: session)
+        }
         .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
             switch result {
             case .success(let url): Task { await session.load(url) }
@@ -238,6 +248,11 @@ struct ReaderScreen: View {
                 }
                 .accessibilityIdentifier("chapters.manage")
                 .disabled(!session.canManageChapters)
+                Button("云端文字辅助", systemImage: "cloud") {
+                    prepareToLeaveReader()
+                    showingCloudSettings = true
+                }
+                .accessibilityIdentifier("cloud.settings")
                 Section(book.title) {
                     ForEach(book.chapters) { chapter in
                         Button {
@@ -277,7 +292,8 @@ struct ReaderScreen: View {
             }
             Button {
                 session.controller?.selection.cancel()
-                session.showsSidebar.toggle()
+                if session.viewingCitation { session.viewingCitation = false }
+                else { session.showsSidebar.toggle() }
             } label: {
                 Image(systemName: "sidebar.right").font(.title3).frame(width: 44, height: 44)
             }
@@ -321,7 +337,7 @@ struct ReaderScreen: View {
     private func content(_ book: Book) -> some View {
         GeometryReader { proxy in
             let markY = session.activeCardID == nil && session.tools.mode == .select ? session.panelMarkY : nil
-            let panel = CardPanelLayout(size: proxy.size, visible: session.showsSidebar, markY: markY)
+            let panel = CardPanelLayout(size: proxy.size, visible: session.showsSidebar && !session.viewingCitation, markY: markY)
             ZStack(alignment: panel.alignment) {
                 PDFReader(book: book, session: session, host: readerHost, sidebarInsets: panel.insets)
                     .overlay {
@@ -345,8 +361,22 @@ struct ReaderScreen: View {
                     .background(Color(uiColor: .secondarySystemBackground))
                     .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5) }
                     .shadow(color: .black.opacity(panel.height == nil ? 0 : 0.10), radius: 10)
+                    .opacity(session.viewingCitation ? 0 : 1)
+                    .accessibilityHidden(session.viewingCitation)
+                    .allowsHitTesting(!session.viewingCitation)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if session.viewingCitation {
+                    Button("返回对话", systemImage: "bubble.left.and.text.bubble.right") {
+                        session.viewingCitation = false
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .padding(24)
+                    .accessibilityIdentifier("citation.return")
+                }
+            }
+            .onChange(of: panel.wide) { if panel.wide { session.viewingCitation = false } }
         }
         .ignoresSafeArea(.container, edges: .bottom)
     }

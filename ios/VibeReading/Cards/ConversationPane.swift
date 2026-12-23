@@ -102,14 +102,18 @@ struct ConversationPane: View {
     @State private var follow = ConversationScroll()
     @State private var scroll = ScrollPosition(edge: .bottom)
     @State private var scrolling = false
+    @State private var settingsOpen = false
+    @State private var citation: ConversationCitation?
     private var chat: CardConversation { card.conversation }
+    private var mode: ReadingCard.ConversationMode { card.conversationMode(session.cloudSettings) }
     private var accent: Color {
         card.hasExplanation ? Color(uiColor: HighlightColor.aurora.color) : .accentColor
     }
     private var title: String {
         if let customTitle = card.customTitle { return customTitle }
         guard let text = card.source.text else { return "手写笔记" }
-        return LocalExplanation.Script(quote: text.quote)?.title ?? "选段解释"
+        if mode == .local, let script = LocalExplanation.Script(quote: text.quote) { return script.title }
+        return "选段解释"
     }
 
     var body: some View {
@@ -119,6 +123,8 @@ struct ConversationPane: View {
             composer
         }
         .background(Color(uiColor: .secondarySystemBackground))
+        .sheet(isPresented: $settingsOpen) { CloudSettingsView(settings: session.cloudSettings) }
+        .sheet(item: $citation) { item in citationPreview(item.anchor) }
         .onChange(of: editing) { _, focused in
             excerpt.update(excerpt.space, editing: focused)
             if focused && session.tools.activity == .idle { session.tools.activity = .editing }
@@ -152,22 +158,45 @@ struct ConversationPane: View {
             #endif
             // 复用顶栏空位，键盘收放时不占用或遮住历史消息的可视区域。
             if showsNewReply { newReplyButton }
-            ViewThatFits(in: .horizontal) {
-                Text("模拟解释")
-                Text("模拟")
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
-            .background(accent.opacity(0.1), in: Capsule())
-            .accessibilityLabel("模拟解释")
-            .accessibilityIdentifier("chat.local")
-            .layoutPriority(2)
+            modeButton
             CardActions(session: session, card: card, wide: wide, inConversation: true) {
                 editing = false
                 edit()
             }
         }
         .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 62)
+    }
+
+    private func showSettings() {
+        editing = false
+        settingsOpen = true
+    }
+
+    private var modeButton: some View {
+        let label: (title: String, short: String, id: String) = switch mode {
+        case .local: ("离线模拟", "模拟", "chat.local")
+        case .choose: ("选择模式", "设置", "chat.choose")
+        case .cloud: ("AI 解释", "AI", "chat.cloud")
+        case .closed: ("AI 已关闭", "已关", "chat.closed")
+        case .newService: ("地址已变更", "变更", "chat.newService")
+        }
+        return Button(action: showSettings) {
+            ViewThatFits(in: .horizontal) {
+                Text(label.title).fixedSize()
+                Text(label.short).fixedSize()
+                Image(systemName: "gearshape").font(.system(size: 19))
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(accent).padding(.horizontal, 10).padding(.vertical, 5)
+            .background(accent.opacity(0.1), in: Capsule())
+            .frame(minWidth: 44, maxWidth: 100, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label.title)
+        .accessibilityHint("打开云端文字辅助设置")
+        .accessibilityIdentifier(label.id)
+        .layoutPriority(2)
     }
 
     private func nearEnd(_ geometry: ScrollGeometry) -> Bool {
@@ -186,7 +215,12 @@ struct ConversationPane: View {
                     Divider()
                 }
                 ForEach(chat.messages) { message in
-                    if let quote = message.excerpt, quote != card.source.text?.quote {
+                    if let prompt = message.cloud {
+                        let original = prompt.origin.source.anchor
+                        if original != card.source.text, message.role == .reader || prompt.readerID == nil {
+                            reference(.init(anchor: original, title: "当时的选段", position: nil))
+                        }
+                    } else if let quote = message.excerpt, quote != card.source.text?.quote {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("当时的选段", systemImage: "text.quote").font(.caption.weight(.medium))
                             Text(quote).font(.callout).textSelection(.enabled)
@@ -197,13 +231,7 @@ struct ConversationPane: View {
                     }
                     bubble(message)
                 }
-                if chat.pendingID != nil {
-                    ProgressView("正在准备示例…").font(.footnote)
-                } else if chat.failed {
-                    Label("上次的解释未完成", systemImage: "exclamationmark.circle").font(.callout)
-                    Button("重试", systemImage: "arrow.clockwise") { session.retryExplanation(cardID: card.id) }
-                        .accessibilityIdentifier("chat.retry")
-                }
+                conversationActions
                 Color.clear.frame(height: 4)
             }
             .padding(.horizontal, 20)
@@ -230,6 +258,74 @@ struct ConversationPane: View {
             guard count > previous else { return }
             if follow.messagesAdded(chat.messages[previous...], scrolling: scrolling) { scroll.scrollTo(edge: .bottom) }
         }
+        .onChange(of: chat.failed) { _, failed in
+            if failed && follow.followsLatest && !scrolling { scroll.scrollTo(edge: .bottom) }
+        }
+    }
+
+    @ViewBuilder private var conversationActions: some View {
+        if chat.pendingID != nil {
+            ProgressView(chat.cloud == nil ? "正在准备示例…" : "正在解释…").font(.footnote)
+        } else if chat.failed {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(chat.cloudFailure?.localizedDescription ?? "上次的解释未完成", systemImage: "exclamationmark.circle")
+                    .font(.callout)
+                if !session.readOnly {
+                    if chat.cloud == nil {
+                        retryButton
+                        if card.source.text != nil { explainButton }
+                    } else {
+                        switch session.cloudRetryState(cardID: card.id) {
+                        case .enable: enableButton
+                        case .ready, .confirm: retryButton
+                        case .restart:
+                            Text("请核对当前服务和选段后重新解释，原问题会保留。").font(.callout)
+                            explainButton
+                        }
+                        Button("放弃本次重试，另问") { session.abandonRetry(cardID: card.id) }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("chat.abandon")
+                    }
+                }
+            }
+        } else if !session.readOnly && card.source.text != nil {
+            switch mode {
+            case .closed:
+                Text("云端文字辅助已关闭。可以查看历史、编辑草稿。").font(.callout)
+                enableButton
+            case .newService:
+                Text("服务地址已更换，请先重新解释当前选段。").font(.callout)
+                explainButton
+            case .local, .choose:
+                explainButton
+            case .cloud:
+                if chat.cloud?.origin.source.anchor != card.source.text || chat.messages.isEmpty { explainButton }
+            }
+        }
+    }
+
+    private var explainButton: some View {
+        Button("用 AI 解释这段", systemImage: "sparkles") {
+            editing = false
+            session.requestCloudExplanation(cardID: card.id)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("chat.explain")
+    }
+
+    private var enableButton: some View {
+        Button("核对并开启云端文字辅助", systemImage: "cloud", action: showSettings)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("chat.enable")
+    }
+
+    private var retryButton: some View {
+        Button("重试", systemImage: "arrow.clockwise") {
+            editing = false
+            session.retryExplanation(cardID: card.id)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("chat.retry")
     }
 
     private var newReplyButton: some View {
@@ -297,16 +393,74 @@ struct ConversationPane: View {
         return HStack(alignment: .top, spacing: 9) {
             if reader { Spacer(minLength: 28) }
             else {
-                Image(systemName: LocalExplanation.providesContent(message.text) ? "sparkles" : "info.circle")
+                Image(systemName: message.isExplanation ? "sparkles" : "info.circle")
                     .foregroundStyle(accent).padding(.top, 9).accessibilityHidden(true)
             }
-            Text(text).lineSpacing(4).textSelection(.enabled)
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .background(reader ? Color.accentColor.opacity(0.14) : Color(uiColor: .systemBackground),
-                            in: .rect(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(.quaternary, lineWidth: reader ? 0 : 0.6))
-                .accessibilityIdentifier(reader ? "chat.question" : "chat.reply")
+            VStack(alignment: reader ? .trailing : .leading, spacing: 5) {
+                // 纯示例沿用紧凑布局，混合对话中逐条标明来源。
+                if chat.cloud != nil {
+                    let origin = message.cloud == nil ? "离线模拟" : (reader ? "AI 对话" : "AI 解释")
+                    Text(reader ? "我 · \(origin)" : origin).font(.caption).foregroundStyle(.secondary)
+                }
+                Text(verbatim: text).lineSpacing(4).textSelection(.enabled)
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .background(reader ? Color.accentColor.opacity(0.14) : Color(uiColor: .systemBackground),
+                                in: .rect(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(.quaternary, lineWidth: reader ? 0 : 0.6))
+                    .accessibilityIdentifier(reader ? "chat.question" : "chat.reply")
+                ForEach(message.citations) { item in reference(item) }
+            }
             if !reader { Spacer(minLength: 4) }
+        }
+    }
+
+    @ViewBuilder private func reference(_ item: ConversationCitation) -> some View {
+        let anchor = item.anchor
+        if anchor.valid, !anchor.needsReview, let book = session.book,
+           anchor.page.bookID == book.id, anchor.page.index < book.pageCount {
+            Button {
+                editing = false
+                citation = item
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("\(item.title) · 第 \(anchor.page.index + 1) 页", systemImage: "text.quote")
+                        .font(.subheadline.weight(.medium))
+                    Text(verbatim: anchor.quote).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(item.position == nil ? 3 : 1)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(item.title)，第 \(anchor.page.index + 1) 页，\(anchor.quote)")
+            .accessibilityIdentifier(item.position.map { "chat.citation.\($0)" } ?? "chat.original")
+        } else {
+            Label("请核对原文", systemImage: "exclamationmark.circle").font(.caption)
+        }
+    }
+
+    private func citationPreview(_ anchor: TextAnchor) -> some View {
+        NavigationStack {
+            ScrollView {
+                Text(verbatim: anchor.quote).font(.system(.body, design: .serif))
+                    .lineSpacing(6).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+                    .accessibilityIdentifier("citation.quote")
+            }
+            .navigationTitle("第 \(anchor.page.index + 1) 页原文")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("返回对话") { citation = nil }.accessibilityIdentifier("citation.close")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("回到原文") {
+                        citation = nil
+                        if session.controller?.locateCitation(anchor) == true && !wide { session.viewingCitation = true }
+                    }
+                    .accessibilityIdentifier("citation.locate")
+                }
+            }
         }
     }
 
@@ -326,7 +480,8 @@ struct ConversationPane: View {
                 Image(systemName: "arrow.up.circle.fill").font(.system(size: 29))
                     .frame(width: 48, height: 48)
             }
-            .disabled(chat.pendingID != nil || chat.failed || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(chat.pendingID != nil || chat.failed || chat.draft.libraryNameKey.isEmpty ||
+                      (mode != .local && mode != .cloud))
             .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
         }
         .disabled(session.readOnly)

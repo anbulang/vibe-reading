@@ -1,3 +1,4 @@
+import CryptoKit
 import PDFKit
 
 struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
@@ -5,6 +6,7 @@ struct ShelfBook: Identifiable, Codable, Sendable, Equatable {
     var title: String
     let pageCount: Int?
     var customTitle: Bool?
+    var originalTitleDigest: Data?
     var entryID: UUID?
     var sourceVersion: LibrarySourceVersion?
     var isPinned = false
@@ -61,6 +63,10 @@ extension ShelfBook {
         title = try values.decode(String.self, forKey: .title)
         pageCount = try values.decodeIfPresent(Int.self, forKey: .pageCount)
         customTitle = try values.decodeIfPresent(Bool.self, forKey: .customTitle)
+        if customTitle == true, let digest = try? values.decode(Data.self, forKey: .originalTitleDigest),
+           digest.count == SHA256.Digest.byteCount {
+            originalTitleDigest = digest
+        }
         entryID = try values.decodeIfPresent(UUID.self, forKey: .entryID)
         // 封面读取和删除共用已核实的版本。缺失或损坏时重新核验，不能让整份书单失效。
         sourceVersion = try? values.decode(LibrarySourceVersion.self, forKey: .sourceVersion)
@@ -188,11 +194,11 @@ extension BookLibrary {
         return index
     }
 
-    func currentReference() throws -> (id: String, title: String)? {
+    func currentReference() throws -> (id: String, title: String, item: ShelfBook?)? {
         guard let data = try AtomicFiles.read(currentURL, in: root) else { return nil }
         let index = try decodeIndex(data)
         guard let id = index.id, let title = index.title else { return nil }
-        return (id, title)
+        return (id, title, index.recent?.first { $0.id == id })
     }
 
     func knownTitle(for id: String) throws -> String? {
@@ -324,6 +330,10 @@ extension BookLibrary {
     func rename(_ item: ShelfBook, to title: String) throws -> [ShelfBook] {
         guard let name = item.newTitle(title) else { throw LibraryEditError.invalidTitle }
         var state = try editableShelf(for: item)
+        // 只在首次改名时保留摘要，不把旧版改过的别名当作导入原题。
+        if item.customTitle != true {
+            state.books[state.offset].originalTitleDigest = PDFText.titleDigest(item.title, bookID: item.id)
+        }
         state.books[state.offset].title = name
         state.books[state.offset].customTitle = true
         try saveShelf(state.books, currentID: state.currentID)
@@ -350,14 +360,15 @@ extension BookLibrary {
         let importedAt: Date?
         if let previous {
             importedAt = previous.importedAt
-            if previous.customTitle == true { book.title = previous.title }
+            book.applyRename(previous)
         } else {
             importedAt = installedAt ?? legacyImportDate(for: book.id)
         }
         recent.removeAll { $0.id == book.id }
         // 同一份 PDF 删除后再导入时，旧的操作确认不能作用于新记录。
         recent.insert(ShelfBook(id: book.id, title: book.title, pageCount: book.pageCount,
-                                customTitle: previous?.customTitle, entryID: previous?.entryID ?? UUID(),
+                                customTitle: previous?.customTitle, originalTitleDigest: previous?.originalTitleDigest,
+                                entryID: previous?.entryID ?? UUID(),
                                 sourceVersion: LibrarySourceVersion(book.url), isPinned: previous?.isPinned ?? false,
                                 importedAt: importedAt, importDateUnknown: importedAt == nil ? true : nil), at: 0)
         try saveShelf(recent, currentID: book.id, groups: groups)

@@ -67,6 +67,31 @@ final class LibraryRenameTests: LibraryTestCase {
         XCTAssertEqual(latest?.url, b.url)
     }
 
+    func testFirstRenameKeepsOnlyABookSpecificTitleDigestAcrossRenamesAndReimport() async throws {
+        let library = BookLibrary(root: root)
+        let a = try await library.importPDF(from: sample("原名", pages: 1))
+        let b = try await library.importPDF(from: sample("原名", pages: 2))
+        let shelf = try await library.shelf()
+        let first = try await library.rename(shelf[0], to: "新名")
+        let second = try await library.rename(first[1], to: "另一本")
+        func storedDigests() throws -> [String: String] {
+            let data = try Data(contentsOf: marker)
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("原名"))
+            let index = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let items = try XCTUnwrap(index["recent"] as? [[String: Any]])
+            return try Dictionary(uniqueKeysWithValues: items.map {
+                (try XCTUnwrap($0["id"] as? String), try XCTUnwrap($0["originalTitleDigest"] as? String))
+            })
+        }
+        let digests = try storedDigests()
+        XCTAssertNotEqual(digests[a.id], digests[b.id])
+        _ = try await library.rename(second[0], to: "再改名")
+        let alias = folder.appending(path: "重导别名.pdf")
+        try FileManager.default.copyItem(at: b.url, to: alias)
+        _ = try await BookLibrary(root: root).importPDF(from: alias)
+        XCTAssertEqual(try storedDigests(), digests)
+    }
+
     func testInvalidUnchangedAndStaleRenameCannotOverwriteNewerName() async throws {
         let library = BookLibrary(root: root)
         _ = try await library.importPDF(from: sample("原名", pages: 3))

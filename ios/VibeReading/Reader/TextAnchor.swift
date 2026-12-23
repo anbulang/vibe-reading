@@ -41,6 +41,12 @@ struct TextAnchor: Codable, Equatable, Sendable {
         return merged
     }
 
+    func canLocate(in document: PDFDocument, bookID: String) -> Bool {
+        guard !needsReview, page.bookID == bookID, (0..<document.pageCount).contains(page.index),
+              let target = document.page(at: page.index) else { return false }
+        return matches(target)
+    }
+
     func matches(_ page: PDFPage) -> Bool {
         guard let selection = selection(on: page), selection.string == quote else { return false }
         let lines = selection.selectionsByLine().map { $0.bounds(for: page) }

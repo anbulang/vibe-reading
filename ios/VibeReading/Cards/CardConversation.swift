@@ -67,12 +67,18 @@ struct CardConversation: Codable, Equatable, Sendable {
         let text: String
         // 每次选段变化后只在第一条消息记录当时的引文。
         var excerpt: String?
+        var cloud: CloudPrompt?
+        var sources: [TextAnchor]?
     }
     var messages: [Message] = []
     var draft = ""
     var pendingID: UUID?
     var pendingQuote: String?
     var failed = false
+    // 旧记录没有云端身份，仍归本机。即使首答失败或放弃重试，也要保留本卡的发送模式。
+    var cloud: CloudPrompt?
+    var cloudFailure: ConversationFailure?
+    var draftOrigin: CloudOrigin?
 
     mutating func rememberSource(_ quote: String) {
         if (failed || pendingID != nil) && pendingQuote == nil { pendingQuote = quote }
@@ -104,18 +110,26 @@ extension ReaderSession {
     func openExplanation(cardID id: UUID) {
         guard !busy, let card = record.cards[id], card.source.page.bookID == book?.id else { return }
         controller?.selection.cancel()
+        cloudConfirmation = nil
         focus(on: id, reveal: cardReveal?.id == id)
         activeCardID = id
-        showsSidebar = true
-        syncPreferences()
-        let chat = card.conversation
-        if !readOnly, chat.messages.isEmpty, chat.pendingID == nil, !chat.failed {
-            startReply(for: id, question: nil)
-        } else { changed(immediate: true) }
+        revealSidebar()
+        // 与卡片和选段菜单的「继续对话」一致，只有草稿或已清空草稿也只恢复。
+        guard !readOnly, card.chat == nil else {
+            changed(immediate: true)
+            return
+        }
+        if cloudSettings.localOnly || card.source.text == nil {
+            startLocalReply(for: id, question: nil)
+        } else {
+            requestCloudExplanation(cardID: id)
+            if record.cards[id]?.conversation.pendingID == nil { changed(immediate: true) }
+        }
     }
 
     func closeConversation() {
         if tools.activity == .editing { tools.activity = .idle }
+        cloudConfirmation = nil
         activeCardID = nil
         controller?.captureState()
         syncPreferences()
@@ -124,7 +138,8 @@ extension ReaderSession {
 
     func setDraft(_ text: String, cardID id: UUID) {
         guard !readOnly, !busy, activeCardID == id, record.cards[id]?.conversation.draft != text else { return }
-        record.cards.update(id) { $0.conversation.draft = text }
+        let origin = authorizedDraftOrigin(cardID: id)
+        record.cards.update(id) { $0.conversation.setDraft(text, authorized: origin) }
         changed()
     }
 
@@ -133,24 +148,36 @@ extension ReaderSession {
               chat.pendingID == nil, !chat.failed else { return }
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
+        if chat.cloud != nil || (chat.messages.isEmpty && !cloudSettings.localOnly && record.cards[id]?.source.text != nil) {
+            requestCloudFollowUp(cardID: id)
+            return
+        }
         record.cards.update(id) {
             let quote = $0.source.text?.quote
             $0.conversation.append(.reader, text: question, quote: quote)
-            $0.conversation.draft = ""
+            $0.conversation.setDraft("", authorized: nil)
         }
-        startReply(for: id, question: question)
+        startLocalReply(for: id, question: question)
     }
 
     func retryExplanation(cardID id: UUID) {
         guard id == activeCardID, !busy, !readOnly, let chat = record.cards[id]?.conversation,
               chat.pendingID == nil, chat.failed else { return }
+        if chat.cloud != nil { requestCloudRetry(cardID: id); return }
         let last = chat.messages.last
-        startReply(for: id, question: last?.role == .reader ? last?.text : nil, quote: chat.pendingQuote)
+        startLocalReply(for: id, question: last?.role == .reader ? last?.text : nil, quote: chat.pendingQuote)
     }
 
-    private func startReply(for id: UUID, question: String?, quote: String? = nil) {
+    func abandonRetry(cardID id: UUID) {
+        guard id == activeCardID, !busy, !readOnly, record.cards[id]?.conversation.failed == true else { return }
+        cloudConfirmation = nil
+        record.cards.update(id) { $0.conversation.abandonRetry() }
+        changed(immediate: true)
+    }
+
+    func startLocalReply(for id: UUID, question: String?, quote: String? = nil) {
         guard let card = record.cards[id], let book, card.source.page.bookID == book.id,
-              card.conversation.pendingID == nil else { return }
+              card.conversation.pendingID == nil, card.conversation.cloud == nil else { return }
         let request = ExplanationRequest(bookID: book.id, cardID: id, requestID: UUID(),
                                          quote: quote ?? card.source.text?.quote ?? "", question: question)
         record.cards.update(id) {
@@ -159,22 +186,24 @@ extension ReaderSession {
             $0.conversation.failed = false
         }
         changed(immediate: true)
-        Task { [weak self, explanation] in
-            let reply = try? await explanation.reply(to: request)
-            self?.receive(request, reply: reply)
-        }
+        conversationRequests.start(request, cloud: false) { [explanation] in
+            .local(try? await explanation.reply(to: request))
+        } deliver: { [weak self] in self?.deliver($0) }
     }
 
     func receive(_ request: ExplanationRequest, reply: String?) {
-        guard !readOnly, request.bookID == book?.id, let card = record.cards[request.cardID],
-              card.source.page.bookID == book?.id, card.conversation.pendingID == request.requestID else { return }
-        record.cards.update(request.cardID) {
-            $0.conversation.pendingID = nil
-            if let reply {
-                $0.conversation.append(.assistant, text: reply, quote: request.quote)
-                $0.conversation.pendingQuote = nil
-            } else { $0.conversation.failed = true }
+        // 本地预置样书可由读者手动送达，不必注册真实的传输任务。
+        guard request.bookID == book?.id, record.cards[request.cardID]?.conversation.cloud == nil else { return }
+        deliver(.init(request: request, result: .local(reply)))
+    }
+
+    func deliver(_ reply: ConversationReply) {
+        guard !conversationRequests.holdIfNeeded(reply) else { return }
+        guard reply.request.bookID == book?.id else {
+            conversationRequests.write(reply, to: store) { [weak self] in self?.saveFailed = true }
+            return
         }
+        guard !readOnly, record.cards.receive(reply) else { return }
         controller?.refreshTools()
         changed(immediate: true)
     }
