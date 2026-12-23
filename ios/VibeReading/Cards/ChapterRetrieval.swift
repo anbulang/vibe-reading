@@ -43,7 +43,10 @@ enum ChapterRetrieval {
         let chapter = verifiedChapter(in: book, containing: pageIndex)
         var sources = [anchor]
         if let chapter, zip(anchor.ranges, anchor.ranges.dropFirst()).allSatisfy({ NSMaxRange($0) == $1.location }) {
-            sources += try retrieve(pdf: pdf, chapter: chapter, anchor: anchor, question: question)
+            let headings = Set([title, author, metadata(chapter.title)].compactMap {
+                $0?.trimmingCharacters(in: headingMargins)
+            })
+            sources += try retrieve(pdf: pdf, chapter: chapter, headings: headings, anchor: anchor, question: question)
         }
         try Task.checkCancellation()
         return ChapterContext(title: title ?? "未命名书籍", author: author,
@@ -69,16 +72,16 @@ enum ChapterRetrieval {
         return String(value.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))
     }
 
-    private static func retrieve(pdf: PDFDocument, chapter: Chapter, anchor: TextAnchor,
-                                 question: String?) throws -> [TextAnchor] {
+    private static func retrieve(pdf: PDFDocument, chapter: Chapter, headings: Set<String>,
+                                 anchor: TextAnchor, question: String?) throws -> [TextAnchor] {
         func read(_ index: Int) -> [Passage] {
             autoreleasepool {
                 guard let page = pdf.page(at: index), let text = page.string else { return [] }
-                return split(text, on: page, index: index)
+                return split(text, on: page, index: index, headings: headings)
             }
         }
         let selected = terms(anchor.quote)
-        let asked = terms(question ?? "")
+        let asked = terms(question ?? "").subtracting(requestWords)
         func overlaps(_ item: Passage) -> Bool {
             item.page == anchor.page.index && anchor.ranges.contains { NSIntersectionRange($0, item.range).length > 0 }
         }
@@ -120,12 +123,14 @@ enum ChapterRetrieval {
             let exact = item.words.intersection(selected)
             let context = item.words.intersection(related)
             let query = item.words.intersection(asked)
-            // 孤立术语只有一处候选时才可单独命中，多义时要求同段语境或问题提供线索。
-            let shared = exact.count + context.count
+            // 单凭问题中的一个新词匹配时，要求它只出现一次或至多覆盖本章五分之一的段落。
+            let distinctQuestionTerm = query.subtracting(selected).contains { word in
+                !word.allSatisfy(\.isNumber) && frequency[word, default: 0] <= max(1, passages.count / 5)
+            }
+            let shared = exact.union(context).union(query).count
             let uniqueAlternative = selected.count == 1 && related.isEmpty &&
                 exact.contains { frequency[$0] == 2 }
-            guard !query.subtracting(selected).isEmpty || shared >= 2 ||
-                  uniqueAlternative else { continue }
+            guard distinctQuestionTerm || shared >= 2 || uniqueAlternative else { continue }
             let score = weight(query) * 3 + weight(exact) * 2 + weight(context)
             ranked.append((item, score))
         }
@@ -142,11 +147,8 @@ enum ChapterRetrieval {
                 chosen.append(item)
             }
         }
-        // 即使短章的每段都命中，也不能靠补充材料拼出整章。重复页眉不算未提供的正文。
-        if !chosen.isEmpty, passages.allSatisfy({ item in
-            appearances[item.repetitionKey] != 1 || anchor.quote.contains(item.text) ||
-                chosen.contains { $0.page == item.page && $0.range == item.range }
-        }) {
+        // 长段的窗口会交叠，合并选段和补充来源在各页的实际范围，直到有正文未提供。
+        while !chosen.isEmpty, coversBody(passages, appearances: appearances, anchor: anchor, chosen: chosen) {
             chosen.removeLast()
         }
         return chosen.compactMap { item in
@@ -160,8 +162,31 @@ enum ChapterRetrieval {
         }
     }
 
+    private static func coversBody(_ passages: [Passage], appearances: [String: Int],
+                                   anchor: TextAnchor, chosen: [Passage]) -> Bool {
+        var covered = [Int: IndexSet]()
+        func include(_ page: Int, _ range: NSRange) {
+            covered[page, default: []].insert(integersIn: range.location..<NSMaxRange(range))
+        }
+        for range in anchor.ranges { include(anchor.page.index, range) }
+        for item in chosen { include(item.page, item.range) }
+        for item in passages where appearances[item.repetitionKey] == 1 {
+            let offsets = item.range.location..<NSMaxRange(item.range)
+            guard let sent = covered[item.page] else { return false }
+            for gap in IndexSet(integersIn: offsets).subtracting(sent).rangeView {
+                let range = NSRange(location: gap.lowerBound - item.range.location, length: gap.count)
+                if (item.text as NSString).substring(with: range).contains(where: { $0.isLetter || $0.isNumber }) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private static let headingMargins = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+
     // PDFKit 的换行也可能是排版折行。仅连接相邻、未结句的两行，引用仍使用含换行的原始范围。
-    private static func split(_ text: String, on page: PDFPage, index: Int) -> [Passage] {
+    private static func split(_ text: String, on page: PDFPage, index: Int, headings: Set<String>) -> [Passage] {
         var result = [Passage]()
         func append(_ range: Range<String.Index>) {
             var row = text[range]
@@ -201,8 +226,17 @@ enum ChapterRetrieval {
         }
         var paragraph: Range<String.Index>?
         var priorLine: Range<String.Index>?
+        let pageLabel = #/(?:page\s*|第\s*)?\d+\s*页?(?:\s*(?:/|of|共)\s*\d+\s*页?)?/#.ignoresCase()
         text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byLines) { _, range, _, stop in
             if Task.isCancelled { stop = true; return }
+            // 章题、书目信息和独立页码不是可补充的正文，也不能充当未提供的正文。
+            let line = text[range].trimmingCharacters(in: headingMargins)
+            if line.isEmpty || headings.contains(line) || line.wholeMatch(of: pageLabel) != nil {
+                if let paragraph { append(paragraph) }
+                paragraph = nil
+                priorLine = nil
+                return
+            }
             if let previous = paragraph, let priorLine, continues(priorLine, into: range) {
                 paragraph = previous.lowerBound..<range.upperBound
             } else {
@@ -220,6 +254,14 @@ enum ChapterRetrieval {
         "its", "can", "does", "with", "means", "then", "there", "about", "which", "into",
         "如何", "这里", "这个", "为什么", "什么", "意思", "解释", "怎么", "一个", "对于", "是否", "多少",
         "时候", "设置", "表示", "可以", "需要", "使用", "具体", "例如", "内容"
+    ]
+
+    // 只从读者的提问里剔除请求套语，原书中的同名术语仍可检索。
+    private static let requestWords: Set<String> = [
+        "please", "explain", "clarify", "describe", "define", "tell", "help", "understand", "more",
+        "give", "example", "examples", "meaning", "mean", "here", "would", "could", "you", "your",
+        "请问", "请教", "麻烦", "帮忙", "帮我", "讲解", "说明", "一下", "解释一下", "分析", "详细",
+        "讲讲", "举例", "例子", "理解", "介绍", "能否", "原文", "作者", "本章", "书中", "文中", "这段"
     ]
 
     private static func terms(_ text: String) -> Set<String> {

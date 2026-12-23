@@ -146,6 +146,35 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         XCTAssertTrue(try XCTUnwrap(context.sources.dropFirst().first).quote.contains("12"))
     }
 
+    func testChapterHeadingAndPageLabelsDoNotCountAsUnsentBody() throws {
+        let body = "温室暖风机的阈值为12度。"
+        for page in ["控制\n" + body, body + "\n1", body + "\n第 1 页", "实验手册\n" + body + "\n— 1 —",
+                     body + "\n1 / 1", body + "\nPage 1 of 1", body + "\n第 1 页 共 1 页"] {
+            let book = try makeBook(lines: [page])
+            let anchor = try text("阈值", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.title, "实验手册")
+            XCTAssertEqual(context.chapter, "控制")
+            XCTAssertEqual(context.sources.map(\.quote), ["阈值"], page)
+        }
+
+        let book = try makeBook(lines: ["控制\n" + body + "\n采购清单另存。\n1"])
+        let result = try ChapterRetrieval.context(book: book, anchor: text("阈值", in: book), question: "控制")
+        XCTAssertEqual(result.sources.map(\.quote), ["阈值", body])
+    }
+
+    func testOverlappingWindowIsCoveredByTheSelectionAndTheLastPassageTogether() throws {
+        // 前 768 字是选段。384..<864 的中间窗口同时与选段、末段交叠，没有额外正文。
+        let prefix = Array(repeating: String(repeating: "甲", count: 44), count: 17)
+            .joined(separator: "\n") + "\n乙丙丁"
+        let tail = Array(repeating: String(repeating: "温室暖风机", count: 6), count: 4)
+            .joined(separator: "\n") + "。"
+        let book = try makeBook(lines: [prefix + tail], lineStep: 17)
+        let anchor = try text(prefix, in: book)
+        let result = try ChapterRetrieval.context(book: book, anchor: anchor, question: "温室暖风机如何启动？")
+        XCTAssertEqual(result.sources.map { $0.page.index }, [0])
+    }
+
     func testPageNumbersDoNotMakeRunningHeadersLookRelevant() throws {
         let book = try makeBook(lines: [
             "温室启动条件 · 第1页\n暖风机的温室启动条件", "温室启动条件 · 第2页\n水箱草图。",
@@ -234,5 +263,31 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         XCTAssertTrue(result.sources.contains { $0.page.index == 9 })
         XCTAssertLessThanOrEqual(result.sources.count, 4)
         XCTAssertTrue(result.sources.dropFirst().allSatisfy { $0.quote.count <= 480 })
+    }
+
+    func testRequestPhrasesCannotRetrieveUnrelatedChineseOrEnglishPassages() throws {
+        let examples = [
+            ("The heater threshold is 12 degrees.", "threshold", "Please explain the threshold.", "Please sign the receipt."),
+            ("暖风机的阈值为12度。", "阈值", "麻烦帮忙说明一下阈值。", "麻烦帮忙签收快递。")
+        ]
+        for (body, word, question, unrelated) in examples {
+            let book = try makeBook(lines: [body, unrelated, "采购记录。"])
+            let result = try ChapterRetrieval.context(book: book, anchor: text(word, in: book), question: question)
+            XCTAssertEqual(result.sources.map(\.quote), [word, body])
+        }
+    }
+
+    func testSingleNewQuestionWordMustBeDistinctiveToRetrieveWithoutOtherContext() throws {
+        let book = try makeBook(lines: [
+            "Heater threshold is measured daily.", "Room dimensions.", "Room sketches.", "Room capacity.",
+            "Hysteresis prevents switching too often.", "电容储存电荷。"
+        ])
+        let anchor = try text("threshold", in: book)
+        for (question, pages) in [
+            ("Which room?", [0, 0]), ("What is hysteresis?", [0, 0, 4]), ("请说明电容。", [0, 0, 5])
+        ] {
+            let result = try ChapterRetrieval.context(book: book, anchor: anchor, question: question)
+            XCTAssertEqual(result.sources.map { $0.page.index }, pages, question)
+        }
     }
 }
