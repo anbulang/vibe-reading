@@ -170,14 +170,16 @@ enum ChapterRetrieval {
         }
         for range in anchor.ranges { include(anchor.page.index, range) }
         for item in chosen { include(item.page, item.range) }
+        let excerpts = [anchor.quote] + chosen.map(\.text)
         for item in passages where appearances[item.repetitionKey] == 1 {
             let offsets = item.range.location..<NSMaxRange(item.range)
-            guard let sent = covered[item.page] else { return false }
+            let sent = covered[item.page, default: []]
             for gap in IndexSet(integersIn: offsets).subtracting(sent).rangeView {
                 let range = NSRange(location: gap.lowerBound - item.range.location, length: gap.count)
-                if (item.text as NSString).substring(with: range).contains(where: { $0.isLetter || $0.isNumber }) {
-                    return false
-                }
+                let unsent = (item.text as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+                // 另一页出现的短句也可能已包含在选段或某个补充段落里。
+                if unsent.contains(where: { $0.isLetter || $0.isNumber }),
+                   !excerpts.contains(where: { $0.contains(unsent) }) { return false }
             }
         }
         return true
@@ -227,11 +229,15 @@ enum ChapterRetrieval {
         var paragraph: Range<String.Index>?
         var priorLine: Range<String.Index>?
         let pageLabel = #/(?:page\s*|第\s*)?\d+\s*页?(?:\s*(?:/|of|共)\s*\d+\s*页?)?/#.ignoresCase()
-        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byLines) { _, range, _, stop in
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byLines) { _, range, enclosing, stop in
             if Task.isCancelled { stop = true; return }
             // 章题、书目信息和独立页码不是可补充的正文，也不能充当未提供的正文。
             let line = text[range].trimmingCharacters(in: headingMargins)
-            if line.isEmpty || headings.contains(line) || line.wholeMatch(of: pageLabel) != nil {
+            // 纯数字或分数也可能是折行的正文，只在页首、页末或有明确页码标记时排除。
+            let edge = range.lowerBound == text.startIndex || enclosing.upperBound == text.endIndex
+            let isPageLabel = line.wholeMatch(of: pageLabel) != nil &&
+                (edge || line.hasSuffix("页") || line.lowercased().hasPrefix("page"))
+            if line.isEmpty || headings.contains(line) || isPageLabel {
                 if let paragraph { append(paragraph) }
                 paragraph = nil
                 priorLine = nil

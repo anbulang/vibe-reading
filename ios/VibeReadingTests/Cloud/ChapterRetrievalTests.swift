@@ -146,6 +146,29 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         XCTAssertTrue(try XCTUnwrap(context.sources.dropFirst().first).quote.contains("12"))
     }
 
+    func testRepeatedShortTextOnAnotherPageDoesNotLeaveAnyBodyUnsent() throws {
+        let body = "温室暖风机的阈值为12度。"
+        for duplicate in ["阈值", "暖风机", "12度。"] {
+            let book = try makeBook(lines: [body, duplicate])
+            let anchor = try text("阈值", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources.map(\.quote), ["阈值"], duplicate)
+        }
+    }
+
+    func testNumbersAndFractionsWrappedInsideBodyAreNotPageLabels() throws {
+        for value in ["12", "1/2"] {
+            let body = "温室暖风机的阈值为\n" + value + "\n度。"
+            let book = try makeBook(lines: [body, "水箱位置另行通知。"], lineStep: 17)
+            let context = try ChapterRetrieval.context(book: book, anchor: text("阈值", in: book), question: nil)
+            let source = try XCTUnwrap(context.sources.dropFirst().first)
+            XCTAssertEqual(source.quote, body)
+            XCTAssertEqual(source.rects.count, 3)
+            let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+            XCTAssertTrue(source.matches(try XCTUnwrap(pdf.page(at: 0))))
+        }
+    }
+
     func testChapterHeadingAndPageLabelsDoNotCountAsUnsentBody() throws {
         let body = "温室暖风机的阈值为12度。"
         for page in ["控制\n" + body, body + "\n1", body + "\n第 1 页", "实验手册\n" + body + "\n— 1 —",
