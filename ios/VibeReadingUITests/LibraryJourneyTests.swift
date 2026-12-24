@@ -87,6 +87,7 @@ final class LibraryJourneyTests: XCTestCase {
 
     func testLibraryImportSingleAndRepeatKeepLibraryHomeAndFilters() {
         let app = launch(extra: ["-vr-empty-library", "-vr-import-single"])
+        XCTAssertTrue(app.launchArguments.contains("-vr-automation"), "批量导入不能覆盖手动样书的续读记录")
         assertLibraryHome(app)
         importBooks(app, expecting: "导入 1 本 · 跳过 0 份 · 失败 0 份")
         tap(app.buttons["library.import.done"])
@@ -103,6 +104,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         app.terminate()
         let resumed = launch(resume: true)
+        XCTAssertTrue(resumed.launchArguments.contains("-vr-automation"), "只能重开自动化样书")
         assertLibraryHome(resumed)
         XCTAssertTrue(row(resumed, "教材", containing: "第 1 页").exists)
     }
@@ -830,11 +832,7 @@ final class LibraryJourneyTests: XCTestCase {
 
     private func launch(resume: Bool = false, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .landscapeLeft
-        let app = XCUIApplication()
-        app.launchArguments = ["-vr-fixture", resume ? "resume" : "fresh", "-AppleLanguages", "(zh-Hans)",
-                               "-vr-library"] + extra
-        app.launch()
-        return app
+        return launch(resume ? "resume" : "fresh", extra: ["-vr-library"] + extra)
     }
 
     private func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {

@@ -4,13 +4,6 @@ import XCTest
 final class ReaderJourneyTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-vr-fixture", mode, "-vr-automation", "-AppleLanguages", "(zh-Hans)"] + extra
-        app.launch()
-        return app
-    }
-
     private func rotateToPortrait(_ app: XCUIApplication) {
         let portraitWidth = app.frame.height
         XCUIDevice.shared.orientation = .portrait

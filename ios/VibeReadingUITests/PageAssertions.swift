@@ -1,6 +1,15 @@
 import XCTest
 
 extension XCTestCase {
+    /// 界面测试的 fresh / resume 共用独立的续读标识，保留手动走查的样书。
+    @MainActor
+    func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-vr-fixture", mode, "-vr-automation", "-AppleLanguages", "(zh-Hans)"] + extra
+        app.launch()
+        return app
+    }
+
     @MainActor
     func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

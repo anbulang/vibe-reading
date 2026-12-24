@@ -4,13 +4,6 @@ import XCTest
 final class ChapterManagementTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-vr-fixture", mode, "-AppleLanguages", "(zh-Hans)"] + extra
-        app.launch()
-        return app
-    }
-
     private func tap(_ element: XCUIElement) {
         XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 6))
         element.tap()
@@ -64,6 +57,7 @@ final class ChapterManagementTests: XCTestCase {
     func testCancelUndoAndSaveThenRestoreAfterRelaunch() {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch("fresh")
+        XCTAssertTrue(app.launchArguments.contains("-vr-automation"), "分章测试不能覆盖手动样书的续读记录")
         manage(app)
         XCTAssertFalse(app.buttons["chapters.save"].isEnabled)
         capture("Pages-Chapters")
@@ -82,6 +76,7 @@ final class ChapterManagementTests: XCTestCase {
         app.terminate()
 
         let next = launch("resume")
+        XCTAssertTrue(next.launchArguments.contains("-vr-automation"), "只能重开自动化样书")
         manage(next)
         XCTAssertTrue(next.buttons["chapters.row.2"].label.contains("Part B"))
         tap(next.buttons["chapters.reset"])
