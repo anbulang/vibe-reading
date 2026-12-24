@@ -105,6 +105,13 @@ final class CloudSettings {
     var service: CloudService? { preferences.credentialID.map { CloudService(root: root, credentialID: $0) } }
     var credentialForDeletion: CloudService? { service ?? unpairedCredential }
 
+    var keyStorageHint: String {
+        if unpairedCredential != nil {
+            return "本机钥匙串中有未配对的密钥。仅修改服务地址不会删除它。如需删除，请点下方「清除未配对的密钥」。"
+        }
+        return "密钥仅保存在本机钥匙串。更换服务地址会移除已配对的旧密钥。"
+    }
+
     enum Status { case missingKey, unpairedKey, ready, enabled, localOnly, disablePending }
 
     /// 展示已保存的设置。密钥存在、字段正在编辑都不能代替发送授权。

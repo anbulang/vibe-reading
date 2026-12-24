@@ -95,7 +95,7 @@ struct ReaderSettingsView: View {
             Text("AI 与模型").textCase(nil)
         } footer: {
             VStack(alignment: .leading, spacing: 5) {
-                Text("密钥仅保存在本机钥匙串。更换服务地址会移除旧密钥。")
+                Text(settings.keyStorageHint)
                 Text("保存配置不会联网。修改后需重新开启 AI 解释与追问。")
                 if didSave != nil {
                     Text("保存后返回「确认发送」，核对接收方后再决定是否发送。")

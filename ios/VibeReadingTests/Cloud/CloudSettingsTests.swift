@@ -211,6 +211,26 @@ final class CloudSettingsTests: CloudPDFTestCase {
         return settings
     }
 
+    func testKeyStorageHintTracksWhatChangingTheServiceAddressActuallyRemoves() throws {
+        let settings = try leaveUnpairedKey(in: storage)
+        storage.preferenceWritesRemaining = nil
+        storage.failDelete = false
+        let secret = try XCTUnwrap(storage.secret)
+        XCTAssertTrue(settings.keyStorageHint.contains("清除未配对的密钥"))
+        try settings.save(root: root + "/other", model: "reader")
+        let restored = CloudSettings(storage: storage)
+        XCTAssertEqual(storage.secret, secret)
+        XCTAssertTrue(restored.keyStorageHint.contains("仅修改服务地址不会删除"))
+        XCTAssertFalse(restored.hasKey)
+        try restored.deleteKey()
+        XCTAssertNil(storage.secret)
+        XCTAssertFalse(restored.keyStorageHint.contains("未配对"))
+        try restored.save(root: root, model: "reader", key: "synthetic-C")
+        XCTAssertTrue(restored.keyStorageHint.contains("已配对"))
+        try restored.save(root: root + "/other", model: "reader")
+        XCTAssertNil(storage.secret)
+    }
+
     func testUnpairedKeyCanBeClearedExplicitlyEvenWhilePreferencesRemainUnwritable() throws {
         for replacing in [false, true] {
             for restart in [false, true] {
