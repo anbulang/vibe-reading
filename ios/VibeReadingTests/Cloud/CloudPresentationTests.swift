@@ -4,6 +4,13 @@ import XCTest
 
 @MainActor
 final class CloudPresentationTests: CloudPDFTestCase {
+    func testCredentialAndPermissionErrorsPointToTheSharedSettingsPage() {
+        for error in [CloudError.invalidKey, .authentication, .disabled] {
+            XCTAssertTrue(error.message.contains("设置"), error.message)
+            XCTAssertTrue(error.message.contains("AI 与模型"), error.message)
+        }
+    }
+
     func testCitationsIdentifyTheActualSelectionWhenOnlyTheSecondSourceOrReversedSourcesAreReturned() throws {
         let book = try makeBook(lines: ["温室阈值\n温室夜间低于12度才启动。"])
         let selected = try text("阈值", in: book)

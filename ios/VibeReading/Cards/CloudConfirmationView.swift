@@ -12,17 +12,19 @@ struct CloudDisclosure: View {
             Text("接收方  \(root) · \(model)").font(.headline)
                 .accessibilityIdentifier("cloud.receiver")
             if selectionOnly {
-                Text("更换密钥后，本次只发原问题、原选段、书名、可用作者、章名和页码。不附其他段落和以往问答。")
+                Text("**本次发送**　更换密钥后，仅发送原问题、原选段、书名、可用作者、章名和页码。不附其他段落和以往问答。")
             } else {
-                Text("开启后适用于本机各本书。发送书名、可用作者、章名、页码、选段和本章相关段落。追问还会发送问题和本卡相关的已发送对话。")
+                Text("**发送内容**　书名、可用作者、章名、页码、选段和本章相关段落。追问时还会发送问题和本卡相关的已发送对话。")
             }
             Text("选段会完整发送，最多 3000 字。选中整个短章就会发送整章。")
                 .accessibilityIdentifier("cloud.selectionScope")
             if chapterUnconfirmed {
                 Text("本次章界未确认，不附章名或补充段落。")
             }
-            Text("书名可能来自导入文件名或本机改名，作者取自 PDF 的作者字段。服务可能按用量计费。")
-            Text("原文件、其他卡、备注、未发送的草稿、笔迹、附件和录制内容留在 iPad。")
+            Text("**留在 iPad**　原始 PDF、其他卡片、备注、未发送的草稿、笔迹、附件和录制内容。")
+                .accessibilityIdentifier("cloud.localScope")
+            Text("所有书籍共用这项授权。书名可能来自文件名或本机改名，作者取自 PDF 信息。服务可能按用量计费。")
+                .font(.footnote)
                 .foregroundStyle(.secondary)
             #if DEBUG
             if showFixtureNotice && DebugFixture.current != nil {
@@ -47,8 +49,10 @@ struct CloudConfirmationView: View {
                     CloudDisclosure(root: prompt.root, model: prompt.model, selectionOnly: prompt.selectionOnly,
                                     chapterUnconfirmed: prompt.source.needsReview)
                     if prompt.action == .explain {
-                        Button("设置", systemImage: "gearshape") { configuring = true }
-                            .accessibilityIdentifier("cloud.configure")
+                        Button(prompt.service == nil ? "前往设置填写 API 密钥" : "设置", systemImage: "gearshape") {
+                            configuring = true
+                        }
+                        .accessibilityIdentifier("cloud.configure")
                     }
                 }
                 Section {

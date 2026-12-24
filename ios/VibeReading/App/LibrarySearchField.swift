@@ -11,6 +11,7 @@ struct LibrarySearchField: View {
             Button { focused = true } label: {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(focused ? Color.accentColor : .secondary)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -19,6 +20,7 @@ struct LibrarySearchField: View {
             TextField("搜索书名", text: $query)
                 .textFieldStyle(.plain)
                 .focused($focused)
+                .padding(.vertical, 8)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -32,6 +34,7 @@ struct LibrarySearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -94,6 +97,7 @@ struct LibraryTools: View {
                 } else if placement == .button {
                     Button { expanded = true } label: {
                         Image(systemName: "magnifyingglass")
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }

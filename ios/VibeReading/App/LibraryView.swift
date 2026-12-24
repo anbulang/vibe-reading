@@ -213,6 +213,8 @@ struct LibraryView: View {
                     Button("选择") { selection = LibrarySelection() }
                         .accessibilityIdentifier("library.select")
                     addPDFMenu(compact: compactToolbar)
+                        .menuStyle(.button)
+                        .buttonStyle(.borderedProminent)
                 }
             }
         }

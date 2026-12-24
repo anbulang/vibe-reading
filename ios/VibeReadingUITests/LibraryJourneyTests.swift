@@ -979,6 +979,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.textFields["cloud.model"].exists)
         XCTAssertTrue(app.secureTextFields["cloud.key"].exists)
         XCTAssertFalse(app.buttons["cloud.save"].isEnabled)
+        XCTAssertTrue(app.staticTexts["cloud.localScope"].label.contains("草稿"))
         capture("Pages-Settings")
         tap(app.buttons["cloud.done"])
         assertPage("书库", in: app)
