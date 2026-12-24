@@ -1,8 +1,8 @@
 # 项目状态
 
-最后更新：2026-12-24 01:01（Asia/Shanghai）
+最后更新：2026-12-24 08:40（Asia/Shanghai）
 更新者：Codex
-交接基线：[`a9ee483`](https://github.com/anbulang/vibe-reading/commit/a9ee48389b77c9cd567c09734237d78545993a72)（每次接手时重新核对当前分支）
+交接基线：[`c6c1bea`](https://github.com/anbulang/vibe-reading/commit/c6c1bea283f2c66b7ddcb8efe65639916a3b783e)（每次接手时重新核对当前分支）
 
 ## 当前目标与阶段
 
@@ -20,6 +20,10 @@
 
 ## 已完成
 
+- 2026-12-24 08:40 书库改版合并前独立审查提出两处问题。`a5cfd1a` 让书库、章节和阅读的界面测试共用 [`-vr-automation` 启动参数](ios/VibeReadingUITests/PageAssertions.swift)，新建和续读均保留手动样书的上次记录。`2610c69` 在配置丢失或损坏时显示未配对密钥，保持未授权，并在清除前再次核对身份和配对情况。
+
+- 2026-12-24 08:28 [书库工具与设置](docs/superpowers/specs/2026-12-24-library-settings-search-design.md)已在本地 `codex/library-settings-search` 实施。书库统一「添加 PDF → 打开一本 / 批量导入」。短搜索框与书目同栏，窄屏点放大镜展开，有关键词时保持可见。书库齿轮、阅读页菜单和原卡对话均进入[设置](ios/VibeReading/App/ReaderSettingsView.swift)。保存模型、密钥与授予联网权限分开，首次配置后回到[确认发送](ios/VibeReading/Cards/CloudConfirmationView.swift)。独立审查后已补齐两处边界。多选时刷新失败保留勾选并隐藏添加，重试确认空库后退出多选。若有未配对密钥，设置会提示单独清除。见[使用说明](README.md#本机-pdf-书库)。
+
 - 2026-12-24 01:01 #11 复审补齐章名、作者、书名与页码同行的情况。分隔符两侧分别判断页码，避免把书名中的年份或正文中的单位误当页码。
 - 2026-12-24 00:58 #11 的 [PR #20](https://github.com/anbulang/vibe-reading/pull/20) 补上[改名与短章回归](docs/research/2026-12-23-card-ai-baseline.md#pr-审查补验)。首次手动改名时，只在本机书目保留原题摘要供比对。页脚、问句标题、同行页码及缺失摘要的旧书均有验证。空书库也能直接关闭云端文字辅助和删除密钥。
 - 2026-12-24 00:36 #11 已在 [PR #20](https://github.com/anbulang/vibe-reading/pull/20) 提交合并审查。整合提交 `5c3719b` 的 `ReaderSession` 同时保留原卡回写与工具切换时的焦点保护。审查记录、最终提交和合并结果见该 PR。
@@ -32,7 +36,7 @@
 - 2026-12-23 17:17 [PR #17](https://github.com/anbulang/vibe-reading/pull/17) 在 `16dee8d` 基础上修复「书写」与「选文」往返切换卡死。在视图刷新前启停画布，退出书写时只结束 PDF 区域内的编辑。提交 `dc04305` 包含修复和两项焦点回归，108 个 Swift 文件与真机测试包及独立 Release 的源码一致。最终构建、审查和合并结果见该 PR。
 - 2026-12-23 17:11 #11 修复[配置中断](docs/research/2026-12-23-card-ai-baseline.md#配置写入中断)后仍显示旧凭据的情况，通过独立审查。仅改模型失败会保留原凭据。换地址或密钥中断后需重新配置并主动开启。
 - 2026-12-23 17:05 #11 [本章检索的部首字形](docs/research/2026-12-23-card-ai-baseline.md#pdf-部首字形和短章)已修复并通过独立复审。查询和去重统一匹配康熙部首与「⻛」，原文和定位不变。
-- 2026-12-23 16:56 #11 [设置与授权](ios/VibeReading/Cards/CloudSettingsView.swift)、原卡来源预览、返回原文和重试界面已实现并通过独立复审。修复窄屏回看引用后重开同卡无法恢复侧栏。附[三页样书](output/pdf/温室里的控制实验.pdf)与[操作说明](README.md#在原卡问书)。
+- 2026-12-23 16:56 #11 [设置](ios/VibeReading/App/ReaderSettingsView.swift)与[发送确认](ios/VibeReading/Cards/CloudConfirmationView.swift)、原卡来源预览、返回原文和重试界面已实现并通过独立复审。修复窄屏回看引用后重开同卡无法恢复侧栏。附[三页样书](output/pdf/温室里的控制实验.pdf)与[操作说明](README.md#在原卡问书)。
 - 2026-12-23 16:49 [合并后真机回归](docs/research/2026-12-23-ipad-merged-regression.md)中，原包 472/474 通过，两条阅读用例切回选文时卡住，单独复跑均可重现。修复版在同一台 iPad 上单轮 476/476 通过，随后装回不带测试插件的独立修复版并确认启动。原包另有 9 项补查最终均通过，留存 46 张原图及图册。
 - 2026-12-23 16:27 原卡会话和换书后的回写已通过独立复审。支持授权撤销、历史按原位置和服务筛选、失败重试去重、变更凭据时确认范围。发送前会重查切换后最新记录，删除、改选和重开均有回归。已补[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 - 2026-12-23 15:53 #11 的 [DeepSeek 编码与解析](ios/VibeReading/Cards/CloudChat.swift)和[配置授权](ios/VibeReading/Cards/CloudSettings.swift)已实现并通过独立复审。默认关闭，按地址和凭据区分服务，拒绝重定向、未知来源编号和空占位。已记录[自制双卡的请求正文](docs/research/2026-12-23-card-ai-baseline.md#实际编码的请求)。
@@ -239,6 +243,8 @@
 
 ## 下一步
 
+**书库与设置。** 用户已暂缓真机界面回归。复测时在同一隔离版交替使用手动样书和自动化样书，各自检查续读目标。待恢复后用独立验证版和自制样书，先走查系统「文件」两种模式、取消后切换模式、最窄分屏叠加辅助字号、键盘查找、多选跨筛选、取消批量操作后重试和导入后返回。再从空库、阅读页、对话和首次确认进入设置，核对返回时的接收方、草稿和页码。保持个人书库与真实服务隔离。
+
 **#11 原卡对话。** 真机回归加入空书库关闭授权和确认删除密钥。对照[真机与模型待验收](docs/research/2026-12-23-card-ai-baseline.md#真机与模型待验收)，在获准后分别检查 iPad 原卡交互、引用定位与钥匙串，以及 DeepSeek 实际解释、两轮追问和引用质量。当前不占用 iPad，不使用个人密钥或付费服务。
 
 **焦点回归。** 另获准使用配对 iPad 且设备空闲、解锁后，在独立「书库验证」中运行 `testReturningToSelectionWithActiveCanvasKeepsFocusOutsidePDF` 和两项原有焦点测试。用自制 PDF，结束后恢复不带测试插件的独立 Release。
@@ -378,6 +384,10 @@
 **后置：** 摄像头录像、完整复杂脑图编辑器、扫描件 OCR、多端同步、间隔重复等，不在首次手写技术验证中一并展开。
 
 ## 验证与限制
+
+- 2026-12-24 08:40 改版审查修正后，Mac 独立逻辑测试 Debug、Release 各 276/276 通过（书库 153、AI 103、分章 20）。三组启动参数取自实际测试方法，以临时偏好存储和启动替身验证手动样书不会被覆盖。两项新增[密钥清理回归](ios/VibeReadingTests/Cloud/CloudSettingsTests.swift)覆盖配置缺失、损坏、删除失败重试及清除前已恢复配对或替换。通用 iPad Debug 测试包和 Release 应用构建成功，核对到 542 项单元与集成、80 项界面用例。未执行真机测试，未使用模拟器、真实服务或个人密钥。
+
+- 2026-12-24 08:28 [书库工具与设置计划](docs/superpowers/plans/2026-12-24-library-settings-search.md)以 `main` 的 `c6c1bea` 为起点。Mac 的独立 XCTest 在 Debug 和 Release 下各通过 274/274（书库 153、AI 101、分章 20）。通用 iPad 无签名 Debug 测试构建和 Release 构建成功，测试包内核对到 540 项单元与集成及 80 项界面用例的方法符号。浏览器用 12 本自制样书走完交互示意的 115 步检查，覆盖搜索、分组、设置、添加与分屏。示意页与 Xcode 构建均不能证明真机交互通过。未启动模拟器，未安装或运行 iPad 应用，未调用真实模型服务。
 
 - 2026-12-24 01:01 [同行页码复测](docs/research/2026-12-23-card-ai-baseline.md#pr-审查补验)覆盖 56 组分隔符、年份与书目组合。Mac 临时工程的 66 项定向回归通过。完整提交的两种构建、测试清单和合并核对见 [PR #20](https://github.com/anbulang/vibe-reading/pull/20)。
 - 2026-12-24 00:58 `46dedbb` 的 Mac Debug、Release 各通过 266/266，临时会话工程通过 213/213，含 97 项重叠、25 项原卡会话用例。60 次本机拦截仅取主动选词，双卡 20 份请求与预期一致。通用 iPad 无签名 Debug 测试构建和 Release 构建通过。532 项单元与集成、76 项界面用例已编译，未在设备执行。实际交互、钥匙串和真实服务仍待验收。最终审查与合并记录见 [PR #20](https://github.com/anbulang/vibe-reading/pull/20)。

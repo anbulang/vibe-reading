@@ -3,21 +3,16 @@ import UniformTypeIdentifiers
 
 struct LibraryView: View {
     let session: ReaderSession
+    let showSettings: () -> Void
     let showReader: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
-
-    private enum Shelf {
-        case loading
-        case failed
-        case loaded(LibraryCatalog)
-    }
 
     private enum Destination: Hashable {
         case rename(String)
         case groups(LibraryGroupRoute)
         case review(LibraryDeletionReview)
-        case importing(LibraryImportRequest, previousQuery: String)
+        case importing(LibraryImportRequest)
     }
 
     private struct Failure {
@@ -33,28 +28,26 @@ struct LibraryView: View {
         var name: String { "《\(book.title)》" + (code.map { " · \($0)" } ?? "") }
     }
 
-    @State private var shelf = Shelf.loading
+    @State private var shelf = LibraryShelfState()
     @State private var reload = 0
     @State private var importing = false
-    @State private var openDirectly = false
-    @State private var showingCloudSettings = false
+    @State private var pdfAction = LibraryPDFAction.open
     @State private var destination: Destination?
     @State private var activity: String?
     @State private var failure: Failure?
     @State private var deleting: Target?
     @State private var query = ""
-    @State private var searchPresented = false
     @FocusState private var searchFocused: Bool
     @State private var scope = LibraryScope.all
-    @State private var selection: LibrarySelection?
     @State private var visibleBook: String?
     @AppStorage private var layout: LibraryLayout
     @AppStorage private var sort: LibrarySort
     @ScaledMetric(relativeTo: .title2) private var menuIconSize: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var actionIconWidth: CGFloat = 26
 
-    init(session: ReaderSession, showReader: @escaping () -> Void) {
+    init(session: ReaderSession, showSettings: @escaping () -> Void, showReader: @escaping () -> Void) {
         self.session = session
+        self.showSettings = showSettings
         self.showReader = showReader
         _layout = AppStorage(wrappedValue: .grid, LibraryLayout.preferenceKey(for: session.library.root))
         _sort = AppStorage(wrappedValue: LibrarySort(), LibrarySort.preferenceKey(for: session.library.root))
@@ -65,12 +58,12 @@ struct LibraryView: View {
             if session.saveFailed { ReadingSaveRetry(session: session) }
             content
         }
-        .navigationTitle(selection.map { "已选 \($0.ids.count) 本" } ?? "书库")
+        .navigationTitle(shelf.selection.map { "已选 \($0.ids.count) 本" } ?? "书库")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                if selection != nil {
-                    Button("取消") { selection = nil }
+                if shelf.selection != nil {
+                    Button("取消") { shelf.selection = nil }
                         .accessibilityLabel("取消选择")
                         .accessibilityIdentifier("library.selection.cancel")
                 } else if let book = session.book {
@@ -79,21 +72,15 @@ struct LibraryView: View {
                         .accessibilityIdentifier("library.resume")
                 }
             }
-            if selection == nil {
-                ToolbarItem(placement: .topBarLeading) {
-                    actionButton("云端文字辅助", icon: "cloud", compact: compactToolbar) {
-                        searchFocused = false
-                        showingCloudSettings = true
-                    }
-                    .accessibilityIdentifier("library.cloudSettings")
+            if case .failed = shelf.phase, shelf.selection == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("设置", systemImage: "gearshape", action: showSettings)
+                        .accessibilityIdentifier("library.settings")
                 }
             }
         }
         .navigationDestination(item: $destination) { page in
             destinationView(page)
-        }
-        .sheet(isPresented: $showingCloudSettings) {
-            CloudSettingsView(settings: session.cloudSettings)
         }
         .task(id: reload) { await load() }
         .disabled(activity != nil)
@@ -105,7 +92,7 @@ struct LibraryView: View {
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf],
-                      allowsMultipleSelection: !openDirectly, onCompletion: receiveFiles)
+                      allowsMultipleSelection: pdfAction.allowsMultipleSelection, onCompletion: receiveFiles)
         .alert("删除\(deleting?.name ?? "书籍")？",
                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                presenting: deleting) { target in
@@ -129,41 +116,44 @@ struct LibraryView: View {
 
     @ViewBuilder private func destinationView(_ page: Destination) -> some View {
         switch page {
-        case .importing(let request, let previousQuery):
+        case .importing(let request):
             LibraryImportView(request: request, library: session.library, update: display,
-                              select: selectImported, done: { query = previousQuery })
+                              select: selectImported)
         case .rename(let id):
-            if case .loaded(let catalog) = shelf, let book = catalog.books.first(where: { $0.id == id }) {
+            if case .loaded(let catalog) = shelf.phase, let book = catalog.books.first(where: { $0.id == id }) {
                 LibraryRenameView(book: book, code: catalog.codes[id], session: session, didSave: replaceBooks)
             }
         case .groups(let route):
-            if case .loaded(let catalog) = shelf {
+            if case .loaded(let catalog) = shelf.phase {
                 LibraryGroupEditor(route: route, catalog: catalog, library: session.library, sort: sort) { updated in
                     display(updated)
-                    if case .batch = route { selection = nil }
+                    if case .batch = route { shelf.selection = nil }
                 }
             }
         case .review(let review):
             LibraryBatchDeletionView(review: review, session: session) { books in
-                selection = nil
+                shelf.selection = nil
                 replaceBooks(books)
             }
         }
     }
 
     @ViewBuilder private var content: some View {
-        switch shelf {
+        switch shelf.phase {
         case .loading:
             ProgressView("正在读取书库…")
         case .failed:
             ContentUnavailableView {
                 Label("书库暂时无法读取", systemImage: "exclamationmark.triangle")
             } description: {
-                Text("请稍后重试，或直接打开 PDF。")
+                if shelf.canAddPDF {
+                    Text("请稍后重试，或从「添加 PDF」打开一本书。")
+                } else {
+                    Text("已保留勾选。请重试，或取消选择后添加 PDF。")
+                }
             } actions: {
                 Button("重试") { reload += 1 }.buttonStyle(.borderedProminent)
-                openButton()
-                importButton()
+                if shelf.canAddPDF { addPDFMenu() }
             }
         case .loaded(let catalog):
             loaded(catalog)
@@ -173,7 +163,7 @@ struct LibraryView: View {
     private func loaded(_ catalog: LibraryCatalog) -> some View {
         let search = LibrarySearch(query)
         let books = catalog.visible(in: scope, matching: search, sort: sort)
-        let summary = selection?.summary(in: books)
+        let summary = shelf.selection?.summary(in: books)
         return GeometryReader { proxy in
             let width = LibraryLayout.sidebarWidth(available: proxy.size.width, accessibility: typeSize.isAccessibilitySize)
             HStack(spacing: 0) {
@@ -183,36 +173,25 @@ struct LibraryView: View {
                 }
                 VStack(spacing: 0) {
                     if width == 0 {
-                        HStack(spacing: 12) {
-                            scopes(catalog, compact: true)
-                            if !typeSize.isAccessibilitySize {
-                                LibraryLayoutPicker(layout: $layout).frame(width: 104)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 4)
+                        scopes(catalog, compact: true)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 4)
                         Divider()
                     }
                     if !catalog.books.isEmpty {
-                        HStack(spacing: 16) {
-                            LibrarySortBar(sort: $sort, searching: !search.isEmpty, count: books.count)
-                            if width > 0 || typeSize.isAccessibilitySize {
-                                LibraryLayoutPicker(layout: $layout).frame(width: 104)
+                        LibraryTools(width: proxy.size.width - width - (width > 0 ? 1 : 0),
+                                     count: books.count, searching: !search.isEmpty, query: $query,
+                                     focused: $searchFocused, sort: $sort, layout: $layout)
+                            .onChange(of: sort) {
+                                searchFocused = false
+                                visibleBook = books.first?.id
                             }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 6)
-                        .background(Color(uiColor: .systemGroupedBackground))
-                        .onChange(of: sort) {
-                            searchFocused = false
-                            visibleBook = books.first?.id
-                        }
                     }
                     if books.isEmpty {
                         emptyResults(catalog, searching: !search.isEmpty)
                     } else {
                         LibraryResults(books: books, catalog: catalog, layout: layout, visibleBook: $visibleBook,
-                                       session: session, selection: selection, activate: activate) { book in
+                                       session: session, selection: shelf.selection, activate: activate) { book in
                             actions(for: Target(book: book, code: catalog.codes[book.id]))
                         }
                     }
@@ -223,20 +202,21 @@ struct LibraryView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if let summary {
-                    Button(summary.allSelected ? "取消全选" : "全选") { selection?.toggleAll(in: books) }
+                    Button(summary.allSelected ? "取消全选" : "全选") { shelf.selection?.toggleAll(in: books) }
                         .disabled(books.isEmpty)
                         .accessibilityLabel(summary.allSelected ? "取消全选当前结果" : "全选当前结果")
                         .accessibilityIdentifier("library.selectAll")
                 } else if !catalog.books.isEmpty {
-                    Button("选择") { selection = LibrarySelection() }
+                    Button("选择") { shelf.selection = LibrarySelection() }
                         .accessibilityIdentifier("library.select")
-                    openButton(compact: compactToolbar)
-                    importButton(compact: compactToolbar)
+                    addPDFMenu(compact: compactToolbar)
+                        .menuStyle(.button)
+                        .buttonStyle(.borderedProminent)
                 }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let selection, let summary {
+            if let selection = shelf.selection, let summary {
                 LibraryBatchBar(count: selection.ids.count, hiddenCount: summary.hiddenCount) {
                     destination = .groups(.batch(selection.ids, hiddenCount: summary.hiddenCount))
                 } review: {
@@ -248,24 +228,22 @@ struct LibraryView: View {
                 }
             }
         }
-        .searchable(text: $query, isPresented: $searchPresented,
-                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
-        // 普通切换只收起键盘，保留搜索词、分组和已勾选的书。
-        .searchFocused($searchFocused)
         .onChange(of: destination) { if destination != nil { searchFocused = false } }
         .onChange(of: scope) { searchFocused = false }
         .onChange(of: layout) { searchFocused = false }
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
     }
 
     private func scopes(_ catalog: LibraryCatalog, compact: Bool) -> some View {
-        LibrarySidebar(catalog: catalog, scope: $scope, compact: compact, selecting: selection != nil) {
+        LibrarySidebar(catalog: catalog, scope: $scope, compact: compact, selecting: shelf.selection != nil) {
             destination = .groups(.manage)
+        } settings: {
+            searchFocused = false
+            showSettings()
         }
     }
 
     private func activate(_ book: ShelfBook) {
-        if selection != nil { selection?.toggle(book.id) }
+        if shelf.selection != nil { shelf.selection?.toggle(book.id) }
         else { open(.shelf(book.id)) }
     }
 
@@ -276,14 +254,10 @@ struct LibraryView: View {
             } description: {
                 Text("打开一本 PDF 开始阅读，或一次导入多本书。")
             } actions: {
-                ViewThatFits(in: .horizontal) {
-                    if !typeSize.isAccessibilitySize {
-                        HStack(spacing: 12) { emptyActions }
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(spacing: 12) { emptyActions }
-                }
-                .controlSize(.large)
+                addPDFMenu()
+                    .menuStyle(.button)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
             }
         } else if searching {
             ContentUnavailableView {
@@ -302,7 +276,7 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("这个分组还没有书", systemImage: "folder")
             } actions: {
-                if selection != nil {
+                if shelf.selection != nil {
                     Button("查看全部") { scope = .all }
                 } else {
                     Button("添加书籍") { destination = .groups(.books(id)) }
@@ -319,14 +293,9 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var emptyActions: some View {
-        openButton().buttonStyle(.borderedProminent)
-        importButton().buttonStyle(.bordered)
-    }
-
     private var compactToolbar: Bool { sizeClass == .compact || typeSize.isAccessibilitySize }
 
-    // 原生工具栏会将带 systemImage 的按钮折叠为图标。宽屏直接显示动词，便于区分打开和批量导入。
+    // 宽屏保留动词，分屏只显示图标。
     private func actionButton(_ title: String, icon: String, compact: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
@@ -339,31 +308,40 @@ struct LibraryView: View {
         .accessibilityLabel(title)
     }
 
-    private func openButton(compact: Bool = false) -> some View {
-        actionButton("打开 PDF", icon: "folder", compact: compact) {
-            guard !importing, destination == nil else { return }
-            searchFocused = false
-            openDirectly = true
-            importing = true
-        }
-        .accessibilityHint("打开一本 PDF 开始阅读，也可以重新选择原件修复副本")
-        .accessibilityIdentifier("book.open")
-    }
-
-    private func importButton(compact: Bool = false) -> some View {
-        actionButton("导入 PDF", icon: "plus", compact: compact, action: chooseFiles)
-            .accessibilityHint("可选择多份 PDF。重复的书会自动跳过")
+    private func addPDFMenu(compact: Bool = false) -> some View {
+        Menu {
+            Button { chooseFiles(.open) } label: {
+                Label("打开一本", systemImage: "book")
+                Text("直接阅读，也可修复本机副本")
+            }
+            .accessibilityIdentifier("book.open")
+            Button { chooseFiles(.batch) } label: {
+                Label("批量导入", systemImage: "doc.on.doc")
+                Text("可多选，自动去重后留在书库")
+            }
             .accessibilityIdentifier("library.import")
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .frame(minWidth: compact ? nil : actionIconWidth)
+                if !compact { Text("添加 PDF") }
+            }
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("添加 PDF")
+        .accessibilityHint("打开一本或批量导入")
+        .accessibilityIdentifier("library.addPDF")
     }
 
-    private func chooseFiles() {
-        guard !importing, destination == nil else { return }
+    private func chooseFiles(_ action: LibraryPDFAction) {
+        guard shelf.canAddPDF, !importing, destination == nil else { return }
         searchFocused = false
-        openDirectly = false
+        pdfAction = action
         #if DEBUG
         do {
             if let files = try DebugFixture.importFiles(for: session.library.root) {
-                receiveFiles(.success(files))
+                receiveFiles(.success(action.allowsMultipleSelection ? files : Array(files.prefix(1))))
                 return
             }
         } catch {
@@ -377,15 +355,12 @@ struct LibraryView: View {
     private func receiveFiles(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let files):
-            guard let first = files.first, destination == nil else { return }
-            if openDirectly {
-                open(.file(first))
-            } else {
-                // 搜索框失焦后，系统可能只清掉可见文字。同步清空绑定，让「完成」能恢复文字和书目。
-                let previousQuery = query
-                searchPresented = false
-                query = ""
-                destination = .importing(LibraryImportRequest(files: files), previousQuery: previousQuery)
+            guard destination == nil, let choice = pdfAction.selection(files) else { return }
+            switch choice {
+            case .open(let file):
+                open(.file(file))
+            case .batch(let files):
+                destination = .importing(LibraryImportRequest(files: files))
             }
         case .failure(let error):
             guard !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled else { return }
@@ -394,13 +369,14 @@ struct LibraryView: View {
     }
 
     private func selectImported(_ ids: Set<String>) {
-        guard case .loaded(let catalog) = shelf else { return }
+        guard case .loaded(let catalog) = shelf.phase else { return }
         let added = sort.ordered(catalog.books.filter { ids.contains($0.id) })
         guard let first = added.first else { return }
         var picked = LibrarySelection()
         picked.toggleAll(in: added)
+        query = ""
         scope = .all
-        selection = picked
+        shelf.selection = picked
         visibleBook = first.id
     }
 
@@ -429,7 +405,7 @@ struct LibraryView: View {
 
     private func load() async {
         // 从子页返回时保留现有列表，刷新刚读过的书与阅读顺序。
-        if case .failed = shelf { shelf = .loading }
+        if case .failed = shelf.phase { shelf.phase = .loading }
         do {
             let catalog = try await session.library.catalog()
             try Task.checkCancellation()
@@ -437,18 +413,18 @@ struct LibraryView: View {
         } catch is CancellationError {
             return
         } catch {
-            shelf = .failed
+            shelf.phase = .failed
         }
     }
 
     private func display(_ catalog: LibraryCatalog) {
         scope = catalog.resolved(scope)
         if catalog.books.isEmpty { query = "" }
-        shelf = .loaded(catalog)
+        shelf.phase = .loaded(catalog)
     }
 
     private func replaceBooks(_ books: [ShelfBook]) {
-        guard case .loaded(let catalog) = shelf else { return }
+        guard case .loaded(let catalog) = shelf.phase else { return }
         display(LibraryCatalog(books: books, groups: catalog.groups))
     }
 

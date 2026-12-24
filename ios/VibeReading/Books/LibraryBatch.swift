@@ -1,5 +1,26 @@
 import Foundation
 
+struct LibraryShelfState: Sendable {
+    enum Phase: Sendable {
+        case loading
+        case failed
+        case loaded(LibraryCatalog)
+    }
+
+    // 从核对页返回时可能暂时读不到书库。保留勾选供重试，只有确认空库后才退出选择。
+    var phase = Phase.loading {
+        didSet {
+            if case .loaded(let catalog) = phase, catalog.books.isEmpty { selection = nil }
+        }
+    }
+    var selection: LibrarySelection?
+
+    var canAddPDF: Bool {
+        if case .loading = phase { return false }
+        return selection == nil
+    }
+}
+
 /// 勾选属于这次书库操作。筛选只改变「全选」的范围，不会清空其他书的勾选。
 struct LibrarySelection: Sendable {
     private(set) var ids = Set<String>()

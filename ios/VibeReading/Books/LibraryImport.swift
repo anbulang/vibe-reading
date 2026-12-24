@@ -1,5 +1,25 @@
 import PDFKit
 
+/// 同一份文件可以直接阅读，也可以只加入书库。用途由打开选择器前的操作决定。
+enum LibraryPDFAction {
+    case open, batch
+
+    enum Selection: Equatable {
+        case open(URL)
+        case batch([URL])
+    }
+
+    var allowsMultipleSelection: Bool { self == .batch }
+
+    func selection(_ files: [URL]) -> Selection? {
+        guard let first = files.first else { return nil }
+        switch self {
+        case .open: return files.count == 1 ? .open(first) : nil
+        case .batch: return .batch(files)
+        }
+    }
+}
+
 struct LibraryImportProgress: Sendable {
     let completed: Int
     let total: Int

@@ -2,6 +2,33 @@ import XCTest
 @testable import VibeReading
 
 final class LibraryLayoutTests: XCTestCase {
+    func testSearchFitsBesideTheSidebarInPortraitAndMovesToAButtonWhenNarrow() {
+        for width: CGFloat in [800, 820, 1194, 1366] {
+            let results = width - LibraryLayout.sidebarWidth(available: width, accessibility: false) - 1
+            XCTAssertEqual(LibraryLayout.searchPlacement(width: results, accessibility: false,
+                                                         expanded: false, query: ""), .inline)
+        }
+        for width: CGFloat in [0, 320, 507, .nan, .infinity] {
+            XCTAssertEqual(LibraryLayout.searchPlacement(width: width, accessibility: false,
+                                                         expanded: false, query: ""), .button)
+            XCTAssertEqual(LibraryLayout.searchPlacement(width: width, accessibility: false,
+                                                         expanded: true, query: ""), .expanded)
+        }
+        XCTAssertEqual(LibraryLayout.searchPlacement(width: 1194, accessibility: true,
+                                                     expanded: false, query: ""), .button)
+    }
+
+    func testActiveQueryNeverDisappearsWhenSearchLosesFocusOrTheWindowNarrows() {
+        for accessibility in [false, true] {
+            XCTAssertEqual(LibraryLayout.searchPlacement(width: 390, accessibility: accessibility,
+                                                         expanded: false, query: "设计"), .expanded)
+        }
+        XCTAssertEqual(LibraryLayout.searchPlacement(width: 1194, accessibility: true,
+                                                     expanded: false, query: "设计"), .expanded)
+        XCTAssertEqual(LibraryLayout.searchPlacement(width: 920, accessibility: false,
+                                                     expanded: true, query: "设计"), .inline)
+    }
+
     func testSidebarLeavesRoomForBooksAndCollapsesInSmallWindowsOrWithAccessibilityText() {
         for width: CGFloat in [820, 1194, 1366, 2400] {
             let sidebar = LibraryLayout.sidebarWidth(available: width, accessibility: false)

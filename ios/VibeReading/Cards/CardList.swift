@@ -3,6 +3,7 @@ import SwiftUI
 struct CardList: View {
     let session: ReaderSession
     let wide: Bool
+    let openSettings: () -> Void
     let edit: (UUID) -> Void
     @State private var position = ScrollPosition(idType: UUID.self)
     private struct RowFrame: Equatable {
@@ -20,7 +21,7 @@ struct CardList: View {
                 .allowsHitTesting(session.activeCardID == nil)
                 .accessibilityHidden(session.activeCardID != nil)
             if case let .conversation(id) = session.sidebar, let card = session.record.cards[id] {
-                ConversationPane(session: session, card: card, wide: wide) { edit(card.id) }
+                ConversationPane(session: session, card: card, wide: wide, openSettings: openSettings) { edit(card.id) }
                     .id(id)
             }
         }

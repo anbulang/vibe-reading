@@ -54,7 +54,7 @@ final class LibraryManagementSessionTests: LibraryTestCase {
         XCTAssertNil(session.book)
         let message = try XCTUnwrap(session.message)
         XCTAssertTrue(message.contains("书库"))
-        XCTAssertTrue(message.contains("打开 PDF"))
+        XCTAssertTrue(message.contains("「添加 PDF」→「打开一本」"))
         XCTAssertFalse(message.contains("欢迎页"))
         let result = await session.library.importPDFs([file])
         XCTAssertEqual(result.skipped.count, 1)

@@ -292,6 +292,7 @@ private struct GroupBooksEditor: View {
     let save: (Set<String>) -> Void
     @State private var selected: Set<String>
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     init(catalog: LibraryCatalog, group: LibraryGroup, sort: LibrarySort, save: @escaping (Set<String>) -> Void) {
         self.catalog = catalog
@@ -311,9 +312,16 @@ private struct GroupBooksEditor: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            if !catalog.books.isEmpty {
+                LibrarySearchField(query: $query, focused: $searchFocused, identifier: "groups.search")
+                    .frame(maxWidth: 360)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+            }
             if catalog.books.isEmpty {
                 ContentUnavailableView("书库还没有书", systemImage: "books.vertical",
-                                       description: Text("导入 PDF 后，可以在这里选择书籍。"))
+                                       description: Text("在书库添加 PDF 后，可以在这里选择书籍。"))
             } else if matches.isEmpty {
                 ContentUnavailableView {
                     Label("没有匹配的书", systemImage: "magnifyingglass")
@@ -330,8 +338,7 @@ private struct GroupBooksEditor: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名")
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("选择书籍")
         .modifier(GroupSelectionActions(changed: selected != group.bookIDs) { save(selected) })
     }

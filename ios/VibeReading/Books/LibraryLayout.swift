@@ -19,6 +19,14 @@ enum LibraryLayout: String, CaseIterable, Sendable {
         return min(280, max(224, (width * 0.22).rounded()))
     }
 
+    enum SearchPlacement { case inline, button, expanded }
+
+    /// 使用扣除侧栏后的宽度。紧凑时只折叠空搜索，避免失焦或分屏后留下不可见的筛选。
+    static func searchPlacement(width: CGFloat, accessibility: Bool, expanded: Bool, query: String) -> SearchPlacement {
+        if width.isFinite, width >= 560, !accessibility { return .inline }
+        return expanded || !query.isEmpty ? .expanded : .button
+    }
+
     /// 书名、页码按系统字号排版，菜单图标在独立的触控区域内缩放。
     static func menuSymbol(scaled: CGFloat) -> CGFloat {
         min(scaled, menuTarget - 4)

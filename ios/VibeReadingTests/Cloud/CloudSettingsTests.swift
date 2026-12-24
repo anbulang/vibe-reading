@@ -6,6 +6,26 @@ final class CloudSettingsTests: CloudPDFTestCase {
     private let storage = IsolatedStorage()
     private let root = "https://books.invalid/v2"
 
+    func testSettingsDistinguishSavedCredentialsFromPermissionToSend() throws {
+        let settings = CloudSettings(storage: storage) { _ in XCTFail("浏览设置时不应联网"); throw CloudError.offline }
+        XCTAssertEqual(settings.status, .missingKey)
+        try settings.save(root: root, model: "one", key: "synthetic-A")
+        XCTAssertEqual(settings.status, .ready)
+        XCTAssertNil(settings.authorization)
+        try settings.enable()
+        XCTAssertEqual(settings.status, .enabled)
+        XCTAssertEqual(CloudSettings(storage: storage).status, .enabled)
+        try settings.save(root: root, model: "two")
+        XCTAssertEqual(settings.status, .ready)
+        try settings.enable()
+        try settings.deleteKey()
+        XCTAssertEqual(settings.status, .missingKey)
+        try settings.disable()
+        XCTAssertEqual(settings.status, .localOnly)
+        try settings.save(root: root, model: "two", key: "synthetic-B")
+        XCTAssertEqual(CloudSettings(storage: storage).status, .localOnly)
+    }
+
     func testSavingAndEnablingNeverSendAndOnlyLocalIsADistinctChoice() throws {
         let settings = CloudSettings(storage: storage) { _ in XCTFail("意外请求"); throw CloudError.offline }
         XCTAssertEqual(settings.root, "https://api.deepseek.com")
@@ -163,6 +183,7 @@ final class CloudSettingsTests: CloudPDFTestCase {
             XCTAssertNil(current.service)
             XCTAssertFalse(current.hasKey)
             XCTAssertNotNil(current.credentialForDeletion)
+            XCTAssertEqual(current.status, .unpairedKey)
             XCTAssertNotEqual(current.credentialForDeletion, original.service)
             XCTAssertThrowsError(try current.enable())
         }
@@ -190,6 +211,26 @@ final class CloudSettingsTests: CloudPDFTestCase {
         return settings
     }
 
+    func testKeyStorageHintTracksWhatChangingTheServiceAddressActuallyRemoves() throws {
+        let settings = try leaveUnpairedKey(in: storage)
+        storage.preferenceWritesRemaining = nil
+        storage.failDelete = false
+        let secret = try XCTUnwrap(storage.secret)
+        XCTAssertTrue(settings.keyStorageHint.contains("清除未配对的密钥"))
+        try settings.save(root: root + "/other", model: "reader")
+        let restored = CloudSettings(storage: storage)
+        XCTAssertEqual(storage.secret, secret)
+        XCTAssertTrue(restored.keyStorageHint.contains("仅修改服务地址不会删除"))
+        XCTAssertFalse(restored.hasKey)
+        try restored.deleteKey()
+        XCTAssertNil(storage.secret)
+        XCTAssertFalse(restored.keyStorageHint.contains("未配对"))
+        try restored.save(root: root, model: "reader", key: "synthetic-C")
+        XCTAssertTrue(restored.keyStorageHint.contains("已配对"))
+        try restored.save(root: root + "/other", model: "reader")
+        XCTAssertNil(storage.secret)
+    }
+
     func testUnpairedKeyCanBeClearedExplicitlyEvenWhilePreferencesRemainUnwritable() throws {
         for replacing in [false, true] {
             for restart in [false, true] {
@@ -215,6 +256,53 @@ final class CloudSettingsTests: CloudPDFTestCase {
                 XCTAssertNil(restored.credentialForDeletion)
             }
         }
+    }
+
+    func testMissingOrDamagedPreferencesExposeOnlyAnExplicitUnpairedKeyCleanup() throws {
+        for damaged in [nil, Data("not-json".utf8)] {
+            let storage = IsolatedStorage()
+            let original = CloudSettings(storage: storage)
+            try original.save(root: root, model: "reader", key: "synthetic-A")
+            let grant = try original.enable()
+            let secret = try XCTUnwrap(storage.secret)
+            storage.preferences = damaged
+
+            let restored = CloudSettings(storage: storage)
+            XCTAssertEqual(restored.status, .unpairedKey)
+            XCTAssertEqual(restored.credentialForDeletion, grant.service)
+            XCTAssertFalse(restored.hasKey)
+            XCTAssertNil(restored.authorization)
+            XCTAssertThrowsError(try restored.enable())
+            XCTAssertEqual(storage.secret, secret)
+            storage.failDelete = true
+            XCTAssertThrowsError(try restored.deleteKey())
+            XCTAssertEqual(restored.credentialForDeletion, grant.service)
+            storage.failDelete = false
+            XCTAssertNoThrow(try restored.deleteKey())
+            XCTAssertNil(storage.secret)
+            XCTAssertEqual(storage.preferences, damaged)
+            XCTAssertNil(restored.credentialForDeletion)
+            XCTAssertEqual(CloudSettings(storage: storage).status, .missingKey)
+        }
+    }
+
+    func testCleanupAfterPreferenceLossRejectsRestoredPairingAndReplacedKey() throws {
+        let original = CloudSettings(storage: storage)
+        try original.save(root: root, model: "reader", key: "synthetic-A")
+        let grant = try original.enable()
+        let prefs = try XCTUnwrap(storage.preferences)
+        storage.preferences = nil
+        let stale = CloudSettings(storage: storage)
+        XCTAssertEqual(stale.credentialForDeletion, grant.service)
+
+        storage.preferences = prefs
+        XCTAssertThrowsError(try stale.deleteKey())
+        XCTAssertEqual(CloudSettings(storage: storage).authorization?.service, grant.service)
+        try original.save(root: root, model: "reader", key: "synthetic-B")
+        let replacement = try XCTUnwrap(storage.secret)
+        storage.preferences = nil
+        XCTAssertThrowsError(try stale.deleteKey())
+        XCTAssertEqual(storage.secret, replacement)
     }
 
     func testStaleUnpairedKeyCleanupDoesNotDeleteOrDisableAReplacement() throws {
@@ -305,11 +393,13 @@ final class CloudSettingsTests: CloudPDFTestCase {
         XCTAssertNil(settings.authorization)
         XCTAssertTrue(settings.localOnly)
         XCTAssertTrue(settings.needsDisableRetry, "重新打开设置仍须提供手动保存入口")
+        XCTAssertEqual(settings.status, .disablePending)
         XCTAssertEqual(revoked, 1)
         await expectFailure(.disabled, from: settings, context: context, grant: grant)
         storage.preferenceWritesRemaining = nil
         try settings.disable()
         XCTAssertFalse(settings.needsDisableRetry)
+        XCTAssertEqual(settings.status, .localOnly)
         XCTAssertNil(CloudSettings(storage: storage).authorization)
         XCTAssertEqual(revoked, 1)
     }

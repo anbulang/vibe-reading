@@ -102,6 +102,31 @@ final class LibraryBatchTests: LibraryTestCase {
         XCTAssertEqual(try Data(contentsOf: marker), finalData)
     }
 
+    func testRefreshFailurePreservesSelectionWithoutOfferingAddUntilCancelledOrEmpty() {
+        var shelf = LibraryShelfState()
+        let catalog = LibraryCatalog(books: [a, b])
+        shelf.phase = .loaded(catalog)
+        XCTAssertTrue(shelf.canAddPDF)
+        shelf.selection = LibrarySelection()
+        shelf.selection?.toggle(a.id)
+        XCTAssertFalse(shelf.canAddPDF)
+        shelf.phase = .failed
+        XCTAssertFalse(shelf.canAddPDF)
+        shelf.phase = .loading
+        shelf.phase = .loaded(catalog)
+        XCTAssertEqual(shelf.selection?.ids, [a.id])
+        XCTAssertFalse(shelf.canAddPDF)
+        shelf.phase = .failed
+        shelf.selection = nil
+        XCTAssertTrue(shelf.canAddPDF)
+        shelf.phase = .loaded(catalog)
+        shelf.selection = LibrarySelection()
+        shelf.selection?.toggle(b.id)
+        shelf.phase = .loaded(LibraryCatalog(books: []))
+        XCTAssertNil(shelf.selection)
+        XCTAssertTrue(shelf.canAddPDF)
+    }
+
     func testSelectAllOnlyChangesMatchesAndRetainsHiddenBooks() {
         let group = LibraryGroup(name: "课程", bookIDs: [a.id, c.id, d.id])
         let catalog = LibraryCatalog(books: [a, b, c, d], groups: [group])

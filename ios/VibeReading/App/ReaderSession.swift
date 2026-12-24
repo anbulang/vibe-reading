@@ -307,7 +307,7 @@ final class ReaderSession {
                 publishBook(restored, incoming: incoming)
             }
         } catch is CancellationError { }
-        catch { message = "上次的书未能打开。请在书库点「打开 PDF」重新选择原件，或选择其他书。" }
+        catch { message = "上次的书未能打开。请在书库点「添加 PDF」→「打开一本」重新选择原件，或选择其他书。" }
     }
 
     func load(_ file: URL?, allowReadOnly: Bool = false) async {
