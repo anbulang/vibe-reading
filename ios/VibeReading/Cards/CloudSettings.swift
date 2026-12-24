@@ -80,6 +80,8 @@ final class CloudSettings {
         var credentialID: UUID?
         var enabled = false
         var localOnly = false
+
+        var service: CloudService? { credentialID.map { CloudService(root: root, credentialID: $0) } }
     }
 
     /// 钥匙串与偏好分别落盘。任何一边写入中断时，都不能向不同的根地址发送原密钥。
@@ -102,7 +104,7 @@ final class CloudSettings {
     var model: String { preferences.model }
     var hasKey: Bool { preferences.credentialID != nil }
     var localOnly: Bool { preferences.localOnly }
-    var service: CloudService? { preferences.credentialID.map { CloudService(root: root, credentialID: $0) } }
+    var service: CloudService? { preferences.service }
     var credentialForDeletion: CloudService? { service ?? unpairedCredential }
 
     var keyStorageHint: String {
@@ -132,10 +134,8 @@ final class CloudSettings {
          transport: @escaping CloudTransport = { _ in throw CloudError.offline }) {
         self.storage = storage
         self.transport = transport
-        guard let data = storage.preferences, let saved = try? JSONDecoder().decode(Preferences.self, from: data),
-              (try? CloudChat.normalizedRoot(saved.root)) == saved.root, !saved.model.libraryNameKey.isEmpty
-        else { return }
-        preferences = saved
+        // 偏好丢失或损坏时也要找出残留密钥。默认配置没有配对身份，不能据此恢复授权。
+        preferences = storedPreferences() ?? Preferences()
         let stored = try? storedCredential()
         guard let service, stored?.service == service else {
             unpairedCredential = stored?.service
@@ -143,9 +143,16 @@ final class CloudSettings {
             preferences.enabled = false
             return
         }
-        if saved.enabled && !saved.localOnly {
-            authorization = CloudAuthorization(service: service, model: saved.model)
+        if preferences.enabled && !preferences.localOnly {
+            authorization = CloudAuthorization(service: service, model: preferences.model)
         }
+    }
+
+    private func storedPreferences() -> Preferences? {
+        guard let data = storage.preferences, let saved = try? JSONDecoder().decode(Preferences.self, from: data),
+              (try? CloudChat.normalizedRoot(saved.root)) == saved.root, !saved.model.libraryNameKey.isEmpty
+        else { return nil }
+        return saved
     }
 
     func save(root: String, model: String, key: String? = nil) throws {
@@ -187,8 +194,7 @@ final class CloudSettings {
         if let unpairedCredential {
             // 确认后再核对两处存储。新配置可能已经替换或重新配对，不能撤销它的授权。
             guard try storedCredential().service == unpairedCredential,
-                  let data = storage.preferences, let saved = try? JSONDecoder().decode(Preferences.self, from: data),
-                  saved.root != unpairedCredential.root || saved.credentialID != unpairedCredential.credentialID
+                  storedPreferences()?.service != unpairedCredential
             else { throw CloudError.storage }
             try storage.writeCredential(nil)
             self.unpairedCredential = nil
