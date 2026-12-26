@@ -29,6 +29,9 @@ final class OrganizationCoordinator {
     private let settings: CloudSettings
     private let reading: () -> Reading?
     private let recognize: Recognize
+    private let ink: InkSession?
+    @ObservationIgnored private var inkScans: [Range<Int>: Task<Void, Never>] = [:]
+    @ObservationIgnored private var candidateText: [String: String] = [:]
     @ObservationIgnored private var generation = 0
     private var jobs: [Range<Int>: Job] = [:]
     private var inputs: [Range<Int>: OrganizationInput.Content] = [:]
@@ -38,10 +41,12 @@ final class OrganizationCoordinator {
     private(set) var errors: [Range<Int>: String] = [:]
 
     init(library: BookLibrary, store: ReaderStore, settings: CloudSettings,
-         recognize: @escaping Recognize = InkRecognition.recognize, reading: @escaping () -> Reading?) {
+         ink: InkSession? = nil, recognize: @escaping Recognize = InkRecognition.recognize,
+         reading: @escaping () -> Reading?) {
         self.library = library
         self.store = store
         self.settings = settings
+        self.ink = ink
         self.recognize = recognize
         self.reading = reading
         settings.onOrganizationRevoke = { [weak self] in self?.revoke() }
@@ -118,6 +123,9 @@ final class OrganizationCoordinator {
 
     func reset() {
         generation += 1
+        for scan in inkScans.values { scan.cancel() }
+        inkScans.removeAll()
+        candidateText.removeAll()
         for job in jobs.values { cancel(job) }
         jobs.removeAll()
         inputs.removeAll()
@@ -203,6 +211,8 @@ final class OrganizationCoordinator {
             let disk = try await library.organizationArchive(for: book.id)
             guard !disk.isReadOnly, disk.origin.chapterRevision == book.chapterRevision, valid(job)
             else { throw OrganizationStoreError.outdated }
+            // 未收录笔迹不参与材料版本。即使本章个人材料不变，也可能刚写了新的一笔。
+            prepareInk(input, ignored: disk.ignoredInkIDs)
             let (content, version) = try await input.versioned()
             if !job.manual, disk.record(for: pages)?.latest.version == version {
                 // 计算摘要时，另一章或人工编辑可能已经提交。
@@ -261,11 +271,33 @@ final class OrganizationCoordinator {
         }?.recognizedText
     }
 
+    // 独立的本机任务，不占用联网任务或阻塞原卡整理。只保留最近的少量文字，不写入存档。
+    private func prepareInk(_ source: OrganizationInput, ignored: Set<String>) {
+        let pages = source.chapter.pages
+        guard inkScans[pages] == nil else { return }
+        inkScans[pages] = Task(priority: .utility) { [weak self, ink, store, candidateText, recognize] in
+            await ink?.flush()
+            guard !Task.isCancelled else { return }
+            let text = try? await source.candidateText(store: store, ignored: ignored, cached: candidateText,
+                                                      recognize: recognize)
+            guard let self, !Task.isCancelled else { return }
+            self.inkScans[pages] = nil
+            guard let text, !text.isEmpty else { return }
+            self.candidateText.merge(text) { _, updated in updated }
+            if self.candidateText.count > OrganizationInput.candidateTextLimit { self.candidateText = text }
+        }
+    }
+
     func inkSuggestions(for chapter: Chapter) async throws -> [InkCandidate] {
-        guard let source = input(for: chapter) else { throw OrganizationStoreError.outdated }
+        let session = generation
+        await inkScans[chapter.pages]?.value
+        try Task.checkCancellation()
+        guard session == generation, let source = input(for: chapter) else { throw OrganizationStoreError.outdated }
         let disk = try await library.organizationArchive(for: source.book.id)
-        let result = try await source.suggestions(store: store, ignored: disk.ignoredInkIDs, recognize: recognize)
-        guard let current = input(for: chapter), matches(source, current) else { throw OrganizationStoreError.outdated }
+        let result = try await source.suggestions(store: store, ignored: disk.ignoredInkIDs, cached: candidateText,
+                                                  recognize: recognize)
+        guard session == generation, let current = input(for: chapter), matches(source, current)
+        else { throw OrganizationStoreError.outdated }
         return result
     }
 }

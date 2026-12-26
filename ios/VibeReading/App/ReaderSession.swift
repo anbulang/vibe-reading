@@ -53,7 +53,7 @@ final class ReaderSession {
     let lookup: CloudLookup
     let conversationRequests = ConversationRequests()
     @ObservationIgnored lazy var organization = OrganizationCoordinator(
-        library: library, store: store, settings: cloudSettings
+        library: library, store: store, settings: cloudSettings, ink: ink
     ) { [weak self] in
         guard let self, let book else { return nil }
         return .init(book: book, cards: record.cards, readOnly: readOnly)

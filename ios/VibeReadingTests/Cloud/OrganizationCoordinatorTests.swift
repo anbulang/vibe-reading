@@ -344,7 +344,8 @@ extension OrganizationCoordinatorTests {
     func testCardRemovedWhilePreparingCannotBeSent() async throws {
         let r = try await reader()
         _ = try await addInk(r)
-        r.recognize = { [unowned r] _ in
+        r.recognize = { [unowned r] copy in
+            guard try PKDrawing(data: copy.drawingData).strokes.first?.randomSeed == 50 else { return nil }
             await MainActor.run { r.cards.remove(r.mark) }
             return "REMOVED"
         }
@@ -382,7 +383,8 @@ extension OrganizationCoordinatorTests {
         let r = try await reader(authorized: false)
         let second = r.book.chapters[1]
         _ = try await addInk(r)
-        r.recognize = { [unowned r] _ in
+        r.recognize = { [unowned r] copy in
+            guard try PKDrawing(data: copy.drawingData).strokes.first?.randomSeed == 50 else { return nil }
             await r.coordinator.organize(second, manual: false)?.value
             return "收录手写"
         }
@@ -834,5 +836,71 @@ extension OrganizationCoordinatorTests {
         XCTAssertNil(move(100, 100, bottom: true))
         XCTAssertNil(move(100, 100, bottom: true))
         XCTAssertEqual(move(100, 110, bottom: true), r.first)
+    }
+}
+
+extension OrganizationCoordinatorTests {
+    func testArrivalStartsLocalInkAnalysisWithoutCardsAndRechecksBeforePreview() async throws {
+        let r = try await reader(authorized: false)
+        let first = try await addInk(r)
+        r.cards = .init()
+        let entered = expectation(description: "没有打开输出也开始本机识别")
+        entered.assertForOverFulfill = true
+        let saved = expectation(description: "未完成识别也能查看本机版")
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        r.recognize = { copy in
+            let strokes = try PKDrawing(data: copy.drawingData).strokes.map(\.randomSeed)
+            if strokes == [50] {
+                entered.fulfill()
+                for await _ in gate.stream { break }
+            }
+            return "本机建议 \(strokes)"
+        }
+        let task = try XCTUnwrap(r.coordinator.organize(r.first, manual: false))
+        Task { await task.value; saved.fulfill() }
+        await fulfillment(of: [entered, saved], timeout: 4)
+        XCTAssertEqual(r.coordinator.status(for: r.first), .local)
+        let record = try await r.disk(r.first)
+        XCTAssertTrue(try XCTUnwrap(record).latest.materials.sections.flatMap(\.cards).isEmpty)
+        gate.continuation.finish()
+        let shown = try await r.coordinator.inkSuggestions(for: r.first)
+        XCTAssertEqual(shown.map(\.copy.recognizedText), ["本机建议 [50]", "本机建议 [200]"])
+        await r.organize()
+        let changed = InkPage(revision: 2, geometry: first.geometry, drawingData: drawing([230]).dataRepresentation())
+        _ = try await r.store.saveInk(changed, for: first.page)
+        let current = try await r.coordinator.inkSuggestions(for: r.first)
+        XCTAssertEqual(current.map(\.copy.recognizedText), ["本机建议 [230]"])
+        XCTAssertTrue(r.transport.requests.isEmpty)
+        let file = r.book.url.deletingLastPathComponent().appending(path: "organization.json")
+        XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("本机建议"))
+    }
+
+    func testArrivalKeepsCandidateRecognitionOffTheRequestAndCancelsOnReset() async throws {
+        let r = try await reader()
+        _ = try await addInk(r)
+        r.cards.update(r.mark) { $0.attachments = [] }
+        let started = expectation(description: "候选仍在分析")
+        let stopped = expectation(description: "切书会中断候选分析")
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        r.recognize = { _ in
+            started.fulfill()
+            for await _ in gate.stream { break }
+            if Task.isCancelled { stopped.fulfill() }
+            return "仅供核对"
+        }
+        let done = expectation(description: "候选不阻断已授权的原卡整理")
+        let task = try XCTUnwrap(r.coordinator.organize(r.first, manual: false))
+        Task { await task.value; done.fulfill() }
+        await fulfillment(of: [started, done], timeout: 4)
+        XCTAssertEqual(r.transport.requests.count, 1)
+        let body = try XCTUnwrap(r.transport.requests.first?.httpBody)
+        XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("仅供核对"))
+        XCTAssertEqual(r.coordinator.status(for: r.first), .ready)
+        r.coordinator.reset()
+        gate.continuation.finish()
+        await fulfillment(of: [stopped], timeout: 4)
+        XCTAssertNil(r.coordinator.latestChapter)
     }
 }

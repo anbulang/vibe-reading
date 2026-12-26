@@ -1,6 +1,10 @@
 import CryptoKit
 import Foundation
 
+private extension InkCandidate {
+    var recognitionKey: String { "\(id):\(revision)" }
+}
+
 /// 仅比较参与本章整理的原始值。临时 OCR、授权、滚动和聊天状态都不改变材料版本。
 struct OrganizationInput: Sendable {
     struct Content: Encodable, Equatable, Sendable {
@@ -82,10 +86,27 @@ struct OrganizationInput: Sendable {
         return Prepared(materials: materials, recognized: recognized, evidence: evidence)
     }
 
-    /// 预览按需重建。整书卡片仅用于排除分章后仍附在其他卡上的笔画。
-    func suggestions(store: ReaderStore, ignored: Set<String>,
+    /// 后台逐页处理，不保留整章的笔迹副本。预览时按最新原页重新分组，笔迹及页版本相同才复用文字。
+    static let candidateTextLimit = 128
+
+    func candidateText(store: ReaderStore, ignored: Set<String>, cached: [String: String],
+                       recognize: OrganizationCoordinator.Recognize) async throws -> [String: String] {
+        var text: [String: String] = [:]
+        try await scan(store: store, ignored: ignored, cached: cached, recognize: recognize) { candidate in
+            if text.count < Self.candidateTextLimit { text[candidate.recognitionKey] = candidate.copy.recognizedText }
+        }
+        return text
+    }
+
+    func suggestions(store: ReaderStore, ignored: Set<String>, cached: [String: String] = [:],
                      recognize: OrganizationCoordinator.Recognize) async throws -> [InkCandidate] {
         var result: [InkCandidate] = []
+        try await scan(store: store, ignored: ignored, cached: cached, recognize: recognize) { result.append($0) }
+        return result
+    }
+
+    private func scan(store: ReaderStore, ignored: Set<String>, cached: [String: String],
+                      recognize: OrganizationCoordinator.Recognize, visit: (InkCandidate) -> Void) async throws {
         for index in chapter.pages {
             try Task.checkCancellation()
             let page = PageKey(bookID: book.id, index: index)
@@ -93,12 +114,15 @@ struct OrganizationInput: Sendable {
             for candidate in try ChapterInk.candidates(page: page, ink: ink, cards: cards, ignored: ignored) {
                 try Task.checkCancellation()
                 var copy = candidate.copy
-                copy.recognizedText = try? await recognize(copy)
-                result.append(.init(id: candidate.id, revision: candidate.revision,
-                                    strokeIDs: candidate.strokeIDs, copy: copy))
+                if let text = cached[candidate.recognitionKey] {
+                    copy.recognizedText = text
+                } else {
+                    copy.recognizedText = try? await recognize(copy)
+                    try Task.checkCancellation()
+                }
+                visit(.init(id: candidate.id, revision: candidate.revision, strokeIDs: candidate.strokeIDs, copy: copy))
             }
         }
         try Task.checkCancellation()
-        return result
     }
 }
