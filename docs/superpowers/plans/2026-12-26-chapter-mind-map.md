@@ -143,17 +143,17 @@ XCTAssertEqual(record.cards[cardID]?.attachments, [replacement])
 
 **Interfaces:** `ChapterMapWorkspace` 接收 `OrganizationSnapshot`、`ReaderSession`、`OrganizationActions` 和异步保存回调。画布使用任务 4 的几何，选中对象按稳定身份传给详情。`map.canvas`、`map.outline`、`map.fit`、`map.zoomIn`、`map.zoomOut` 提供可访问标识。
 
-- [ ] **Step 1**　先写 `testPinchingDoesNotCommitDrag`。增加缩放、单次拖放、手势取消、重建时视口保持和任务 4 连接的可执行测试。UI 用例检查从阅读和书库进入脑图、切大纲、适应和折叠。
+- [x] **Step 1**　先写 `testPinchingDoesNotCommitDrag`。增加缩放、单次拖放、手势取消、重建时视口保持和任务 4 连接的可执行测试。UI 用例检查从阅读和书库进入脑图、切大纲、适应和折叠。
 
 ```swift
 XCTAssertEqual(committedMoves.count, 0)
 XCTAssertNil(unexpectedSelection)
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapInteractionTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　脑图和大纲并列切换，已有大纲用例显式切换，不削弱原断言。显示章名、状态、层级、容器、内容、色彩、跨支关系、折叠计数。绘制区独立响应平移、缩放、拖动和点击，保留大字与窄屏入口。只读也能临时展开。
-- [ ] **Step 4**　过滤 `ChapterMapInteractionTests|ChapterMapLayoutTests|ChapterMapTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
-- [ ] **Step 5**　按本项路径提交「在输出中展示可缩放和拖动的章节画布」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapInteractionTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　脑图和大纲并列切换，已有大纲用例显式切换，不削弱原断言。显示章名、状态、层级、容器、内容、色彩、跨支关系、折叠计数。绘制区独立响应平移、缩放、拖动和点击，保留大字与窄屏入口。只读也能临时展开。
+- [x] **Step 4**　过滤 `ChapterMapInteractionTests|ChapterMapLayoutTests|ChapterMapTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
+- [x] **Step 5**　按本项路径提交「在输出中展示可缩放和拖动的章节画布」，附测试证据和风险交接，由独立审查者核对。
 
 ### Task 7: 原卡详情、归组与建议核对
 
