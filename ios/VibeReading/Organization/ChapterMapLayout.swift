@@ -7,6 +7,16 @@ struct ChapterMapLayout: Sendable {
         let from: Node?
         let to: Node
         let points: [CGPoint]
+
+        // 初始分支沿水平和竖直留白走线。对移动后的斜段用包围框保守判断。
+        fileprivate func blocked(by obstacles: [CGRect], source: CGRect, target: CGRect) -> Bool {
+            for (a, b) in zip(points, points.dropFirst()) {
+                let span = CGRect(x: min(a.x, b.x) - 1, y: min(a.y, b.y) - 1,
+                                  width: abs(a.x - b.x) + 2, height: abs(a.y - b.y) + 2)
+                if obstacles.contains(where: { span.intersects($0) && $0 != source && $0 != target }) { return true }
+            }
+            return false
+        }
     }
     struct Relation: Identifiable, Sendable {
         let id: OrganizationRelation.Key
@@ -66,7 +76,7 @@ struct ChapterMapLayout: Sendable {
             let rect = place(root, at: CGPoint(x: x, y: y), parent: nil, offsets: offsets)
             bounds = bounds.union(rect)
         }
-        connect(map.relations, preview: preview)
+        connect(map.relations, moved: !offsets.isEmpty, preview: preview)
         bounds = bounds.insetBy(dx: -24, dy: -24)
     }
 
@@ -105,10 +115,10 @@ struct ChapterMapLayout: Sendable {
         return rect
     }
 
-    private mutating func connect(_ links: [ChapterMap.Relation], preview: Bool) {
-        guard !links.isEmpty else { return }
+    private mutating func connect(_ links: [ChapterMap.Relation], moved: Bool, preview: Bool) {
+        guard !links.isEmpty || (moved && !preview) else { return }
         var occupied = [topic] + frames.values
-        var visible: [(ChapterMap.Relation, CGRect, CGRect, CGRect)] = []
+        var visible: [(link: ChapterMap.Relation, from: CGRect, to: CGRect, label: CGRect)] = []
         for link in links {
             guard let a = frames[.card(link.from)], let b = frames[.card(link.to)] else { continue }
             let label = Relation.label(between: a, and: b, avoiding: preview ? [] : occupied)
@@ -116,11 +126,28 @@ struct ChapterMapLayout: Sendable {
             bounds = bounds.union(label)
             occupied.append(label)
         }
-        let routing = preview ? nil : ChapterMapRouting(obstacles: occupied, relationCount: visible.count)
+        // 先确定标签，再让受阻分支和语义线共用一张网格。自动排版的分支只需检查标签。
+        let blockers = moved ? occupied : visible.map { $0.label }
+        var blocked: [(Int, CGRect, CGRect)] = []
+        if !preview && !blockers.isEmpty {
+            for (index, branch) in branches.enumerated() {
+                let source = branch.from.flatMap { frames[$0] } ?? topic
+                guard let target = frames[branch.to],
+                      branch.blocked(by: blockers, source: source, target: target) else { continue }
+                blocked.append((index, source, target))
+            }
+        }
+        let searches = visible.count * 2 + blocked.count
+        let routing = preview ? nil : ChapterMapRouting(obstacles: occupied, searches: searches)
+        for (index, source, target) in blocked {
+            guard let points = routing?.path(from: source, to: target) else { continue }
+            let branch = branches[index]
+            branches[index] = Branch(from: branch.from, to: branch.to, points: points)
+        }
         for (link, a, b, label) in visible {
             let center = CGPoint(x: label.midX, y: label.midY)
             func end(_ card: CGRect) -> [CGPoint] {
-                routing?.end(from: card, toward: label) ?? Relation.end(from: card, toward: center)
+                routing?.path(from: card, to: label) ?? Relation.end(from: card, toward: center)
             }
             let points = end(a) + [center] + end(b).reversed()
             relations.append(Relation(id: link.id, from: link.from, to: link.to, origin: link.origin,

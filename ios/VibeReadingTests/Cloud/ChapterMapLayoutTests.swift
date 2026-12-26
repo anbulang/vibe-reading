@@ -274,6 +274,7 @@ extension ChapterMapLayoutTests {
             let layout = ChapterMapLayout(map: sample.map(edits))
             XCTAssertEqual(layout.relations.count, 8)
             checkRoutes(layout)
+            try checkBranchClearance(layout)
         }
     }
 
@@ -325,5 +326,55 @@ extension ChapterMapLayoutTests {
         XCTAssertEqual(last.frames, saved.frames)
         XCTAssertEqual(last.containers, saved.containers)
         XCTAssertEqual(start.frames, ChapterMapLayout(map: map).frames)
+    }
+}
+
+extension ChapterMapLayoutTests {
+    func testMovedCardBranchBypassesUnrelatedCard() throws {
+        let sample = try chapter([3])
+        let map = sample.map()
+        let moved = ChapterMap.Node.card(map.cards[2].id)
+        let edits = ChapterMapEdits(offsets: [moved: CGSize(width: 80, height: 0)])
+        let layout = ChapterMapLayout(map: sample.map(edits))
+        let first = try XCTUnwrap(layout.frames[.card(map.cards[0].id)])
+        let third = try XCTUnwrap(layout.frames[moved])
+        XCTAssertFalse(first.intersects(third))
+        let branch = try XCTUnwrap(layout.branches.first { $0.to == moved })
+        XCTAssertEqual(branch.from, .group(map.cards[2].groupID))
+        try checkBranchClearance(layout)
+    }
+
+    func testRelationLabelKeepsLowerSectionsConnectedToTopic() throws {
+        let sample = try chapter([1, 1, 1, 1])
+        let cards = sample.map().cards
+        let edits = ChapterMapEdits(relations: [.manual(.support, from: cards[0].id, to: cards[1].id)])
+        let layout = ChapterMapLayout(map: sample.map(edits))
+        let label = try XCTUnwrap(layout.relations.first?.label)
+        let a = try XCTUnwrap(layout.frames[.card(cards[0].id)])
+        let b = try XCTUnwrap(layout.frames[.card(cards[1].id)])
+        XCTAssertTrue(a.union(b).contains(label))
+        XCTAssertEqual(layout.branches.filter { $0.from == nil }.count, 4)
+        try checkBranchClearance(layout)
+    }
+
+    private func checkBranchClearance(_ layout: ChapterMapLayout) throws {
+        for branch in layout.branches {
+            let source = try branch.from.map { try XCTUnwrap(layout.frames[$0]) } ?? layout.topic
+            let target = try XCTUnwrap(layout.frames[branch.to])
+            for (box, point) in [(source, branch.points.first), (target, branch.points.last)] {
+                let edge = try XCTUnwrap(point)
+                XCTAssertTrue(box.insetBy(dx: -0.1, dy: -0.1).contains(edge))
+                XCTAssertFalse(box.insetBy(dx: 0.1, dy: 0.1).contains(edge))
+            }
+            let path = CGMutablePath()
+            path.addLines(between: branch.points)
+            let stroke = path.copy(strokingWithWidth: 2, lineCap: .butt, lineJoin: .round, miterLimit: 1)
+            XCTAssertFalse(layout.frames.contains { node, frame in
+                node != branch.from && node != branch.to && stroke.intersects(CGPath(rect: frame, transform: nil))
+            }, "分支穿过其他节点")
+            XCTAssertFalse(layout.relations.contains { stroke.intersects(CGPath(rect: $0.label, transform: nil)) },
+                           "标签盖住分支")
+            XCTAssertTrue(branch.points.allSatisfy(layout.bounds.contains))
+        }
     }
 }

@@ -1,21 +1,21 @@
 import Foundation
 
 /// 以障碍物边缘留白和中心线为坐标轴，不因两张卡相距很远而增加网格密度。
-/// 同一幅图共用网格。每条路径从标签外沿向四周探索，在卡片边缘结束。
+/// 受阻分支和语义线共用网格，路径两端都落在实际边框上。
 struct ChapterMapRouting {
     private let xs, ys: [CGFloat]
     private let xIndex, yIndex: [CGFloat: Int]
     private let walls: [Int]
     private static let margin: CGFloat = 4
 
-    init?(obstacles: [CGRect], relationCount: Int) {
-        guard relationCount > 0 else { return nil }
+    init?(obstacles: [CGRect], searches: Int) {
+        guard searches > 0 else { return nil }
         let boxes = obstacles.map { $0.insetBy(dx: -Self.margin, dy: -Self.margin) }
         let x = Set(boxes.flatMap { [$0.minX, $0.midX, $0.maxX] }).sorted()
         let y = Set(boxes.flatMap { [$0.minY, $0.midY, $0.maxY] }).sorted()
         // 手动打散后独立横纵坐标可能很多。限制单图空间和全部搜索的最坏开销。
         let cells = x.count * y.count
-        guard cells <= 240_000, cells <= 3_200_000 / relationCount else { return nil }
+        guard cells <= 240_000, cells <= 6_400_000 / searches else { return nil }
         xs = x
         ys = y
         let columns = Dictionary(uniqueKeysWithValues: zip(x, x.indices))
@@ -40,19 +40,19 @@ struct ChapterMapRouting {
         return [y * xs.count + left, y * xs.count + right, top * xs.count + x, bottom * xs.count + x]
     }
 
-    /// 返回卡边到标签外沿的折点。手动重叠封住出口时交由上层直接连线。
-    func end(from card: CGRect, toward label: CGRect) -> [CGPoint]? {
+    /// 从终点四边向外探索。手动重叠封住出口时由上层保留原路径。
+    func path(from source: CGRect, to target: CGRect) -> [CGPoint]? {
         let width = xs.count
         var previous = walls
-        var queue = ports(label).filter { walls[$0] == 0 }
+        var queue = ports(target).filter { walls[$0] == 0 }
         for i in queue { previous[i] = i + 1 }
-        let targets = ports(card).filter { walls[$0] == 0 }
+        let starts = ports(source).filter { walls[$0] == 0 }
         var head = 0
         while head < queue.count {
             let i = queue[head]
             head += 1
-            if targets.contains(i) {
-                return path(to: card, from: i, previous: previous)
+            if starts.contains(i) {
+                return trace(from: source, to: target, start: i, previous: previous)
             }
             func enqueue(_ next: Int) {
                 guard previous[next] == 0 else { return }
@@ -67,18 +67,24 @@ struct ChapterMapRouting {
         return nil
     }
 
-    private func path(to card: CGRect, from end: Int, previous: [Int]) -> [CGPoint] {
+    private func trace(from source: CGRect, to target: CGRect, start: Int, previous: [Int]) -> [CGPoint] {
         let width = xs.count
-        let x = xs[end % width], y = ys[end / width]
-        var result = [CGPoint(x: min(card.maxX, max(card.minX, x)), y: min(card.maxY, max(card.minY, y)))]
-        var i = end
+        func edge(of box: CGRect, near index: Int) -> CGPoint {
+            CGPoint(x: min(box.maxX, max(box.minX, xs[index % width])),
+                    y: min(box.maxY, max(box.minY, ys[index / width])))
+        }
+        var result = [edge(of: source, near: start)]
+        var i = start
         var direction = 0
         while true {
             let next = previous[i] - 1
             if next == i || next - i != direction {
                 result.append(CGPoint(x: xs[i % width], y: ys[i / width]))
             }
-            if next == i { return result }
+            if next == i {
+                result.append(edge(of: target, near: i))
+                return result
+            }
             direction = next - i
             i = next
         }
