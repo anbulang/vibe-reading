@@ -68,7 +68,7 @@ XCTAssertEqual(result.relations.first?.from.cardID, first.id)
 
 **Interfaces:** `ChapterMap.init(review: OrganizationReview, sections: [ChapterMaterials.Section], cards: ChapterCards, edits: ChapterMapEdits, supplements: Bool, current: Bool)`。提供章节标题与版次、小节父子、主题组、唯一原卡索引、建议、提炼及有向关系。`ChapterMapEdits` 是 Codable、Equatable、Sendable 的本机调整值，默认为空。
 
-- [ ] **Step 1**　先写 `testAllEightSectionsKeepOneCardPerIdentity`。覆盖空章、无卡父节的个人后代、同词异位、无依据小节、重复命中、改组、关闭补充、摘要原消息、历史版、删卡与恢复。
+- [x] **Step 1**　先写 `testAllEightSectionsKeepOneCardPerIdentity`。覆盖空章、无卡父节的个人后代、同词异位、无依据小节、重复命中、改组、关闭补充、摘要原消息、历史版、删卡与恢复。
 
 ```swift
 XCTAssertEqual(map.sections.count, 8)
@@ -76,10 +76,10 @@ XCTAssertEqual(Set(map.cards.map(\.id)), expectedIDs)
 XCTAssertEqual(map.cards.count, expectedIDs.count)
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　按阅读顺序和深度还原小节，用原节和卡 ID 区分来源与展示组。个人调整优先于有效的 AI 主题和默认小节。没有可靠依据就回退原节。按消息和附件 ID 核对实时原卡。AI 摘要与关系提供带出处的展示状态和可核对的原建议。
-- [ ] **Step 4**　过滤 `ChapterMapTests|ChapterMaterialsTests|OrganizationAdoptionTests`，确认执行了新增用例且零失败。
-- [ ] **Step 5**　按本项路径提交「投影完整章节和可核对的原卡关系」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　按阅读顺序和深度还原小节，用原节和卡 ID 区分来源与展示组。个人调整优先于有效的 AI 主题和默认小节。没有可靠依据就回退原节。按消息和附件 ID 核对实时原卡。AI 摘要与关系提供带出处的展示状态和可核对的原建议。
+- [x] **Step 4**　过滤 `ChapterMapTests|ChapterMaterialsTests|OrganizationAdoptionTests`，确认执行了新增用例且零失败。
+- [x] **Step 5**　按本项路径提交「投影完整章节和可核对的原卡关系」，附测试证据和风险交接，由独立审查者核对。
 
 ### Task 3: 保存个人布局、归组及提炼决定
 

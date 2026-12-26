@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-26 22:40（Asia/Shanghai）
+最后更新：2026-12-26 23:01（Asia/Shanghai）
 更新者：Codex
 交接基线：[`a0438c5`](https://github.com/anbulang/vibe-reading/commit/a0438c5667d11d10804df5054c3ac2928cff3457)（每次接手时重新核对当前分支）
 
@@ -23,6 +23,8 @@
 **[#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** [PR #22](https://github.com/anbulang/vibe-reading/pull/22) 已合入主线。已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。真机与真实服务待验收。
 
 ## 已完成
+
+- 2026-12-26 23:01　#13 [整章脑图和原卡投影](ios/VibeReading/Organization/ChapterMap.swift)已通过独立规格和质量审查。保留原书小节与不同的显示组，实时核对问答、手写和关系的准确位置。重整时可保留人工调整过的主题与修订。第一轮审查后修复旧版手写定位、同卡提炼相互影响和未答追问被误作结论，复审通过。
 
 - 2026-12-26 22:40　#13 [跨节建议](ios/VibeReading/Organization/OrganizationRelation.swift)已通过独立审查。扩展章末回包，复用授权与原有选文，关系与同节摘要分别核对。离线手动关系采用固定语义选卡，见[现行规格](docs/product/mvp-v0.3.md#章末整理与脑图共用原卡)。
 
@@ -267,7 +269,7 @@
 
 ## 下一步
 
-**#13 二维卡片脑图。** [第 2 项](docs/superpowers/plans/2026-12-26-chapter-mind-map.md)从章节快照与现有原卡生成整章结构。核对旧版、同词、改组和已删卡片。
+**#13 二维卡片脑图。** 第 3 项在本机保存布局、归组、修订与关系。复验同一材料多次增强、迟到回包、写入失败与换书隔离。
 
 **#12 章末整理。** [#12](https://github.com/anbulang/vibe-reading/issues/12) 继续跟踪设备和服务验收。真机安排恢复后，用独立验证版和[自制样书](output/pdf/等雨书店.pdf)核对实际滚动、分屏、回到原文及原卡、实笔和识别准确率。按[六项验收对照](docs/research/2026-12-26-chapter-organization.md#六项验收对照)另行验证真实服务，之后再更新 GitHub 验收状态。
 
@@ -412,6 +414,8 @@
 **后置：** 摄像头录像、完整复杂脑图编辑器、扫描件 OCR、多端同步、间隔重复等，不在首次手写技术验证中一并展开。
 
 ## 验证与限制
+
+- 2026-12-26 23:01　#13 第 2 项 Mac Debug 461/461，通用 iPad 测试包编译成功。自制样书[同词换位和删卡撤销](docs/research/2026-12-26-chapter-mind-map.md#换选段改组与撤销)符合预期，另核对 196 组关系编号和三种理由长度。实际界面与触控待验。
 
 - 2026-12-26 22:40　#13 第 1 项 Mac Debug 442/442，通用 iPad 测试包编译通过。自制[同词样章](docs/research/2026-12-26-chapter-mind-map.md#同一页的两个东岸)核实 8 个小节和 4 个卡片入口，受控回包中的 2 条有效关系均能重开并精确回跳。未在 iPad 或真实服务验证。
 
