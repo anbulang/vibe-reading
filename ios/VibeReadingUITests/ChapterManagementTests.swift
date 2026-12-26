@@ -26,7 +26,7 @@ final class ChapterManagementTests: XCTestCase {
         tap(app.buttons["book.chapters"])
         tap(app.buttons["chapters.manage"])
         XCTAssertTrue(app.buttons["chapters.row.1"].waitForExistence(timeout: 4))
-        assertPage("管理章节", in: app)
+        assertFormWindow("管理章节", in: app)
     }
 
     private func save(_ app: XCUIApplication) {
@@ -39,7 +39,7 @@ final class ChapterManagementTests: XCTestCase {
     private func previewSplit(_ app: XCUIApplication) {
         tap(app.buttons["chapters.row.1"])
         tap(app.segmentedControls.buttons["拆分"])
-        assertPage("调整章节", in: app)
+        assertFormWindow("调整章节", in: app)
         let field = app.textFields["chapters.newTitle"]
         tap(field)
         field.typeText("Part B")
@@ -52,6 +52,82 @@ final class ChapterManagementTests: XCTestCase {
         XCTAssertTrue(row.label.contains("第 2 页"))
         XCTAssertTrue(row.label.contains("0 张卡片"))
         XCTAssertTrue(app.buttons["chapters.row.1"].label.contains("1 张卡片"))
+    }
+
+    func testDirectoryContainsOnlyChapterActionsAndOpensAForm() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        tap(app.buttons["book.chapters"])
+        let manage = app.buttons["chapters.manage"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.cells.buttons["第二章  位置与步长"].exists)
+        XCTAssertTrue(app.buttons["organization.current"].exists)
+        XCTAssertTrue(app.buttons["organization.manual"].exists)
+        XCTAssertFalse(app.buttons["reader.settings"].exists)
+        XCTAssertFalse(app.cells.buttons["设置"].exists)
+        XCTAssertFalse(app.buttons["打开其他 PDF"].exists)
+        capture("Reader-Directory")
+        tap(manage)
+        assertFormWindow("管理章节", in: app)
+        capture("Reader-ChapterWindow")
+        tap(app.buttons["chapters.cancel"])
+        assertPageNumber("1 / 5", in: app)
+    }
+
+    func testJumpRejectsInvalidPagesAndShowsTheSelectedChapterAndText() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("fresh")
+        assertPageNumber("1 / 5", in: app)
+        tap(app.buttons["reader.page"])
+        let field = app.textFields["page.input"]
+        let go = app.buttons["page.go"]
+        checkKeyboard(for: field, in: app)
+        XCTAssertTrue(go.waitForExistence(timeout: 6))
+        XCTAssertFalse(go.isEnabled)
+        XCTAssertGreaterThanOrEqual(app.buttons["page.cancel"].frame.height, 44)
+        field.typeText("6")
+        XCTAssertTrue(app.staticTexts["page.error"].waitForExistence(timeout: 4))
+        XCTAssertFalse(go.isEnabled)
+        field.typeText(XCUIKeyboardKey.delete.rawValue + "3")
+        XCTAssertTrue(go.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.staticTexts["page.chapter"].label.contains("位置与步长"))
+        XCTAssertLessThanOrEqual(go.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        capture("Reader-Jump")
+        tap(go)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        assertPageNumber("3 / 5", in: app)
+        let text = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Keep the length fixed")).firstMatch
+        XCTAssertTrue(text.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertFalse(app.buttons["card.sample"].exists)
+        tap(app.buttons["reader.page"])
+        checkKeyboard(for: field, in: app)
+        field.typeText("1")
+        tap(app.buttons["page.cancel"])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6))
+        assertPageNumber("3 / 5", in: app)
+        XCTAssertTrue(text.isHittable)
+    }
+
+    func testJumpByReturnInPortraitPersistsAcrossRelaunch() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("fresh")
+        let page = app.buttons["reader.page"]
+        let output = app.buttons["reader.output"]
+        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(output.isHittable)
+        XCTAssertLessThanOrEqual(page.frame.maxX, output.frame.minX)
+        tap(page)
+        let input = app.textFields["page.input"]
+        checkKeyboard(for: input, in: app)
+        input.typeText("5\n")
+        XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+        assertPageNumber("5 / 5", in: app)
+        tap(app.buttons["library.open"])
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                      "library.book.", "第 5 页")).firstMatch.waitForExistence(timeout: 6))
+        app.terminate()
+        let resumed = launch("resume")
+        assertPageNumber("5 / 5", in: resumed)
     }
 
     func testCancelUndoAndSaveThenRestoreAfterRelaunch() {
@@ -180,10 +256,11 @@ final class ChapterManagementTests: XCTestCase {
         tap(app.buttons["chapters.row.3"])
         let title = app.textFields["chapters.title"]
         focusForTyping(title, in: app)
-        title.typeText("Revised")
+        // 主动带上边界空白，验证预览和保存后的标题均按 ChapterDraft 的规则去掉首尾空白。
+        title.typeText(" Revised ")
         let start = app.textFields["chapters.start"]
         tap(start)
-        let editedTitle = try XCTUnwrap(title.value as? String)
+        let editedTitle = try XCTUnwrap(title.value as? String).trimmingCharacters(in: .whitespacesAndNewlines)
         XCTAssertTrue(editedTitle.contains("Revised"))
         start.typeText(XCUIKeyboardKey.delete.rawValue + "1")
         XCTAssertEqual(start.value as? String, "1")
@@ -193,7 +270,7 @@ final class ChapterManagementTests: XCTestCase {
         tap(app.buttons["chapters.preview"])
         XCTAssertTrue(app.buttons["chapters.row.4"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["chapters.row.1"].label.contains("第 1–3 页"))
-        XCTAssertTrue(app.buttons["chapters.row.4"].label.contains("Revised"))
+        XCTAssertTrue(app.buttons["chapters.row.4"].label.contains(editedTitle))
         save(app)
         tap(app.buttons["book.chapters"])
         // iPad 系统菜单会为动态章节项保留完整标题，但可能丢弃自定义标识。
@@ -201,7 +278,7 @@ final class ChapterManagementTests: XCTestCase {
         XCTAssertTrue(destination.waitForExistence(timeout: 4))
         XCTAssertEqual(destination.label, editedTitle)
         tap(destination)
-        XCTAssertTrue(app.staticTexts["4 / 5"].waitForExistence(timeout: 4))
+        assertPageNumber("4 / 5", in: app)
         XCTAssertTrue(app.buttons["card.sample"].waitForNonExistence(timeout: 3))
     }
 }

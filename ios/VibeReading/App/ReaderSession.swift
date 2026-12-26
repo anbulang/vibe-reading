@@ -234,7 +234,6 @@ final class ReaderSession {
         }
     }
     var readOnly = false
-    var pendingReadOnlyImport: URL?
     var message: String?
     var saveFailed = false {
         didSet {
@@ -318,14 +317,13 @@ final class ReaderSession {
                 publishBook(restored, incoming: incoming)
             }
         } catch is CancellationError { }
-        catch { message = "上次的书未能打开。请在书库点「添加 PDF」→「打开一本」重新选择原件，或选择其他书。" }
+        catch { message = "上次的书未能打开。请在书库点「导入」→「打开一本」重新选择原件，或选择其他书。" }
     }
 
-    func load(_ file: URL?, allowReadOnly: Bool = false) async {
+    func load(_ file: URL?) async {
         guard let file, canNavigate else { return }
-        do { try await open(.file(file), allowReadOnly: allowReadOnly) }
+        do { try await open(.file(file)) }
         catch is CancellationError { }
-        catch LibraryError.damagedRecord { pendingReadOnlyImport = file }
         catch { message = LibraryError.openingMessage(error) }
     }
 
@@ -414,7 +412,6 @@ final class ReaderSession {
             readOnly = false
             saving = false
             toolBeforeLasso = nil
-            pendingReadOnlyImport = nil
             message = nil
             toastTask?.cancel()
             toast = nil

@@ -49,21 +49,14 @@ struct ChapterForm {
         }
     }
 
-    static func pageNumber(_ text: String) -> Int? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let digits = value.applyingTransform(.fullwidthToHalfwidth, reverse: false),
-              digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-        return Int(digits)
-    }
-
     var preview: ChapterDraft? {
         let edit: ChapterEdit
         switch mode {
         case .edit:
-            guard let page = Self.pageNumber(startPage) else { return nil }
+            guard let page = PDFPageNumber.parse(startPage) else { return nil }
             edit = .update(title: title, firstPage: page)
         case .split:
-            guard let page = Self.pageNumber(splitPage) else { return nil }
+            guard let page = PDFPageNumber.parse(splitPage) else { return nil }
             edit = .split(title: splitTitle, firstPage: page)
         case .merge:
             edit = mergePrevious ? .mergePrevious : .mergeNext

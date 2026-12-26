@@ -60,6 +60,7 @@ struct ChapterManager: View {
                 }
             }
         }
+        .interactiveDismissDisabled(saving || draft.hasChanges || editing != nil)
         .disabled(saving)
         .alert("章节未保存", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("知道了", role: .cancel) { failure = nil }
