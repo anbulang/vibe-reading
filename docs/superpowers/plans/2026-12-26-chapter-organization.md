@@ -45,10 +45,10 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 **Interfaces**　`ChapterOutline.read(book: Book, chapter: Chapter) throws -> ChapterOutline`、`ChapterMaterials.make(outline: ChapterOutline, cards: ChapterCards) -> ChapterMaterials`。按节给出稳定来源、标题、原文范围、默认展开状态、原卡与消息 ID、未解和更正依据。为存档提供可编码的轻量结构，不复制整卡、整章或草稿。
 
-- [ ] 编写 `testEightSectionsAndThreePersonalBranches`，断言 `XCTAssertEqual(result.sections.count, 8)`、`XCTAssertEqual(result.sections.filter(\.expanded).count, 3)`。覆盖零标记、页内两节、子目录、引言、章界不明、同一高亮只一次、跨章副本、第七轮和失败后放弃。
-- [ ] 运行 `--filter ChapterMaterialsTests`，确认缺少小节解析与材料投影。
-- [ ] 在本章独立 PDF 文档核对书、页及锚点，优先目录，再用可核实的编号标题。无法定位时保留带范围的待核对分支。基于原卡消息序列逐问关联有效解答，保留未答和明确更正，不把普通追问当纠正。
-- [ ] 重跑同组，要求 0 失败并核对所有入口。只提交本任务文件，提交主题为 `feat: 按小节定位原文并聚合原卡材料`。
+- [x] 编写 `testEightSectionsAndThreePersonalBranches`，断言 `XCTAssertEqual(result.sections.count, 8)`、`XCTAssertEqual(result.sections.filter(\.expanded).count, 3)`。覆盖零标记、页内两节、子目录、引言、章界不明、同一高亮只一次、跨章副本、第七轮和失败后放弃。
+- [x] 运行 `--filter ChapterMaterialsTests`，确认缺少小节解析与材料投影。
+- [x] 在本章独立 PDF 文档核对书、页及锚点，优先目录，再用可核实的编号标题。无法定位时保留带范围的待核对分支。基于原卡消息序列逐问关联有效解答，保留未答和明确更正，不把普通追问当纠正。
+- [x] 重跑同组，要求 0 失败并核对所有入口。只提交本任务文件，提交主题为 `feat: 按小节定位原文并聚合原卡材料`。
 
 ### Task 2 · 本机笔迹建议与已采纳副本
 
@@ -56,10 +56,10 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 **Interfaces**　`ChapterInk.candidates(page: PageKey, ink: InkPage, cards: ChapterCards, ignored: Set<String>) throws -> [InkCandidate]` 和 `InkRecognition.recognize(_ copy: InkAttachment) async throws -> String?`。候选是页、版本、笔画身份与可核对副本。已采纳副本可附可选识别文字，旧记录默认无文字。
 
-- [ ] `testOnlyUncollectedGroupRemains` 先断言 `XCTAssertEqual(candidates.count, 1)`，再测试忽略、相邻增写、缩放重载、副本已提取、擦除、旧候选失效和识别失败。
-- [ ] 运行 `--filter ChapterInkTests`，确认缺少分组与排除规则。
-- [ ] 使用同页当前可见笔画及页面几何，对已提取的笔画逐一排除，再聚合独立笔迹组。提供采纳前重新验证。只渲染所选副本给设备文字识别，未识别保留原迹，不阻塞本章。
-- [ ] 重跑同组，0 失败后提交 `feat: 在本机核对尚未收录的手写笔迹`。
+- [x] `testOnlyUncollectedGroupRemains` 先断言 `XCTAssertEqual(candidates.count, 1)`，再测试忽略、相邻增写、缩放重载、副本已提取、擦除、旧候选失效和识别失败。
+- [x] 运行 `--filter ChapterInkTests`，确认缺少分组与排除规则。
+- [x] 使用同页当前可见笔画及页面几何，对已提取的笔画逐一排除，再聚合独立笔迹组。提供采纳前重新验证。只渲染所选副本给设备文字识别，未识别保留原迹，不阻塞本章。
+- [x] 重跑同组，0 失败后提交 `feat: 在本机核对尚未收录的手写笔迹`。
 
 ### Task 3 · 按书保存整理版本
 
@@ -67,10 +67,10 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 **Interfaces**　`BookLibrary.organizationArchive(for bookID: String) throws -> OrganizationArchive`、`BookLibrary.saveOrganization(_ archive: OrganizationArchive, for book: Book) throws`。章节记录含本地结构、AI 条目与来源、最新和上一可用版、任务与材料版本、人工调整和已忽略笔迹标识。管理任务时核对书、章、材料、请求 ID。
 
-- [ ] `testOldAttemptCannotReplaceEditedVersion` 中核对 `XCTAssertEqual(reloaded, expected)`。覆盖无旧文件、写入失败、并发旧版、进程中断、章节修订、同名拆合、删除后迟到、路径链接、读者存档与讲解样本字节不变。
-- [ ] 运行 `--filter OrganizationStoreTests` 确认缺口。
-- [ ] 在书目录独立文件中原子提交，在书库 actor 内核对源文件与磁盘版本。保留当前可用版、上一版与可回查旧章界，不用旧快照回写原卡或讲解。按可靠来源保留手动标题与折叠。
-- [ ] 重跑同组，0 失败后提交 `feat: 独立保存章节整理结果及人工调整`。
+- [x] `testOldAttemptCannotReplaceEditedVersion` 中核对 `XCTAssertEqual(reloaded, expected)`。覆盖无旧文件、写入失败、并发旧版、进程中断、章节修订、同名拆合、删除后迟到、路径链接、读者存档与讲解样本字节不变。
+- [x] 运行 `--filter OrganizationStoreTests` 确认缺口。
+- [x] 在书目录独立文件中原子提交，在书库 actor 内核对源文件与磁盘版本。保留当前可用版、上一版与可回查旧章界，不用旧快照回写原卡或讲解。按可靠来源保留手动标题与折叠。
+- [x] 重跑同组，0 失败后提交 `feat: 独立保存章节整理结果及人工调整`。
 
 ### Task 4 · 章末授权、有限文字和可核对回包
 
