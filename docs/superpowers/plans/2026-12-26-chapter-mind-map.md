@@ -106,7 +106,7 @@ XCTAssertEqual(try originalRecord(), unchangedRecord)
 
 **Interfaces:** `ChapterMapLayout.init(map: ChapterMap)` 产出 `bounds: CGRect`、节点框、容器、分支路径和带名称的关系端点。`ChapterMapViewport` 提供适应、屏幕和画布坐标换算、聚焦缩放及有限范围平移。
 
-- [ ] **Step 1**　先写 `testFitDragAndCollapsedEdges`。覆盖八节三处、深层小节、零尺寸、窄屏、重叠检测、长章、倍率 2 下移动 50 点、移组带动子卡、折叠隐藏与重开。
+- [x] **Step 1**　先写 `testFitDragAndCollapsedEdges`。覆盖八节三处、深层小节、零尺寸、窄屏、重叠检测、长章、倍率 2 下移动 50 点、移组带动子卡、折叠隐藏与重开。
 
 ```swift
 XCTAssertTrue(frames.allSatisfy { layout.bounds.contains($0) })
@@ -114,10 +114,10 @@ XCTAssertEqual(dragAtDoubleScale.width, 25, accuracy: 0.01)
 XCTAssertTrue(visibleEdgesHaveVisibleEnds)
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapLayoutTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　章主题连接并排分支及下级结构，容器包住内容，按真实尺寸排布。应用持久位移并重新计算范围与线。不要用均匀缩小整张列表模拟。保证默认布局无重叠、可读倍率可恢复、极值不产生非有限结果。
-- [ ] **Step 4**　过滤 `ChapterMapLayoutTests|ChapterMapTests|ChapterMapStoreTests`，确认执行了新增用例且零失败。
-- [ ] **Step 5**　按本项路径提交「实现二维布局与视口坐标换算」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapLayoutTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　章主题连接并排分支及下级结构，容器包住内容，按真实尺寸排布。应用持久位移并重新计算范围与线。不要用均匀缩小整张列表模拟。保证默认布局无重叠、可读倍率可恢复、极值不产生非有限结果。
+- [x] **Step 4**　过滤 `ChapterMapLayoutTests|ChapterMapTests|ChapterMapStoreTests`，确认执行了新增用例且零失败。
+- [x] **Step 5**　按本项路径提交「实现二维布局与视口坐标换算」，附测试证据和风险交接，由独立审查者核对。
 
 ### Task 5: 连接阅读会话并核实每个出处
 
