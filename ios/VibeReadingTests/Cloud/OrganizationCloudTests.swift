@@ -539,3 +539,106 @@ extension OrganizationCloudTests {
         _ = try await settings.sendOrganization(evidence, authorization: grant) { true }
     }
 }
+
+extension OrganizationCloudTests {
+    func testEmbeddedPathsStayOutOfDecodedMaterialsAndOrdinarySlashTitleSurvives() async throws {
+        let settings = try configured { request in
+            let json = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            let messages = try XCTUnwrap(json?["messages"] as? [[String: String]])
+            let user = try XCTUnwrap(messages.last?["content"])
+            let input = try JSONSerialization.jsonObject(with: Data(user.utf8)) as? [String: Any]
+            XCTAssertEqual(input?["title"] as? String, "TCP/IP")
+            let sources = try XCTUnwrap(input?["sources"] as? [[String: Any]])
+            XCTAssertEqual(sources.compactMap { $0["text"] as? String }, ["Alpha."])
+            XCTAssertNil(input?["author"])
+            XCTAssertNil(input?["chapter"])
+            return try Self.response(Self.summary)
+        }
+        let grant = try settings.enableOrganization()
+        var book = try makeBook(lines: ["Alpha.\nMore content."], author: "file=/tmp/PRIVATE-AUTHOR.txt")
+        book.title = "TCP/IP"
+        book.chapters = [.init(title: "folder=/tmp/PRIVATE-CHAPTER", pages: 0..<1)]
+        var cards = ChapterCards()
+        let mark = try cards.upsert(text("Alpha.", in: book), action: .mark(.pink))
+        cards.update(mark) {
+            $0.note = "path=/Users/test/PRIVATE.pdf"
+            $0.attachments = [copy(in: book, page: 0, recognition: "文件/Users/test/PRIVATE-INK.pdf")]
+        }
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        _ = try await settings.sendOrganization(evidence, authorization: grant) { true }
+    }
+
+    func testRevokingSameGrantMergesOtherSessionsSupplementPreference() throws {
+        let first = try configured()
+        let chat = try first.enable()
+        try first.enableOrganization()
+        let second = CloudSettings(storage: storage)
+        try second.setSupplementsEnabled(false)
+        try first.disableOrganization()
+        let restored = CloudSettings(storage: storage)
+        XCTAssertNil(restored.organizationAuthorization)
+        XCTAssertFalse(restored.supplementsEnabled)
+        XCTAssertFalse(first.supplementsEnabled)
+        XCTAssertFalse(first.needsOrganizationDisableRetry)
+        XCTAssertEqual(first.authorization, chat)
+        XCTAssertEqual(restored.authorization?.service, chat.service)
+    }
+
+    func testRevokingSameGrantAfterConflictStillAllowsRetryAfterWriteFailure() throws {
+        let first = try configured()
+        try first.enableOrganization()
+        let second = CloudSettings(storage: storage)
+        try second.setSupplementsEnabled(false)
+        storage.canSave = false
+        XCTAssertThrowsError(try first.disableOrganization())
+        XCTAssertTrue(first.needsOrganizationDisableRetry)
+        XCTAssertNil(CloudSettings(storage: storage).organizationAuthorization)
+        storage.canSave = true
+        try first.disableOrganization()
+        XCTAssertFalse(first.needsOrganizationDisableRetry)
+        XCTAssertNil(CloudSettings(storage: storage).organizationAuthorization)
+        XCTAssertFalse(CloudSettings(storage: storage).supplementsEnabled)
+    }
+
+    func testStaleRevocationNeverDisablesAReplacementGrant() throws {
+        let first = try configured()
+        try first.enableOrganization()
+        let second = CloudSettings(storage: storage)
+        try second.disableOrganization()
+        let replacement = try second.enableOrganization()
+        let latest = storage.preferences
+        XCTAssertThrowsError(try first.disableOrganization())
+        XCTAssertNil(first.organizationAuthorization)
+        XCTAssertFalse(first.needsOrganizationDisableRetry)
+        XCTAssertEqual(storage.preferences, latest)
+        XCTAssertEqual(CloudSettings(storage: storage).organizationAuthorization?.service, replacement.service)
+    }
+
+    func testReservedOnlyUnmarkedSectionIsReportedAsPartial() async throws {
+        let settings = try configured { _ in try Self.response(Self.summary) }
+        let grant = try settings.enableOrganization()
+        for (suffix, partial) in [("", true), ("\nMore context.", false)] {
+            let book = try makeBook(lines: ["2.1 First\nAlpha.\n2.2 Second\nBeta." + suffix])
+            var cards = ChapterCards()
+            _ = try cards.upsert(text("Alpha.", in: book), action: .mark(.pink))
+            let evidence = try XCTUnwrap(prepare(book, cards, settings))
+            let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+            XCTAssertEqual(result.partial, partial)
+        }
+    }
+}
+
+extension OrganizationCloudTests {
+    func testRevokingOrganizationPreservesAnotherSessionsChatRevocation() throws {
+        let first = try configured()
+        try first.enable()
+        try first.enableOrganization()
+        try CloudSettings(storage: storage).disable()
+        try first.disableOrganization()
+        for state in [first, CloudSettings(storage: storage)] {
+            XCTAssertNil(state.organizationAuthorization)
+            XCTAssertNil(state.authorization)
+            XCTAssertTrue(state.localOnly)
+        }
+    }
+}

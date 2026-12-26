@@ -105,8 +105,11 @@ struct OrganizationEvidence: Sendable {
         if supplements {
             for (index, section) in materials.sections.enumerated() {
                 try Task.checkCancellation()
-                guard let anchor = passages.passage(for: section.source, in: outline) else { continue }
-                _ = add("passage", anchor.quote, section: index, anchor: anchor)
+                switch passages.passage(for: section.source, in: outline) {
+                case .none: continue
+                case .unavailable: result.partial = true
+                case .verified(let anchor): _ = add("passage", anchor.quote, section: index, anchor: anchor)
+                }
             }
         }
         return result.references.isEmpty ? nil : result

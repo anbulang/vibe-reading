@@ -104,7 +104,8 @@ final class CloudSettings {
     private(set) var authorization: CloudAuthorization?
     private(set) var needsDisableRetry = false
     private(set) var organizationAuthorization: CloudAuthorization?
-    private(set) var needsOrganizationDisableRetry = false
+    private var pendingOrganizationRevocation: UUID?
+    var needsOrganizationDisableRetry: Bool { pendingOrganizationRevocation != nil }
     @ObservationIgnored var onOrganizationRevoke: (() -> Void)?
     var supplementsEnabled: Bool { preferences.supplements ?? true }
     @ObservationIgnored private var pending: [UUID: (organization: Bool, cancel: () -> Void)] = [:]
@@ -265,15 +266,35 @@ final class CloudSettings {
 
     func disableOrganization() throws { try revoke(chat: false, organization: true) }
 
+    private func stopChat() {
+        let active = authorization != nil
+        authorization = nil
+        preferences.enabled = false
+        for task in pending.values where !task.organization { task.cancel() }
+        if active { onRevoke?() }
+    }
+
+    /// 仅撤权允许合并其他会话的新偏好。重新授权会换 ID，旧页面不能撤销新权限。
+    private func mergeOrganizationRevocation(_ id: UUID?) throws {
+        let data = storage.preferences
+        guard data != savedPreferences else { return }
+        guard var latest = storedPreferences(), data == storage.preferences else { throw CloudError.storage }
+        guard latest.service == service, latest.model == model,
+              latest.organizationID == id || latest.organizationID == nil else { throw CloudError.disabled }
+        latest.organizationID = nil
+        if needsDisableRetry {
+            latest.enabled = false
+            latest.localOnly = localOnly
+        }
+        preferences = latest
+        savedPreferences = data
+        if !latest.enabled || latest.localOnly { stopChat() }
+    }
+
     private func revoke(chat: Bool, organization: Bool) throws {
         let wasEnabled = authorization != nil
-        let organizationID = preferences.organizationID
-        if chat {
-            authorization = nil
-            preferences.enabled = false
-            for task in pending.values where !task.organization { task.cancel() }
-            if wasEnabled { onRevoke?() }
-        }
+        let organizationID = preferences.organizationID ?? pendingOrganizationRevocation
+        if chat { stopChat() }
         if organization {
             let active = organizationAuthorization != nil
             organizationAuthorization = nil
@@ -281,11 +302,16 @@ final class CloudSettings {
             for task in pending.values where task.organization { task.cancel() }
             if active { onOrganizationRevoke?() }
         }
-        do { try persist(preferences) }
-        catch {
+        do {
+            if organization && !chat { try mergeOrganizationRevocation(organizationID) }
+            try persist(preferences)
+        } catch CloudError.disabled {
+            pendingOrganizationRevocation = nil
+            throw CloudError.disabled
+        } catch {
             if chat && (wasEnabled || localOnly) { needsDisableRetry = true }
             if organization, let organizationID {
-                needsOrganizationDisableRetry = true
+                pendingOrganizationRevocation = organizationID
                 // 偏好写不进去时，给同一把密钥记下本次撤销，防止重启后自动恢复旧授权。
                 if storage.preferences == savedPreferences,
                    var credential = try? storedCredential(), credential.service == service {
@@ -306,7 +332,7 @@ final class CloudSettings {
         savedPreferences = data
         preferences = updated
         needsDisableRetry = false
-        needsOrganizationDisableRetry = false
+        pendingOrganizationRevocation = nil
     }
 
     private func storedCredential() throws -> Credential {

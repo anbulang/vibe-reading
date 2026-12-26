@@ -2,6 +2,9 @@ import PDFKit
 
 /// 按章节一次扫描。取一段固定留在本机的正文，与个人材料、补充开关和重试次数无关。
 struct OrganizationPassages {
+    enum Passage { case none, unavailable, verified(TextAnchor) }
+    private static let limit = 480
+
     private struct Line {
         let page: Int
         let range: NSRange
@@ -61,7 +64,7 @@ struct OrganizationPassages {
 
         guard supplements else { return }
         let marked = Dictionary(grouping: cards.items.compactMap(\.source.text), by: \.page)
-        for line in rows where line.text.utf16.count <= 480 {
+        for line in rows {
             try Task.checkCancellation()
             let key = PageKey(bookID: book.id, index: line.page)
             guard marked[key]?.contains(where: { anchor in
@@ -71,7 +74,9 @@ struct OrganizationPassages {
                 !section.needsReview && section.pages.contains(line.page)
                     && (line.page != section.pages.lowerBound || line.range.location >= section.startOffset)
                     && (line.page != section.pages.upperBound - 1 || NSMaxRange(line.range) <= (section.endOffset ?? Int.max))
-            }), candidates[source.id] == nil else { continue }
+            }) else { continue }
+            // 记下有未标记正文的小节，只有超限长行时也能说明没有覆盖此节。
+            if let chosen = candidates[source.id], chosen.text.utf16.count <= Self.limit { continue }
             candidates[source.id] = line
         }
     }
@@ -80,7 +85,8 @@ struct OrganizationPassages {
         !value.localizedCaseInsensitiveContains(bookID)
             && !value.localizedCaseInsensitiveContains("本地 PDF · \(bookID.prefix(6))")
             && !value.contains("\\") && !value.contains("://")
-            && value.firstMatch(of: #/(?:^|[\s\p{P}])(?:file:|[a-zA-Z]:|~|\.\.?)?/\S/#) == nil
+            // 排除等号等符号后的路径及紧贴正文的多级目录。保留 TCP/IP 这类普通名称。
+            && value.firstMatch(of: #/(?:^|[^\p{L}\p{N}])(?:file:|[a-zA-Z]:|~|\.\.?)?/\S|/[^\s/]+/\S/#) == nil
     }
 
     func allows(_ text: String, anchor: TextAnchor? = nil) -> Bool {
@@ -92,13 +98,14 @@ struct OrganizationPassages {
         return !excluded.isEmpty && !PDFText.matchingText(text).filter { $0.isLetter || $0.isNumber }.contains(excluded)
     }
 
-    func passage(for section: ChapterOutline.Source, in outline: ChapterOutline) -> TextAnchor? {
-        guard let line = candidates[section.id], let page = outline.document.page(at: line.page),
+    func passage(for section: ChapterOutline.Source, in outline: ChapterOutline) -> Passage {
+        guard let line = candidates[section.id] else { return .none }
+        guard line.text.utf16.count <= Self.limit, let page = outline.document.page(at: line.page),
               NSMaxRange(line.range) <= page.numberOfCharacters, let selection = page.selection(for: line.range),
               let anchor = TextAnchor.make(page: .init(bookID: bookID, index: line.page), ranges: [line.range],
                                            rects: selection.selectionsByLine().map { $0.bounds(for: page) },
                                            quote: line.text, source: selection.string ?? ""),
-              section.contains(anchor), outline.matches(anchor), allows(line.text, anchor: anchor) else { return nil }
-        return anchor
+              section.contains(anchor), outline.matches(anchor), allows(line.text, anchor: anchor) else { return .unavailable }
+        return .verified(anchor)
     }
 }
