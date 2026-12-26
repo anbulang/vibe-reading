@@ -353,13 +353,72 @@ extension OrganizationAdoptionTests {
         var draft = ChapterDraft(book: original)
         try draft.apply(.update(title: "样章", firstPage: 1), at: 0)
         let book = try await library.saveChapters(draft, for: original)
+        return try await saveLocalReview(book)
+    }
+
+    private func saveLocalReview(_ book: Book, cards: ChapterCards = .init()) async throws -> OrganizationReview {
         let outline = try ChapterOutline.read(book: book, chapter: book.chapters[0])
-        let materials = ChapterMaterials.make(outline: outline, cards: .init())
+        let materials = ChapterMaterials.make(outline: outline, cards: cards)
         var archive = try await library.organizationArchive(for: book.id)
         _ = archive.begin(materials, version: "local", for: book, automatic: false, send: false)
         try await library.saveOrganization(archive, for: book)
         let saved = try await library.organizationArchive(for: book.id)
         return .init(book: book, archive: saved, pages: materials.pages)
+    }
+
+    func testConfirmingUnknownChapterKeepsUnverifiedMaterialReadable() async throws {
+        try await checkChapterTransition(restoringAutomatic: false)
+    }
+
+    func testRestoringUnknownChapterKeepsVerifiedHeadingsReadable() async throws {
+        try await checkChapterTransition(restoringAutomatic: true)
+    }
+
+    private func checkChapterTransition(restoringAutomatic: Bool) async throws {
+        let pdf = try makeBook(lines: ["1.1 One\nFirst example.", "Second page.", "1.2 Two\nOther idea."])
+        let automatic = try await library.importPDF(from: pdf.url)
+        XCTAssertTrue(automatic.chapters[0].needsReview)
+        var draft = ChapterDraft(book: automatic)
+        try draft.apply(.update(title: "确认章节", firstPage: 1), at: 0)
+        let original = restoringAutomatic ? try await library.saveChapters(draft, for: automatic) : automatic
+        var record = ReaderRecord()
+        let quote = try text("First example.", in: original)
+        let id = record.cards.upsert(quote, action: .mark(.yellow))
+        _ = try await store.saveRecord(record, for: original.id)
+        let review = try await saveLocalReview(original, cards: record.cards)
+        let saved = try XCTUnwrap(review.edition?.materials)
+        XCTAssertEqual(saved.sections.count, restoringAutomatic ? 2 : 1)
+        XCTAssertTrue(review.canEdit)
+
+        if restoringAutomatic {
+            draft = ChapterDraft(book: original)
+            draft.reset()
+        }
+        let changed = try await library.saveChapters(draft, for: original)
+        XCTAssertEqual(changed.chapters[0].needsReview, restoringAutomatic)
+        let disk = try await library.organizationArchive(for: changed.id)
+        let history = OrganizationReview(book: changed, archive: disk, pages: saved.pages)
+        let loaded = try await history.previewRecord(in: store)
+        let cards = try XCTUnwrap(loaded?.cards)
+        let sections = try await history.sections(cards: cards)
+        XCTAssertEqual(sections.map(\.source), saved.sections.map(\.source))
+        XCTAssertEqual(sections.flatMap(\.cards).map(\.id), [id])
+        for section in sections {
+            let location = try await history.destination(.section(section.source), cards: cards)
+            if restoringAutomatic {
+                XCTAssertEqual(location, .source(.text(try XCTUnwrap(section.source.heading))))
+            } else {
+                XCTAssertEqual(location, .page(quote.page))
+            }
+        }
+        let first = try XCTUnwrap(sections.first)
+        let passage = try await history.destination(.passage(first.source, quote), cards: cards)
+        XCTAssertEqual(passage, .source(.text(quote)))
+        XCTAssertFalse(history.canEdit)
+        do {
+            try await library.editOrganization(.title(first, "不应写入"), in: history)
+            XCTFail("切换章界核对状态后旧材料只能回看")
+        } catch OrganizationStoreError.outdated {}
     }
 
     func testNewUnplacedInkSectionOnlyOpensTheLivePageWhileItsCardExists() async throws {

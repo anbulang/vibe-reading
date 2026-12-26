@@ -14,10 +14,11 @@ struct OrganizationReview: Sendable {
         return current
     }
 
-    // 改名不改变页段。最新预览会再核对原书小节，写入仍要求同版分章和章名。
     var usesLiveCards: Bool {
-        !previous && archive.contents.bookID == book.id && !archive.isReadOnly && !book.chapterLoadFailed
-            && chapter != nil && edition != nil && archive.origin.chapterRevision == book.chapterRevision
+        guard !previous, archive.contents.bookID == book.id, !archive.isReadOnly, !book.chapterLoadFailed,
+              archive.origin.chapterRevision == book.chapterRevision, let chapter, let edition else { return false }
+        // 同版即使 PDF 禁止复制也能核对手写。跨版改名若改变章界可信状态，小节划分会变，沿用旧索引。
+        return edition.chapterRevision == book.chapterRevision || edition.materials.chapterVerified == !chapter.needsReview
     }
 
     var canEdit: Bool {
