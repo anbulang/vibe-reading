@@ -112,4 +112,4 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 - [x] 用真实的本地 PDF、原卡、独立存档与受控传输串联 `testEightSectionRoundTrip`，检查八节、三节个人材料、切换补充、往返翻页后的请求次数、旧版和原文锚点。针对任何缺口先复现再修复。
 - [x] 不带过滤运行全部 Mac 测试，再用 `-c release` 复跑。核对所有 XCTest 套件计数与失败数。执行通用 iOS 测试构建，再将命令改为 `-configuration Release` 和 `build`，要求 `BUILD SUCCEEDED`。
-- [ ] 逐条映射验收条件。用 `git diff --check debcb3e` 和相对链接检查文档，完整分支独立复审，修复后重验。交接记录区分已执行、仅编译和待真机／实际服务。按路径提交 `test: 验证八小节章末整理并更新交接`。
+- [x] 逐条映射验收条件。用 `git diff --check debcb3e` 和相对链接检查文档，完整分支独立复审，修复后重验。交接记录区分已执行、仅编译和待真机／实际服务。按路径提交 `test: 验证八小节章末整理并更新交接`。
