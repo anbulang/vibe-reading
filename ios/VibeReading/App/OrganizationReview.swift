@@ -170,7 +170,7 @@ private struct OrganizationCard: View {
             if let title = card.customTitle { Text("我的标题 · \(title)").font(.headline) }
             if let note = card.note { Text("我的备注 · \(note)") }
             ForEach(card.attachments.filter { entry.attachmentIDs.contains($0.id) }) { copy in
-                Button { actions.locate(.ink(copy)) } label: {
+                Button { actions.locate(.attachment(card, copy)) } label: {
                     VStack(alignment: .leading) {
                         Label("我的手写 · 第 \(copy.page.index + 1) 页", systemImage: "pencil.line")
                         InkPreview(copy: copy, height: 100)

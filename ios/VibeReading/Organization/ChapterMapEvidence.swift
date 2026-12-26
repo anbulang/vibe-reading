@@ -24,7 +24,7 @@ extension ChapterMap {
             guard seen.insert(id).inserted else { continue }
             let edit = edits.summaries[id]
             let original = edit?.original ?? source
-            let canDecide = current && verified != nil && evidence.legacyID == nil && !item.needsReview
+            let grounded = current && verified != nil && evidence.legacyID == nil && !item.needsReview
                 && !original.needsReview && !key.source.needsReview
                 && materials.chapterVerified && materials.sections.contains { $0.source == key.source }
             // 追问的出处可以核实，但没有回答。允许读者纠正提炼，不能用它自动归组。
@@ -33,7 +33,7 @@ extension ChapterMap {
                 !cited.isDisjoint(with: self[id]?.entry.unansweredIDs ?? [])
             }
             result.append(Summary(id: id, original: original, decision: edit?.decision,
-                                  needsReview: !canDecide || unanswered, canDecide: canDecide))
+                                  needsReview: !grounded || unanswered, canDecide: canEdit && grounded))
         }
         // 不再有相同依据时，保留读者修订供核对，不能拿旧决定覆盖新建议。
         var retained: [Summary] = []
@@ -96,7 +96,7 @@ extension ChapterMap {
                   card.source.text == endpoint.anchor,
                   let saved = edition.materials.sections.first(where: { $0.id == endpoint.sectionID }),
                   saved.source == card.section.source else { return false }
-            return !card.entry.needsReview || !canEdit
+            return !card.entry.needsReview || !editableEdition
         }
 
         func append(_ relation: OrganizationRelation, origin: Relation.Origin) {

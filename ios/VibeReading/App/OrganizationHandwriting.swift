@@ -65,7 +65,7 @@ private struct OrganizationInkCandidate: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { actions.locate(.ink(candidate.copy)) } label: {
+            Button { actions.locate(.candidate(candidate)) } label: {
                 Label("核对原页 · 第 \(candidate.page.index + 1) 页", systemImage: "book").frame(minHeight: 44)
             }
             InkPreview(copy: candidate.copy, height: 150)

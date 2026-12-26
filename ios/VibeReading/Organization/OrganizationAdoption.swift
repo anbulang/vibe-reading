@@ -31,6 +31,7 @@ struct OrganizationReview: Sendable {
         case ignore(InkCandidate)
         case ink(InkCandidate, text: String, target: ReadingCard?)
         case supplement(OrganizationItem)
+        case cardTitle(ReadingCard, String)
     }
 
     func visibleItems(cards: ChapterCards, supplements: Bool) -> [OrganizationItem] {
@@ -122,13 +123,23 @@ struct OrganizationReview: Sendable {
         case section(ChapterOutline.Source)
         case passage(ChapterOutline.Source, TextAnchor)
         case card(ReadingCard)
-        case ink(InkAttachment)
+        case attachment(ReadingCard, InkAttachment)
+        case candidate(InkCandidate)
     }
 
     enum Destination: Equatable, Sendable {
         case page(PageKey)
         case source(CardSource)
         case card(UUID, CardSource)
+    }
+
+    fileprivate func checkedCard(_ shown: ReadingCard, cards: ChapterCards) throws -> ReadingCard {
+        guard let current = cards[shown.id], current.source == shown.source,
+              current.source.page.bookID == book.id, pages.contains(current.source.page.index),
+              current.source.text != nil || (current.attachments.first != nil
+                && current.attachments.first == shown.attachments.first)
+        else { throw OrganizationStoreError.outdated }
+        return current
     }
 
     func destination(_ location: Location, cards: ChapterCards) async throws -> Destination {
@@ -138,6 +149,11 @@ struct OrganizationReview: Sendable {
             guard page.bookID == book.id, pages.contains(page.index),
                   let current = book.chapter(containing: page.index) else { throw OrganizationStoreError.outdated }
             return try ChapterOutline.read(book: book, chapter: current)
+        }
+        func inkDestination(_ copy: InkAttachment) throws -> Destination {
+            let live = try outline(at: copy.page)
+            guard copy.valid, live.document.page(at: copy.page.index) != nil else { throw OrganizationStoreError.outdated }
+            return .source(.ink(copy.page, copy.region))
         }
         switch location {
         case .section(let source):
@@ -162,17 +178,18 @@ struct OrganizationReview: Sendable {
                   index.sections.contains(where: { $0.source == source }) else { throw OrganizationStoreError.outdated }
             return .source(.text(anchor))
         case .card(let shown):
-            guard let current = cards[shown.id], current.source == shown.source,
-                  current.source.text != nil || current.attachments.first?.id == shown.attachments.first?.id
-            else { throw OrganizationStoreError.outdated }
+            let current = try checkedCard(shown, cards: cards)
             let live = try outline(at: current.source.page)
             // 这里定位稳定原卡，是否可准确标出文字由阅读器对当前 PDF 再核验。
             guard live.document.page(at: current.source.page.index) != nil else { throw OrganizationStoreError.outdated }
             return .card(current.id, current.source)
-        case .ink(let copy):
-            let live = try outline(at: copy.page)
-            guard copy.valid, live.document.page(at: copy.page.index) != nil else { throw OrganizationStoreError.outdated }
-            return .source(.ink(copy.page, copy.region))
+        case .candidate(let candidate):
+            return try inkDestination(candidate.copy)
+        case .attachment(let shown, let copy):
+            let current = try checkedCard(shown, cards: cards)
+            guard shown.attachments.contains(copy), current.attachments.contains(copy)
+            else { throw OrganizationStoreError.outdated }
+            return try inkDestination(copy)
         }
     }
 }
@@ -227,6 +244,13 @@ extension ReaderStore {
         case .ink(let candidate, let text, let target):
             guard let ink = try loadInk(candidate.page) else { throw OrganizationStoreError.outdated }
             next.cards = try review.accepting(candidate, ink: ink, cards: original.cards, text: text, target: target)
+        case .cardTitle(let shown, let title):
+            let current = try review.checkedCard(shown, cards: original.cards)
+            guard current.customTitle == shown.customTitle else { throw OrganizationStoreError.outdated }
+            let value = ReadingCard.cleanedField(title)
+            guard current.customTitle != value else { return original }
+            // 图中卡片不含草稿和未完成消息，只改完整原卡的标题。
+            next.cards.update(current.id) { $0.customTitle = value }
         case .supplement(let item):
             guard let accepted, let card = accepted.items.first(where: { $0.acceptedSupplement == item }),
                   try review.adding(item, to: disk.cards, newID: card.id) == accepted

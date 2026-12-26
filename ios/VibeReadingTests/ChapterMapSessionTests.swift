@@ -1,0 +1,178 @@
+import XCTest
+@testable import VibeReading
+
+@MainActor
+final class ChapterMapSessionTests: XCTestCase {
+    private let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+
+    private func sample(_ session: ReaderSession) async throws -> (OrganizationRoute, OrganizationSnapshot, UUID) {
+        let book = try XCTUnwrap(session.book)
+        let chapter = try XCTUnwrap(session.chapter)
+        let id = try XCTUnwrap(session.apply(.mark(.green), to: CardSample.anchor(page: 0, book: book.id)))
+        session.record.cards.update(id) {
+            $0.note = "保留备注"
+            $0.conversation.draft = "待发送"
+        }
+        session.changed()
+        await session.organize(chapter, manual: true)?.value
+        let route = OrganizationRoute(bookID: book.id, pages: chapter.pages)
+        let snapshot = try await session.outputSnapshot(route, previous: false)
+        return (route, snapshot, id)
+    }
+
+    func testMapReopensAfterMovingAndRenamingWithoutOverwritingTheDraft() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let (route, snapshot, id) = try await sample(session)
+        let map = snapshot.chapterMap(supplements: false)
+        XCTAssertTrue(map.canEdit)
+        XCTAssertTrue(map.current)
+        XCTAssertNil(map[id]?.original.chat)
+        let offset = CGSize(width: 30, height: -20)
+        let before = session.page
+        try await session.editMap(.offset(.card(id), offset), from: snapshot)
+        let moved = try await session.outputSnapshot(route, previous: false)
+        XCTAssertEqual(moved.chapterMap(supplements: false).offsets[.card(id)], offset)
+        XCTAssertEqual(moved.review.edition, snapshot.review.edition)
+        session.record.cards.update(id) { $0.conversation.draft = "更新后的草稿" }
+        session.changed()
+        try await session.editMap(.title(.card(id), " 新标题 "), from: moved)
+        let disk = try await session.store.loadRecord(route.bookID)
+        XCTAssertEqual(disk?.cards[id]?.customTitle, "新标题")
+        XCTAssertEqual(disk?.cards[id]?.note, "保留备注")
+        XCTAssertEqual(disk?.cards[id]?.conversation.draft, "更新后的草稿")
+        XCTAssertEqual(session.record.cards, disk?.cards)
+        XCTAssertEqual(session.page, before)
+        let renamed = try await session.outputSnapshot(route, previous: false)
+        XCTAssertFalse(renamed.chapterMap(supplements: false).current)
+        XCTAssertEqual(renamed.chapterMap(supplements: false).offsets[.card(id)], offset)
+    }
+
+    func testStaleEditionReadOnlyAndOtherBookCannotEditOrSilentlySwitch() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let (route, snapshot, id) = try await sample(session)
+        session.editCard(id, title: "新版本", note: "保留备注")
+        await session.organize(try XCTUnwrap(session.chapter), manual: true)?.value
+        let previous = try await session.outputSnapshot(route, previous: true)
+        XCTAssertFalse(previous.chapterMap(supplements: false).canEdit)
+        func reject(_ shown: OrganizationSnapshot) async throws {
+            for change in [ChapterMapChange.title(.card(id), "旧标题"), .resetPositions] {
+                do {
+                    try await session.editMap(change, from: shown)
+                    XCTFail("不能修改失效快照")
+                } catch OrganizationStoreError.outdated {}
+            }
+        }
+        try await reject(snapshot)
+        try await reject(previous)
+        let latest = try await session.outputSnapshot(route, previous: false)
+        session.readOnly = true
+        try await reject(latest)
+        session.readOnly = false
+        let file = root.appending(path: "另一本.pdf")
+        try SamplePDF.make(pages: 3).write(to: file)
+        try await session.open(.file(file))
+        let second = try XCTUnwrap(session.book)
+        let preview = try await session.outputSnapshot(route, previous: false)
+        XCTAssertFalse(preview.chapterMap(supplements: false).canEdit)
+        try await reject(latest)
+        try await reject(preview)
+        XCTAssertEqual(session.book?.id, second.id)
+        let saved = try await session.store.loadRecord(route.bookID)
+        XCTAssertEqual(saved?.cards[id]?.customTitle, "新版本")
+        XCTAssertNil(session.pendingOutputLocation)
+    }
+
+    func testWriteFailureLeavesOriginalTitleAndAllowsAnotherEdit() async throws {
+        let session = ReaderSession(root: root.appending(path: "Books"), writer: { data, url in
+            if url.lastPathComponent == "reader.json",
+               try JSONDecoder().decode(ReaderRecord.self, from: data).cards.items.first?.customTitle == "写入失败" {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try AtomicFiles.write(data, to: url)
+        })
+        let reader = try await testReader(in: root, pages: 5, session: session)
+        defer { reader.stop() }
+        let (route, snapshot, id) = try await sample(session)
+        do {
+            try await session.editMap(.title(.card(id), "写入失败"), from: snapshot)
+            XCTFail("应报告写入失败")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        XCTAssertEqual(session.record.cards, snapshot.cards)
+        XCTAssertFalse(session.busy)
+        try await session.editMap(.title(.card(id), "重试成功"), from: snapshot)
+        let saved = try await session.store.loadRecord(route.bookID)
+        XCTAssertEqual(saved?.cards[id]?.customTitle, "重试成功")
+    }
+
+    func testStaleInkCannotPublishNavigationButCandidateOpensWithoutAdoption() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let (route, snapshot, id) = try await sample(session)
+        let page = PageKey(bookID: route.bookID, index: 0)
+        _ = try await session.store.saveInk(DrawingSample.make(1), for: page)
+        let candidates = try await session.organization.inkSuggestions(for: XCTUnwrap(session.chapter))
+        let ink = try XCTUnwrap(candidates.first)
+        try await session.openSource(.candidate(ink), from: snapshot)
+        XCTAssertEqual(session.pendingOutputLocation, .source(.ink(page, ink.copy.region)))
+        XCTAssertEqual(session.record.cards, snapshot.cards)
+        session.pendingOutputLocation = nil
+        try await session.review(.ink(ink, text: "", target: snapshot.cards[id]), in: snapshot.review)
+        let preview = try await session.outputSnapshot(route, previous: false)
+        let shown = try XCTUnwrap(preview.chapterMap(supplements: false)[id]?.original)
+        let copy = try XCTUnwrap(shown.attachments.first)
+        session.removeAttachment(copy.id, from: id)
+        do {
+            try await session.openSource(.attachment(shown, copy), from: preview)
+            XCTFail("不能沿用已移除的手写入口")
+        } catch OrganizationStoreError.outdated {}
+        XCTAssertNil(session.pendingOutputLocation)
+    }
+}
+
+extension ChapterMapSessionTests {
+    func testPendingReaderSavePreventsLayoutCommit() async throws {
+        let session = ReaderSession(root: root.appending(path: "Books"), writer: { data, url in
+            if url.lastPathComponent == "reader.json",
+               try JSONDecoder().decode(ReaderRecord.self, from: data).cards.items.first != nil {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try AtomicFiles.write(data, to: url)
+        })
+        let reader = try await testReader(in: root, pages: 5, session: session)
+        defer { reader.stop() }
+        let (route, snapshot, id) = try await sample(session)
+        do {
+            try await session.editMap(.offset(.card(id), CGSize(width: 20, height: 30)), from: snapshot)
+            XCTFail("有未落盘的原卡时不能保存布局")
+        } catch LibraryError.unsaved {}
+        let archive = try await session.library.organizationArchive(for: route.bookID)
+        XCTAssertEqual(archive.record(for: route.pages), snapshot.review.record)
+        XCTAssertTrue(session.saveFailed)
+        XCTAssertFalse(session.busy)
+    }
+
+    func testSnapshotFromAnotherSessionCannotEditOrPublishNavigation() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let (_, snapshot, id) = try await sample(reader.session)
+        await reader.session.flush()
+        let reopened = ReaderSession(root: root.appending(path: "Books"))
+        await reopened.restore()
+        XCTAssertEqual(reopened.book?.id, snapshot.review.book.id)
+        do {
+            try await reopened.editMap(.resetPositions, from: snapshot)
+            XCTFail("重开后必须重新读取脑图")
+        } catch OrganizationStoreError.outdated {}
+        let shown = try XCTUnwrap(snapshot.cards[id])
+        do {
+            try await reopened.openSource(.card(shown), from: snapshot)
+            XCTFail("旧会话不可发布定位")
+        } catch OrganizationStoreError.outdated {}
+        XCTAssertNil(reopened.pendingOutputLocation)
+    }
+}

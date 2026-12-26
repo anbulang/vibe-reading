@@ -4,6 +4,7 @@ struct OrganizationSnapshot {
     let review: OrganizationReview
     let cards: ChapterCards
     let sections: [ChapterMaterials.Section]
+    let active: Bool
     let recordUnavailable: Bool
     var readOnly: Bool { recordUnavailable || review.archive.isReadOnly }
     let outdated: Bool
@@ -22,29 +23,27 @@ extension ReaderSession {
         guard target.chapterRevision == archive.origin.chapterRevision,
               target.chapterLoadFailed == archive.isReadOnly else { throw OrganizationStoreError.outdated }
         let review = OrganizationReview(book: target, archive: archive, pages: route.pages, previous: previous)
+        let active = book?.id == route.bookID
         let saved: ReaderRecord?
-        if book?.id == route.bookID { saved = readOnly ? nil : record }
+        if active { saved = readOnly ? nil : record }
         else { saved = try await review.previewRecord(in: store) }
         let cards = saved?.cards ?? ChapterCards()
         let sections = try await review.sections(cards: cards)
-        var stale = false
-        if let edition = review.edition, let chapter = review.chapter {
-            let input = OrganizationInput(book: target, chapter: chapter, cards: cards,
-                                          supplements: cloudSettings.supplementsEnabled)
-            stale = try await input.versioned().1 != edition.version
-        }
-        var suggestionsCurrent = !stale
-        if stale, cloudSettings.supplementsEnabled, review.edition?.items.contains(where: { $0.kind == .supplement }) == true {
-            suggestionsCurrent = try await review.suggestionsAreCurrent(cards: cards)
-        }
+        let status = try await review.materialStatus(cards: cards, supplements: cloudSettings.supplementsEnabled)
         try Task.checkCancellation()
-        return .init(review: review, cards: cards, sections: sections,
-                     recordUnavailable: saved == nil, outdated: stale, suggestionsCurrent: suggestionsCurrent)
+        return .init(review: review, cards: cards, sections: sections, active: active,
+                     recordUnavailable: saved == nil, outdated: status.outdated, suggestionsCurrent: status.suggestionsCurrent)
+    }
+
+    func canEditReview(_ shown: OrganizationReview) -> Bool {
+        guard let book, book.id == shown.book.id, book.url == shown.book.url, book.title == shown.book.title,
+              book.chapterRevision == shown.book.chapterRevision, book.chapters == shown.book.chapters,
+              !book.chapterLoadFailed, !chapterSaving, !readOnly, shown.canEdit else { return false }
+        return organization.archive?.origin.matchesSource(shown.archive.origin) != false
     }
 
     func review(_ change: OrganizationReview.Change, in shown: OrganizationReview) async throws {
-        guard book?.id == shown.book.id, chapterSaving == false, !readOnly, shown.canEdit,
-              book?.chapterRevision == shown.book.chapterRevision else { throw OrganizationStoreError.outdated }
+        guard canEditReview(shown) else { throw OrganizationStoreError.outdated }
         try await withReviewLock {
             let original = record
             switch change {
@@ -53,14 +52,14 @@ extension ReaderSession {
             case .ignore(let candidate):
                 let ink = try await store.loadInk(candidate.page)
                 try await library.editOrganization(change, in: shown, ink: ink, cards: original.cards)
-            case .ink, .supplement:
+            case .ink, .supplement, .cardTitle:
                 var accepted: ChapterCards?
                 if case .supplement(let item) = change {
                     accepted = try await shown.accepting(item, cards: original.cards,
                                                           supplements: cloudSettings.supplementsEnabled)
                 }
                 let latest = try await library.checkedReview(shown)
-                guard record.cards == original.cards, !readOnly, !inkSaving,
+                guard canEditReview(shown), record.cards == original.cards, !saving, !saveFailed, !inkSaving,
                       accepted == nil || cloudSettings.supplementsEnabled else { throw OrganizationStoreError.outdated }
                 let next = try await store.commitReview(latest, original: original, change: change, accepted: accepted)
                 record.revision = next.revision
@@ -73,23 +72,38 @@ extension ReaderSession {
 
     /// 切书必须来自明确操作。查看存档、切换版次和浏览列表都不走这里。
     func activateOutput(_ review: OrganizationReview, allowReadOnly: Bool = false) async throws {
-        _ = try await library.organizationBook(id: review.book.id, origin: review.archive.origin)
+        let initialBook = book?.id
+        let target = try await library.organizationBook(id: review.book.id, origin: review.archive.origin)
+        guard book?.id == initialBook, target.title == review.book.title, target.chapters == review.book.chapters
+        else { throw OrganizationStoreError.outdated }
         if book?.id != review.book.id {
             try await open(.shelf(review.book.id), allowReadOnly: allowReadOnly)
         }
         guard let book, book.id == review.book.id, book.chapterRevision == review.book.chapterRevision,
-              book.chapters == review.book.chapters, book.title == review.book.title,
-              try await library.isCurrent(book) else { throw OrganizationStoreError.outdated }
+              book.chapters == review.book.chapters, book.title == review.book.title
+        else { throw OrganizationStoreError.outdated }
+        if review.archive.isReadOnly {
+            guard try await library.isCurrent(book) else { throw OrganizationStoreError.outdated }
+        } else {
+            _ = try await library.checkedOrganization(for: book, origin: review.archive.origin)
+        }
     }
 
     func openSource(_ location: OrganizationReview.Location, from snapshot: OrganizationSnapshot) async throws {
         let review = snapshot.review
-        let current = book?.id == review.book.id
-        let target = try await review.destination(location, cards: current ? record.cards : snapshot.cards)
+        let initialBook = book?.id
+        let before: ChapterCards
+        if initialBook == review.book.id { before = record.cards }
+        else { before = try await review.previewRecord(in: store)?.cards ?? .init() }
+        let target = try await review.destination(location, cards: before)
+        guard book?.id == initialBook else { throw OrganizationStoreError.outdated }
         // 仅沿用预览已明确显示的阅读记录只读状态。目录损坏本身不放宽打开原记录的条件。
         try await activateOutput(review, allowReadOnly: snapshot.recordUnavailable)
-        guard try await review.destination(location, cards: record.cards) == target
-        else { throw OrganizationStoreError.outdated }
+        let current = record.cards
+        guard try await review.destination(location, cards: current) == target,
+              book?.id == review.book.id, book?.chapterRevision == review.book.chapterRevision,
+              record.cards == current else { throw OrganizationStoreError.outdated }
+        try Task.checkCancellation()
         pendingOutputLocation = target
     }
 }

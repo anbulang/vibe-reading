@@ -62,6 +62,7 @@ struct ChapterMap: Sendable {
 
     let title: String
     let previous, canEdit, current, enhanced, partial: Bool
+    let editableEdition: Bool
     private(set) var sections: [Section] = []
     private(set) var groups: [Group] = []
     private(set) var cards: [Card] = []
@@ -74,11 +75,12 @@ struct ChapterMap: Sendable {
     subscript(id: UUID) -> Card? { index[id].map { cards[$0] } }
 
     init(review: OrganizationReview, sections input: [ChapterMaterials.Section], cards originals: ChapterCards,
-         edits: ChapterMapEdits, supplements: Bool, current: Bool) {
+         edits: ChapterMapEdits, supplements: Bool, current: Bool, writable: Bool = true) {
         title = review.edition?.materials.chapter ?? ""
         previous = review.previous
-        canEdit = review.canEdit
-        self.current = current && canEdit
+        editableEdition = review.canEdit
+        canEdit = writable && editableEdition
+        self.current = current && editableEdition
         enhanced = review.edition?.enhanced == true
         partial = review.edition?.partial == true
         guard let edition = review.edition,

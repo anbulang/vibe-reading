@@ -576,3 +576,23 @@ extension ChapterMapTests {
         XCTAssertNil(fresh.summaries.first?.decision)
     }
 }
+
+extension ChapterMapTests {
+    func testReadOnlyProjectionKeepsEvidenceChecksWithoutOfferingDecisions() throws {
+        let (review, cards, _, relation) = try pair()
+        var sections = try XCTUnwrap(review.edition?.materials.sections)
+        let preview = ChapterMap(review: review, sections: sections, cards: cards, edits: .init(),
+                                 supplements: true, current: true, writable: false)
+        XCTAssertFalse(preview.canEdit)
+        XCTAssertTrue(preview.current)
+        XCTAssertEqual(preview.summaries.first?.canDecide, false)
+        XCTAssertEqual(preview.summaries.first?.needsReview, false)
+        XCTAssertEqual(preview.relations.first?.suggestion, relation)
+        XCTAssertEqual(preview[relation.from.cardID]?.groupID, preview.summaries.first?.id)
+
+        sections[1].cards = [.init(id: relation.to.cardID, needsReview: true, attachmentIDs: [], messages: [])]
+        let uncertain = ChapterMap(review: review, sections: sections, cards: cards, edits: .init(),
+                                   supplements: true, current: true, writable: false)
+        XCTAssertTrue(uncertain.relations.isEmpty)
+    }
+}
