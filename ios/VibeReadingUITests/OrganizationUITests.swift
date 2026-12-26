@@ -11,6 +11,21 @@ final class OrganizationUITests: XCTestCase {
         button.tap()
     }
 
+    private func openSettingsFromLibrary(in app: XCUIApplication) {
+        tap("library.open", in: app)
+        tap("library.settings", in: app)
+        assertFormWindow("设置", in: app)
+    }
+
+    private func resumeCurrentBook(in app: XCUIApplication) {
+        tap("cloud.done", in: app)
+        let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                       "library.book.", "正在读")).firstMatch
+        XCTAssertTrue(current.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        current.tap()
+        XCTAssertTrue(app.buttons["book.chapters"].waitForExistence(timeout: 6))
+    }
+
     func testReaderOnlyOpensOutputOnRequestAndRevealsOriginalCard() {
         let app = launch("fresh")
         let card = app.buttons["card.sample"]
@@ -39,9 +54,7 @@ final class OrganizationUITests: XCTestCase {
     func testOrganizationPermissionDoesNotAuthorizeConversation() {
         let app = launch("fresh", extra: ["-vr-cloud"])
         XCTAssertTrue(app.buttons["book.chapters"].waitForExistence(timeout: 8))
-        tap("book.chapters", in: app)
-        tap("reader.settings", in: app)
-        assertPage("设置", in: app)
+        openSettingsFromLibrary(in: app)
         tap("organization.enable", in: app)
         XCTAssertTrue(app.buttons["organization.disable"].exists)
         let supplements = app.switches["organization.supplements"]
@@ -71,19 +84,17 @@ extension OrganizationUITests {
         let app = launch("fresh", extra: ["-vr-cloud", "-vr-fail-once"])
         let output = app.buttons["reader.output"]
         XCTAssertTrue(output.waitForExistence(timeout: 8))
-        tap("book.chapters", in: app)
-        tap("reader.settings", in: app)
+        openSettingsFromLibrary(in: app)
         tap("organization.enable", in: app)
-        tap("cloud.done", in: app)
+        resumeCurrentBook(in: app)
         tap("book.chapters", in: app)
         tap("organization.manual", in: app)
         let failed = NSPredicate(format: "value CONTAINS %@", "可重试")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: failed, evaluatedWith: output)], timeout: 12), .completed)
 
-        tap("book.chapters", in: app)
-        tap("reader.settings", in: app)
+        openSettingsFromLibrary(in: app)
         tap("organization.disable", in: app)
-        tap("cloud.done", in: app)
+        resumeCurrentBook(in: app)
         tap("book.chapters", in: app)
         XCTAssertTrue(app.buttons["organization.current"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["organization.manual"].exists)
@@ -99,11 +110,9 @@ extension OrganizationUITests {
     func testIsolatedAuthorizationThenManualOrganizationShowsGroundedResult() {
         let app = launch("fresh", extra: ["-vr-cloud"])
         XCTAssertTrue(app.buttons["book.chapters"].waitForExistence(timeout: 8))
-        tap("book.chapters", in: app)
-        tap("reader.settings", in: app)
-        assertPage("设置", in: app)
+        openSettingsFromLibrary(in: app)
         tap("organization.enable", in: app)
-        tap("cloud.done", in: app)
+        resumeCurrentBook(in: app)
         XCTAssertFalse(app.navigationBars["输出"].exists)
         tap("book.chapters", in: app)
         tap("organization.manual", in: app)

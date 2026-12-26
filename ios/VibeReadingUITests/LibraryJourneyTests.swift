@@ -76,7 +76,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         capture("Pages-ImportedSelection")
         tap(app.buttons["library.batch.groups"])
-        assertPage("批量分组", in: app)
+        assertFormWindow("批量分组", in: app)
         newGroup("imported", in: app)
         tap(app.buttons["groups.save"])
         XCTAssertTrue(app.buttons["library.select"].waitForExistence(timeout: 6))
@@ -148,8 +148,9 @@ final class LibraryJourneyTests: XCTestCase {
 
     func testAccessibilitySearchCanExpandFilterAndCancel() {
         let app = launch(extra: ["-UIPreferredContentSizeCategoryName",
-                                 "UICTContentSizeCategoryAccessibilityMedium"])
+                                 UIContentSizeCategory.accessibilityMedium.rawValue])
         showLibrary(app)
+        XCTAssertTrue(app.buttons["library.scope"].waitForExistence(timeout: 6), "辅助字号应将分组收进菜单")
         tap(app.buttons["library.search.show"])
         let search = app.textFields["library.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 6))
@@ -426,9 +427,26 @@ final class LibraryJourneyTests: XCTestCase {
         let app = launch()
         showLibrary(app)
         if app.frame.width >= 800 {
-            checkAction("library.resume", title: "继续阅读", in: app)
+            XCTAssertFalse(app.buttons["继续阅读"].exists)
             checkAction("library.settings", title: "设置", in: app)
-            checkAction("library.addPDF", title: "添加 PDF", in: app)
+            let pick = app.buttons["library.select"]
+            let add = app.buttons["library.addPDF"]
+            let layout = app.segmentedControls["library.layout"]
+            XCTAssertTrue(pick.isHittable)
+            XCTAssertTrue(add.isHittable)
+            for action in [pick, add] {
+                XCTAssertGreaterThanOrEqual(min(action.frame.width, action.frame.height), 44)
+                XCTAssertTrue(app.frame.contains(action.frame))
+                XCTAssertFalse(action.frame.intersects(layout.frame))
+            }
+            let search = app.textFields["library.search"]
+            if pick.frame.intersects(CGRect(x: 0, y: search.frame.minY, width: app.frame.width, height: search.frame.height)) {
+                XCTAssertLessThanOrEqual(pick.frame.maxX, search.frame.minX)
+                XCTAssertLessThanOrEqual(layout.frame.maxX, add.frame.minX)
+            } else {
+                XCTAssertLessThanOrEqual(add.frame.maxY, search.frame.minY)
+            }
+            XCTAssertEqual(add.frame.midY, pick.frame.midY, accuracy: 3)
         }
         let active = row(app, "滑动窗口", containing: "正在读")
         let other = row(app, "第二本样书", containing: "第 3 页")
@@ -448,7 +466,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertGreaterThan(other.frame.minY, active.frame.minY)
         XCTAssertEqual(active.identifier, id)
         capture("Pages-List")
-        tap(app.buttons["library.resume"])
+        tap(active)
         showLibrary(app)
         XCTAssertTrue(layoutButton("列表", in: app).wait(for: \.isSelected, toEqual: true, timeout: 6))
         app.terminate()
@@ -457,7 +475,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(layoutButton("列表", in: restored).wait(for: \.isSelected, toEqual: true, timeout: 6))
         tap(row(restored, "第二本样书", containing: "第 3 页"))
         waitForReader(restored)
-        XCTAssertTrue(restored.staticTexts["3 / 4"].waitForExistence(timeout: 6))
+        assertPageNumber("3 / 4", in: restored)
         showLibrary(restored)
         switchTo("网格", in: restored)
         tap(restored.buttons[id])
@@ -507,7 +525,7 @@ final class LibraryJourneyTests: XCTestCase {
             XCTAssertTrue(book.label.contains("reading"))
             choose("删除", on: book, in: app)
             tap(app.alerts.firstMatch.buttons["取消"])
-            XCTAssertTrue(app.buttons["library.resume"].exists)
+            XCTAssertFalse(app.buttons["library.resume"].exists)
             XCTAssertTrue(app.buttons[id].exists)
         }
     }
@@ -543,7 +561,8 @@ final class LibraryJourneyTests: XCTestCase {
         let app = launch(extra: ["-vr-empty-library"])
         assertLibraryHome(app)
         tap(app.buttons["library.manageGroups"])
-        assertPage("管理分组", in: app)
+        assertFormWindow("管理分组", in: app)
+        capture("Library-GroupWindow")
         newGroup("reading", in: app)
         let group = groupRow("reading", in: app)
         let id = String(group.identifier.dropFirst("groups.row.".count))
@@ -577,7 +596,7 @@ final class LibraryJourneyTests: XCTestCase {
 
     private func newGroup(_ name: String, in app: XCUIApplication) {
         tap(app.buttons["groups.new"])
-        assertPage("新建分组", in: app)
+        assertFormWindow("新建分组", in: app)
         enterGroupName(name, in: app)
     }
 
@@ -670,7 +689,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(restored.waitForNonExistence(timeout: 6))
         tap(row(restarted, "第二本样书", containing: "第 3 页"))
         waitForReader(restarted)
-        XCTAssertTrue(restarted.staticTexts["3 / 4"].waitForExistence(timeout: 6))
+        assertPageNumber("3 / 4", in: restarted)
     }
 
     func testEditMembersRetainsHiddenSelectionAndDeletingFilteredGroupKeepsConversation() {
@@ -695,7 +714,7 @@ final class LibraryJourneyTests: XCTestCase {
         tap(app.buttons["library.addBooks"])
         let member = first.replacingOccurrences(of: "library.book.", with: "groups.member.")
         tap(app.buttons[member])
-        assertPage("选择书籍", in: app)
+        assertFormWindow("选择书籍", in: app)
         let search = app.textFields["groups.search"]
         tap(search)
         search.typeText("atla")
@@ -842,7 +861,8 @@ final class LibraryJourneyTests: XCTestCase {
 
     private func showLibrary(_ app: XCUIApplication) {
         tap(app.buttons["library.open"])
-        XCTAssertTrue(app.buttons["library.resume"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(app.buttons["library.addPDF"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertFalse(app.buttons["library.resume"].exists)
         assertPage("书库", in: app)
     }
 
@@ -879,12 +899,12 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(original.label.contains("正在读"))
         tap(row(app, "第二本样书", containing: "第 3 页 / 共 4 页"))
         waitForReader(app)
-        XCTAssertTrue(app.staticTexts["3 / 4"].waitForExistence(timeout: 5))
+        assertPageNumber("3 / 4", in: app)
         XCTAssertFalse(app.buttons["card.sample"].exists)
         app.terminate()
 
         let restarted = launch(resume: true)
-        XCTAssertTrue(restarted.staticTexts["3 / 4"].waitForExistence(timeout: 6))
+        assertPageNumber("3 / 4", in: restarted)
         showLibrary(restarted)
         let active = row(restarted, "第二本样书", containing: "正在读")
         let rows = restarted.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.book."))
@@ -956,7 +976,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["library.open"].exists)
         capture("Pages-Empty")
-        checkAction("library.addPDF", title: "添加 PDF", in: app, large: true)
+        checkAction("library.addPDF", title: "导入 PDF", in: app, large: true)
     }
 
     func testSettingsAreInTheSidebarAndReturnToTheFilteredLibrary() {
@@ -972,11 +992,12 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertLessThan(settings.frame.maxX, search.frame.minX)
         XCTAssertGreaterThan(settings.frame.minY, app.buttons["library.manageGroups"].frame.maxY)
         tap(settings)
-        assertPage("设置", in: app)
+        assertFormWindow("设置", in: app)
         XCTAssertTrue(app.textFields["cloud.root"].exists)
         XCTAssertTrue(app.textFields["cloud.model"].exists)
         XCTAssertTrue(app.secureTextFields["cloud.key"].exists)
         XCTAssertFalse(app.buttons["cloud.save"].isEnabled)
+        XCTAssertTrue(app.staticTexts["cloud.localScope"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["cloud.localScope"].label.contains("草稿"))
         capture("Pages-Settings")
         tap(app.buttons["cloud.done"])
@@ -991,7 +1012,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["书库还没有书"].waitForExistence(timeout: 6))
         let settings = app.buttons["library.settings"]
         tap(settings)
-        assertPage("设置", in: app)
+        assertFormWindow("设置", in: app)
         let receiver = app.staticTexts["cloud.receiver"]
         guard receiver.waitForExistence(timeout: 6), receiver.label.contains("books.invalid") else {
             return XCTFail("未进入隔离的云端测试配置")
@@ -1030,7 +1051,7 @@ final class LibraryJourneyTests: XCTestCase {
         showLibrary(app)
         tap(row(app, "第二本样书", containing: "第 3 页"))
         waitForReader(app)
-        XCTAssertTrue(app.staticTexts["3 / 4"].waitForExistence(timeout: 6))
+        assertPageNumber("3 / 4", in: app)
         let portraitWidth = app.frame.height
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(app.wait(for: \.frame.width, toEqual: portraitWidth, timeout: 6))
@@ -1044,8 +1065,13 @@ final class LibraryJourneyTests: XCTestCase {
         } else {
             XCTAssertTrue(app.buttons["library.scope"].isHittable)
         }
+        let add = app.buttons["library.addPDF"]
+        let select = app.buttons["library.select"]
+        XCTAssertTrue(select.isHittable && add.isHittable)
+        XCTAssertLessThan(select.frame.maxX, add.frame.minX)
+        XCTAssertFalse(add.frame.intersects(app.segmentedControls["library.layout"].frame))
         capture("Pages-Portrait")
-        tap(app.buttons["library.resume"])
+        tap(current)
         waitForReader(app)
         showLibrary(app)
         XCTAssertTrue(row(app, "第二本样书", containing: "正在读").label.contains("第 3 页"))
@@ -1092,7 +1118,7 @@ final class LibraryJourneyTests: XCTestCase {
         let draft = app.textFields["chat.draft"]
         tap(app.buttons["book.chapters"])
         tap(app.buttons["chapters.manage"])
-        assertPage("管理章节", in: app)
+        assertFormWindow("管理章节", in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
         tap(app.buttons["chapters.cancel"])
         XCTAssertTrue(draft.wait(for: \.isHittable, toEqual: true, timeout: 6))
@@ -1101,19 +1127,18 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
         showLibrary(app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
+        let book = row(app, "滑动窗口", containing: "正在读")
+        rename(book, to: "atlas", in: app)
         let search = app.textFields["library.search"]
         tap(search)
-        search.typeText("missing")
-        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
-        tap(app.buttons["library.resume"])
+        search.typeText("atla")
+        tap(row(app, "atlas", containing: "正在读"))
         waitForReader(app)
         XCTAssertTrue(draft.waitForExistence(timeout: 6))
         XCTAssertEqual(draft.value as? String, "stride 2")
         showLibrary(app)
-        XCTAssertTrue(app.staticTexts["没有匹配的书"].waitForExistence(timeout: 6))
-        XCTAssertEqual(search.value as? String, "missing")
-        tap(app.buttons["library.clearSearch"])
-        XCTAssertTrue(row(app, "滑动窗口", containing: "正在读").exists)
+        XCTAssertEqual(search.value as? String, "atla")
+        XCTAssertTrue(row(app, "atlas", containing: "正在读").exists)
     }
 
     func testEmptyLibraryAtLargestTextSizeKeepsAddPDFAndSettingsReachable() {

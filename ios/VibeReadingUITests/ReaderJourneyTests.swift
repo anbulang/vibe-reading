@@ -384,15 +384,24 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["cloud.localScope"].label.contains("笔迹"))
         XCTAssertTrue(app.buttons["cloud.configure"].label.contains("密钥"))
         cloudTap("cloud.configure", in: app)
-        assertPage("设置", in: app)
+        assertFormWindow("设置", in: app)
         XCTAssertFalse(app.buttons["cloud.enable"].exists)
-        XCTAssertFalse(app.buttons["cloud.confirm"].exists)
+        XCTAssertFalse(confirm.exists && confirm.isHittable)
         let model = app.textFields["cloud.model"]
         XCTAssertTrue(model.waitForExistence(timeout: 4))
         model.tap()
         model.typeText("123")
         let key = app.secureTextFields["cloud.key"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
         XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertLessThanOrEqual(key.frame.maxY, keyboard.frame.minY, "横屏输入模型时应能直接点下一行密钥")
+        for name in ["服务地址", "模型名称", "API 密钥"] {
+            let label = app.staticTexts[name]
+            XCTAssertTrue(label.exists)
+            XCTAssertGreaterThan(label.frame.width, 44, "设置必须显示字段名，不能只剩图标")
+        }
+        capture("settings-keyboard")
         key.tap()
         key.typeText("synthetic")
         cloudTap("cloud.save", in: app)
@@ -404,8 +413,11 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["chat.reply"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["chat.cloud"].exists)
         cloudTap("book.chapters", in: app)
-        cloudTap("chapters.jump.3", in: app)
-        XCTAssertTrue(app.staticTexts["3 / 5"].waitForExistence(timeout: 5))
+        // iPad 的系统菜单可能不保留动态项标识，按样书中的完整章名点选。
+        let chapter = app.cells.buttons["第二章  位置与步长"]
+        XCTAssertTrue(chapter.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        chapter.tap()
+        assertPageNumber("3 / 5", in: app)
         XCTAssertTrue(app.buttons["chat.citation.1"].label.contains("选段"))
         XCTAssertTrue(app.buttons["chat.citation.1"].label.contains("The targets are shifted by one token."))
         cloudTap("chat.citation.1", in: app)
@@ -413,7 +425,7 @@ final class ReaderJourneyTests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 4))
         XCTAssertEqual(quote.label, "The targets are shifted by one token.")
         cloudTap("citation.locate", in: app)
-        XCTAssertTrue(app.staticTexts["1 / 5"].waitForExistence(timeout: 5))
+        assertPageNumber("1 / 5", in: app)
         XCTAssertTrue(app.buttons["chat.back"].isHittable)
         cloudTap("chat.back", in: app)
         XCTAssertTrue(app.buttons["card.sample"].waitForExistence(timeout: 4))
@@ -448,13 +460,17 @@ final class ReaderJourneyTests: XCTestCase {
         draft.tap()
         draft.typeText("123")
         cloudTap("chat.back", in: app)
-        cloudTap("book.chapters", in: app)
-        cloudTap("reader.settings", in: app)
-        assertPage("设置", in: app)
+        cloudTap("library.open", in: app)
+        cloudTap("library.settings", in: app)
+        assertFormWindow("设置", in: app)
         XCTAssertTrue(app.staticTexts["cloud.selectionScope"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["cloud.selectionScope"].label.contains("整章"))
         cloudTap("cloud.enable", in: app)
         cloudTap("cloud.done", in: app)
+        let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                       "library.book.", "正在读")).firstMatch
+        XCTAssertTrue(current.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        current.tap()
         cloudTap("card.open", in: app)
         XCTAssertTrue(app.buttons["chat.explain"].waitForExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["chat.reply"].exists)
@@ -476,7 +492,7 @@ final class ReaderJourneyTests: XCTestCase {
         draft.tap()
         draft.typeText("123")
         cloudTap("chat.local", in: app)
-        assertPage("设置", in: app)
+        assertFormWindow("设置", in: app)
         cloudTap("cloud.enable", in: app)
         cloudTap("cloud.done", in: app)
         XCTAssertTrue(app.buttons["chat.local"].waitForExistence(timeout: 4))
@@ -502,8 +518,8 @@ final class ReaderJourneyTests: XCTestCase {
         cloudTap("card.open", in: app)
         cloudTap("cloud.confirm", in: app)
         XCTAssertTrue(app.buttons["chat.cloud"].waitForExistence(timeout: 6))
-        cloudTap("book.chapters", in: app)
-        cloudTap("reader.settings", in: app)
+        cloudTap("chat.cloud", in: app)
+        assertFormWindow("设置", in: app)
         cloudTap("cloud.disable", in: app)
         cloudTap("cloud.done", in: app)
         XCTAssertTrue(app.buttons["chat.closed"].waitForExistence(timeout: 4))
@@ -730,7 +746,10 @@ final class ReaderJourneyTests: XCTestCase {
         let answer = first.frame
         XCTAssertFalse(answer.isEmpty)
         XCTAssertTrue(history.contains(answer), "输入时第一条回答 \(answer) 超出消息区 \(history)")
-        XCTAssertTrue(first.isHittable)
+        // 键盘展开时，系统会把可选择文字报成不可点。实测长按会收起键盘，另测选字和拷贝菜单。
+        XCTAssertTrue(app.scrollViews["chat.history"].isHittable)
+        XCTAssertLessThanOrEqual(answer.maxY, app.textFields["chat.draft"].frame.minY)
+        XCTAssertLessThanOrEqual(answer.maxY, app.keyboards.firstMatch.frame.minY)
         let source = app.buttons["chat.source"]
         XCTAssertTrue(source.isHittable)
         for button in [excerpt, source] {
@@ -740,6 +759,23 @@ final class ReaderJourneyTests: XCTestCase {
             XCTAssertLessThanOrEqual(frame.maxY, answer.minY)
         }
         XCTAssertFalse(excerpt.frame.intersects(source.frame))
+    }
+
+    func testFirstAnswerCanBeSelectedWhileTypingInLandscape() {
+        let app = longConversation()
+        let first = historyStart(app)
+        app.textFields["chat.draft"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        assertFirstAnswerReadable(first, in: app)
+        let answer = first.frame
+        let copy = app.menuItems.matching(NSPredicate(format: "label IN %@", ["拷贝", "复制", "Copy"])).firstMatch
+        XCTAssertFalse(copy.exists)
+        // 相对文字第一行按下，避开气泡内边距。用系统选字结果确认实际触摸能到达首条回答。
+        let point = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: answer.minX + 42, dy: answer.minY + 27))
+        point.press(forDuration: 1.2)
+        XCTAssertTrue(copy.waitForExistence(timeout: 4))
+        capture("first-answer-selection")
     }
 
     func testCompactExcerptExpandsInPlaceAndPageReturnsToSource() {
@@ -858,7 +894,15 @@ final class ReaderJourneyTests: XCTestCase {
         badge.tap()
         XCTAssertTrue(badge.waitForNonExistence(timeout: 3))
         let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "刚收到的章节说明")).firstMatch
-        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(last.waitForExistence(timeout: 4))
+        let history = app.scrollViews["chat.history"]
+        XCTAssertTrue(history.isHittable)
+        let reply = last.frame
+        XCTAssertFalse(reply.isEmpty)
+        XCTAssertTrue(history.frame.contains(reply), "点击新回复后末条回答应完整显示在消息区")
+        XCTAssertLessThanOrEqual(reply.maxY, draft.frame.minY)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertLessThanOrEqual(reply.maxY, app.keyboards.firstMatch.frame.minY)
         XCTAssertFalse(badge.exists)
         XCTAssertEqual(draft.value as? String, "draft")
         app.buttons["chat.back"].tap()
@@ -1178,9 +1222,9 @@ final class ReaderJourneyTests: XCTestCase {
 
     private func checkQuickReversal(extra: [String]) async throws {
         let (app, _) = writingPage(extra: extra + ["-vr-scroll-marker"])
-        let marker = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sample.scroll.")).firstMatch
+        let marker = app.buttons["reader.page"]
         func position() throws -> Int {
-            let value = marker.identifier.split(separator: ".").last
+            let value = (marker.value as? String)?.split(separator: ".").last
             return try XCTUnwrap(value.flatMap { Int($0) })
         }
         // 从自制页的第二章开始，避开第一章页首的回弹和第三章的文档末尾。

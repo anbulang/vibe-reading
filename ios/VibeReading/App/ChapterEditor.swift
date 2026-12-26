@@ -99,7 +99,7 @@ private struct ChapterFields: View {
         let name = splitting ? "新章起始页" : "起始页"
         let titleLabel = splitting ? "新章节名称" : "章节名称"
         let canMove = range.lowerBound != range.upperBound
-        let number = ChapterForm.pageNumber(page)
+        let number = PDFPageNumber.parse(page)
         let valid = number.map(range.contains) ?? false
         let titleLayout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))

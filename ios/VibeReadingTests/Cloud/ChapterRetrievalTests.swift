@@ -230,7 +230,33 @@ final class ChapterRetrievalTests: CloudPDFTestCase {
         let book = try makeBook(lines: [body, "m2"])
         let anchor = try text("阈值", in: book)
         let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
-        XCTAssertEqual(context.sources.map(\.quote), ["阈值", body])
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        let raw = try XCTUnwrap(page.string)
+        // 部分 iPad 的 PDFKit 会在上标与句号之间插入换行，原始引文和定位都必须完整。
+        XCTAssertTrue(raw == body || raw == "⽔箱面积阈值为80m²\n。")
+        XCTAssertEqual(context.sources.map(\.quote), ["阈值", raw])
+        let source = try XCTUnwrap(context.sources.last)
+        XCTAssertTrue(source.canLocate(in: pdf, bookID: book.id))
+    }
+
+    func testWrappedSentenceMarkBelongsToItsParagraphButNotTheFollowingText() throws {
+        let book = try makeBook(lines: ["水箱面积阈值为80\n。\n另附独立说明。", "m2"], lineStep: 17)
+        let anchor = try text("阈值", in: book)
+        let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        let source = try XCTUnwrap(context.sources.dropFirst().first)
+        XCTAssertEqual(source.quote, "水箱面积阈值为80\n。")
+        XCTAssertTrue(source.canLocate(in: pdf, bookID: book.id))
+    }
+
+    func testDistantPunctuationOrSeparatorDoesNotExtendTheQuote() throws {
+        for (mark, step) in [("。", 60), ("……", 17), ("---", 17)] {
+            let book = try makeBook(lines: ["水箱面积阈值为80\n" + mark, "m2"], lineStep: step)
+            let anchor = try text("阈值", in: book)
+            let context = try ChapterRetrieval.context(book: book, anchor: anchor, question: nil)
+            XCTAssertEqual(context.sources.map(\.quote), ["阈值", "水箱面积阈值为80"])
+        }
     }
 
     func testNumbersAndFractionsWrappedInsideBodyAreNotPageLabels() throws {
