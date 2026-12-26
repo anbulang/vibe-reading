@@ -113,15 +113,21 @@ final class OrganizationAdoptionTests: CloudPDFTestCase {
         }
     }
 
-    private func sampleInk(_ review: OrganizationReview) async throws -> InkCandidate {
+    private func sampleStroke(_ y: Int, seed: UInt32 = 37) -> PKStroke {
         let points = [40, 60, 80].map { x in
-            PKStrokePoint(location: CGPoint(x: x, y: 50), timeOffset: Double(x) / 100,
+            PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: Double(x) / 100,
                           size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
         }
-        let stroke = PKStroke(ink: .init(.pen, color: .blue), path: .init(controlPoints: points, creationDate: .now))
+        return PKStroke(ink: .init(.pen, color: .blue),
+                        path: .init(controlPoints: points, creationDate: Date(timeIntervalSince1970: 1234567890)),
+                        randomSeed: seed)
+    }
+
+    private func sampleInk(_ review: OrganizationReview, strokes: [PKStroke]? = nil) async throws -> InkCandidate {
         let page = PageKey(bookID: review.book.id, index: 0)
         let geometry = PageGeometry(canvasToPage: .identity, crop: CGRect(x: 0, y: 0, width: 700, height: 800), rotation: 0)
-        let ink = InkPage(revision: 1, geometry: geometry, drawingData: PKDrawing(strokes: [stroke]).dataRepresentation())
+        let drawing = PKDrawing(strokes: strokes ?? [sampleStroke(50)])
+        let ink = InkPage(revision: 1, geometry: geometry, drawingData: drawing.dataRepresentation())
         _ = try await store.saveInk(ink, for: page)
         return try XCTUnwrap(ChapterInk.candidates(page: page, ink: ink, cards: .init(), ignored: []).first)
     }
@@ -147,6 +153,50 @@ final class OrganizationAdoptionTests: CloudPDFTestCase {
         var deleted = cards
         deleted.remove(one)
         XCTAssertThrowsError(try review.accepting(copy, ink: original, cards: deleted, text: "", target: cards[one]))
+    }
+
+    func testIgnoredStrokesCannotBridgeNewGroupsOrReachRecognitionAfterReload() async throws {
+        let review = try await sample()
+        let strokes = [sampleStroke(50), sampleStroke(56)]
+        let candidate = try await sampleInk(review, strokes: strokes)
+        let ink = try await store.loadInk(candidate.page)
+        try await library.editOrganization(.ignore(candidate), in: review, ink: ink)
+
+        let disk = try await BookLibrary(root: root).organizationArchive(for: review.book.id)
+        let reopened = ReaderStore(root: root)
+        // 两侧新笔相隔 22 pt，只有被忽略的两笔能把它们连成一组。
+        let drawing = PKDrawing(strokes: strokes + [sampleStroke(42), sampleStroke(64)])
+        let changed = InkPage(revision: 2, geometry: candidate.copy.geometry, drawingData: drawing.dataRepresentation())
+        _ = try await reopened.saveInk(changed, for: candidate.page)
+        let input = OrganizationInput(book: review.book, chapter: review.book.chapters[0], cards: .init(), supplements: false)
+        let result = try await input.suggestions(store: reopened, ignored: disk.ignoredInkIDs) { copy in
+            try PKDrawing(data: copy.drawingData).strokes.map { String(Int($0.path[0].location.y)) }.joined(separator: ",")
+        }
+        XCTAssertEqual(result.map(\.copy.recognizedText), ["42", "64"])
+        let latest = OrganizationReview(book: review.book, archive: disk, pages: review.pages)
+        let first = try XCTUnwrap(result.first)
+        let cards = try latest.accepting(first, ink: changed, cards: .init(), text: "", target: nil)
+        let copy = try XCTUnwrap(cards.items.first?.attachments.first)
+        XCTAssertEqual(try PKDrawing(data: copy.drawingData).strokes.map { $0.path[0].location.y }, [42])
+    }
+
+    func testIgnoreSurvivesPartialErasureButDoesNotHideOverdrawOrOtherPagesAndBooks() async throws {
+        let review = try await sample()
+        let candidate = try await sampleInk(review)
+        let ink = try await store.loadInk(candidate.page)
+        try await library.editOrganization(.ignore(candidate), in: review, ink: ink)
+        let disk = try await library.organizationArchive(for: review.book.id)
+        var original = sampleStroke(50)
+        original.mask = .init(rect: CGRect(x: 38, y: 47, width: 21, height: 6))
+        let drawing = PKDrawing(strokes: [original, sampleStroke(50, seed: 38)])
+        let changed = InkPage(revision: 2, geometry: candidate.copy.geometry, drawingData: drawing.dataRepresentation())
+        func visibleSeeds(on page: PageKey) throws -> [UInt32] {
+            let result = try ChapterInk.candidates(page: page, ink: changed, cards: .init(), ignored: disk.ignoredInkIDs)
+            return try result.flatMap { try PKDrawing(data: $0.copy.drawingData).strokes.map(\.randomSeed) }
+        }
+        XCTAssertEqual(try visibleSeeds(on: candidate.page), [38])
+        XCTAssertEqual(try visibleSeeds(on: PageKey(bookID: review.book.id, index: 1)), [37, 38])
+        XCTAssertEqual(try visibleSeeds(on: PageKey(bookID: "other", index: 0)), [37, 38])
     }
 
     func testIgnoreAndExpansionMergeWithManualTitleWithoutWritingOCR() async throws {

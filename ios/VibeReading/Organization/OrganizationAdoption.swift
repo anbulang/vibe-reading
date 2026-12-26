@@ -192,6 +192,7 @@ extension BookLibrary {
             guard let ink else { throw OrganizationStoreError.outdated }
             _ = try latest.checkedInk(candidate, ink: ink, cards: cards)
             disk.ignoredInkIDs.insert(candidate.id)
+            disk.ignoredInkIDs.formUnion(candidate.strokeIDs)
         default:
             throw OrganizationStoreError.outdated
         }

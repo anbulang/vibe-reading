@@ -4,6 +4,7 @@ import PencilKit
 struct InkCandidate: Identifiable, Sendable {
     let id: String
     let revision: UInt64
+    // 原笔身份按书和页区分。整组 id 另外包含每笔的可见范围，供预览复核。
     let strokeIDs: [String]
     let copy: InkAttachment
     var page: PageKey { copy.page }
@@ -30,29 +31,34 @@ enum ChapterInk {
             }
         }
 
+        let scope = "\(page.bookID):\(page.index):"
+        func groupID(_ visibleIDs: [String]) -> String {
+            digest(scope + visibleIDs.sorted().joined())
+        }
+
         var pending: [Mark] = []
         let strokes = drawing.strokes
         for (index, stroke) in strokes.enumerated() {
             let ranges = stroke.maskedPathRanges
             guard let points = visiblePath(stroke, ranges: ranges, geometry: ink.geometry) else { continue }
             let id = identity(stroke, in: ink.geometry)
-            guard !collected.contains(id) else { continue }
+            let strokeID = digest(scope + "stroke:" + id)
+            guard !collected.contains(id), !ignored.contains(strokeID) else { continue }
             let box = stroke.renderBounds.applying(ink.geometry.canvasToPage).intersection(ink.geometry.crop)
             guard !box.isEmpty else { continue }
-            // 副本去重认原笔，预览及采纳还要核对当前可见范围。
+            // 旧存档只记整组 id。单笔旧组可在分组前匹配，多笔旧组在分组后整组匹配。
             let visibleID = digest(id + ranges.map { "\($0.lowerBound)...\($0.upperBound)" }.joined(separator: ","))
+            guard ignored.isEmpty || !ignored.contains(groupID([visibleID])) else { continue }
             let samples = Dictionary(grouping: points) { CGPoint(x: floor($0.x / gap), y: floor($0.y / gap)) }
-            pending.append(Mark(index: index, samples: samples, id: visibleID))
+            pending.append(Mark(index: index, samples: samples, strokeID: strokeID, visibleID: visibleID))
         }
 
         return try groups(pending).compactMap { group in
-            let ids = group.map(\.id)
-            // 不使用整页版本作忽略键，别处增写时，同组仍保持忽略。
-            let id = digest("\(page.bookID):\(page.index):" + ids.sorted().joined())
+            let id = groupID(group.map(\.visibleID))
             guard !ignored.contains(id) else { return nil }
             let copy = try InkAttachment.copy(validatedStrokes: group.map { strokes[$0.index] },
                                               page: page, geometry: ink.geometry)
-            return InkCandidate(id: id, revision: ink.revision, strokeIDs: ids, copy: copy)
+            return InkCandidate(id: id, revision: ink.revision, strokeIDs: group.map(\.strokeID), copy: copy)
         }
     }
 
@@ -81,7 +87,8 @@ enum ChapterInk {
     private struct Mark {
         let index: Int
         let samples: [CGPoint: [CGPoint]]
-        let id: String
+        let strokeID: String
+        let visibleID: String
 
         // 只比较本格及周围八格内的可见点，避免长斜线的外框误收远处的字。
         func neighbors(in grid: Grid) -> Set<Int> {

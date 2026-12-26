@@ -60,6 +60,21 @@ final class ChapterInkTests: XCTestCase {
                                                   ignored: [ignored.id]).count, 2)
     }
 
+    func testLegacyIgnoredSingleStrokeStaysHiddenNextToNewWriting() throws {
+        let original = try ChapterInk.candidates(page: page, ink: ink([line(200)]), cards: .init(), ignored: [])
+        let ignoredID = try XCTUnwrap(original.first?.id)
+        let current = ink([line(200), line(206)], revision: 2)
+        let result = try ChapterInk.candidates(page: page, ink: current, cards: .init(), ignored: [ignoredID])
+        XCTAssertEqual(try result.map(lines), [[206]])
+    }
+
+    func testLegacyIgnoredGroupStillMatchesAnUnchangedMultiStrokeGroup() throws {
+        let current = ink([line(200), line(206)])
+        let original = try ChapterInk.candidates(page: page, ink: current, cards: .init(), ignored: [])
+        let ignoredID = try XCTUnwrap(original.first?.id)
+        XCTAssertTrue(try ChapterInk.candidates(page: page, ink: current, cards: .init(), ignored: [ignoredID]).isEmpty)
+    }
+
     func testAdjacentWritingAndOverdrawSurviveCollectionAtAnotherScale() throws {
         let drawing = PKDrawing(strokes: [line(50), line(56), line(50, seed: 38)])
             .transformed(using: .init(scaleX: 3, y: 3))
