@@ -180,7 +180,7 @@ XCTAssertFalse(visible.contains(rejectedID))
 
 **Interfaces:** 复用现有 `CloudPDFTestCase`、`OrganizationCoordinator`、`BookLibrary`、`ReaderStore` 及任务 1 至 7 的事实接口。调试样例限定在 `#if DEBUG` 和显式样例参数。
 
-- [ ] **Step 1**　先写 `testMapSurvivesTwoEditionsWithoutDuplicatingCards`。制备同词跨页、彩色手写、长对话、旧回复及未发送内容。刻意检查空白章、跨节证据、手动移动、改组后重开、改备注和手写、重整与失败。
+- [x] **Step 1**　先写 `testMapSurvivesTwoEditionsWithoutDuplicatingCards`。制备同词跨页、彩色手写、长对话、旧回复及未发送内容。刻意检查空白章、跨节证据、手动移动、改组后重开、改备注和手写、重整与失败。
 
 ```swift
 XCTAssertEqual(sectionIDs.count, 8)
@@ -189,10 +189,10 @@ XCTAssertEqual(Set(restoredIDs), Set(originalIDs))
 XCTAssertEqual(sentAfterMapEdits, sentBeforeMapEdits)
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapJourneyTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　通过真实本机持久化和注入传输贯穿用户路径，断言两端精确位置、原卡数、版次、人工调整和实际请求不含额外信息。已有路径未失败时做反向对照证明测试可捕捉回归。只对发现的缺口做直接修复和复审。
-- [ ] **Step 4**　过滤 `ChapterMapJourneyTests|ChapterOrganizationJourneyTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
-- [ ] **Step 5**　按本项路径提交「贯穿章末整理、脑图重开和原卡回跳」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapJourneyTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　通过真实本机持久化和注入传输贯穿用户路径，断言两端精确位置、原卡数、版次、人工调整和实际请求不含额外信息。已有路径未失败时做反向对照证明测试可捕捉回归。只对发现的缺口做直接修复和复审。
+- [x] **Step 4**　过滤 `ChapterMapJourneyTests|ChapterOrganizationJourneyTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
+- [x] **Step 5**　按本项路径提交「贯穿章末整理、脑图重开和原卡回跳」，附测试证据和风险交接，由独立审查者核对。
 
 ## 整体验证
 
