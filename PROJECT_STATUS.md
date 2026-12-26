@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-26 12:16（Asia/Shanghai）
+最后更新：2026-12-26 12:21（Asia/Shanghai）
 更新者：Codex
 交接基线：[`debcb3e`](https://github.com/anbulang/vibe-reading/commit/debcb3e8462c9b7892ec092601a220d760e5aa3a)（每次接手时重新核对当前分支）
 
@@ -18,9 +18,11 @@
 
 [#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) 由 iPad 在选段所在章检索，读者授权后将书目信息、选段及相关段落发给 DeepSeek。原 PDF 保留在本机。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)、[使用说明](README.md#在原卡问书)及[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 
-**当前工作 [#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** 独立分支 `codex/12-chapter-organization` 已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。新联合测试和全分支待审查。二维卡片脑图和讲解工作区分别见 #13 和 #14。
+**当前工作 [#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** 独立分支 `codex/12-chapter-organization` 已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查，接下来复核整个分支。二维卡片脑图和讲解工作区分别见 #13 和 #14。
 
 ## 已完成
+
+- 2026-12-26 12:21　#12 七项任务分别完成规格和质量审查。按[改章、采纳与中断复验](docs/research/2026-12-26-chapter-organization.md#改章采纳与中断复验)核对邻章改名、拆章后原文、等待回复时退出进程及换服务。两组临时测试进程均未补发旧材料。
 
 - 2026-12-26 12:16　#12 [输出预览及手写核对](ios/VibeReading/App/OrganizationOutput.swift)已接入阅读页和书库。分章变化后仍可核对原文和原卡，旧范围只读。新增[八小节联合测试](docs/research/2026-12-26-chapter-organization.md#八小节联合测试)，覆盖三节个人材料、未解追问与更正、同页两组仅收一组、补充开关、往返去重、失败重试及上一版。已按[六项验收条件](docs/research/2026-12-26-chapter-organization.md#六项验收对照)列明证据与缺口。
 
@@ -253,7 +255,7 @@
 
 ## 下一步
 
-**#12 章末整理。** 按[方案 A](docs/superpowers/specs/2026-12-26-chapter-organization-design.md)复核联合样章与交接，再做独立分支审查。继续用自制样书与受控传输，不占用 iPad。另获准后在配对 iPad 核对自然滚动、窄屏提示、回到原文、手写和本机识别，再独立验证实际服务。
+**#12 章末整理。** 按[方案 A](docs/superpowers/specs/2026-12-26-chapter-organization-design.md)完成独立分支审查和最终复测。继续用自制样书与受控传输，不占用 iPad。另获准后在配对 iPad 核对自然滚动、窄屏提示、回到原文、手写和本机识别，再独立验证实际服务。
 
 **书库与设置。** 用户已暂缓真机界面回归。复测时在同一隔离版交替使用手动样书和自动化样书，各自检查续读目标。待恢复后用独立验证版和自制样书，先走查系统「文件」两种模式、取消后切换模式、最窄分屏叠加辅助字号、键盘查找、多选跨筛选、取消批量操作后重试和导入后返回。再从空库、阅读页、对话和首次确认进入设置，核对返回时的接收方、草稿和页码。保持个人书库与真实服务隔离。
 

@@ -101,15 +101,15 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 **Interfaces**　从书库或正在阅读的章节导航至 `OrganizationOutput`，按书和来源回到原文或原卡。调用会话核对手写与 AI 建议，写入原有卡集合；本地修改仅保存到所属章节。
 
-- [ ] `testStaleInkCannotBeAdopted` 断言 `XCTAssertEqual(session.record.cards, before)`，另测同章追加、新卡、忽略、补充采纳不重复、关闭建议与人工标题保留。UI 用例检查「输出」、授权独立、阅读不跳转及来源导航。
-- [ ] 先做通用测试构建核对会话接口缺口。仅将能在 Mac 独立复现的行为判作运行测试，UI 另记。
-- [ ] 右侧轻提示不影响笔和聊天。输出按原书、个人原话、AI 整理和补充分区，可改标题、折叠、重试并查看上一版。核对新旧来源后采纳，未成功不得清掉建议。设置明确列出接收方和范围，补充开关与两项联网权限独立。
-- [ ] 构建应用和测试包，核对窄宽布局、返回路径和原卡草稿未重置。编译通过后提交 `feat: 从输出回看材料并核对手写与补充`。
+- [x] `testStaleInkCannotBeAdopted` 断言 `XCTAssertEqual(session.record.cards, before)`，另测同章追加、新卡、忽略、补充采纳不重复、关闭建议与人工标题保留。UI 用例检查「输出」、授权独立、阅读不跳转及来源导航。
+- [x] 先做通用测试构建核对会话接口缺口。仅将能在 Mac 独立复现的行为判作运行测试，UI 另记。
+- [x] 右侧轻提示不影响笔和聊天。输出按原书、个人原话、AI 整理和补充分区，可改标题、折叠、重试并查看上一版。核对新旧来源后采纳，未成功不得清掉建议。设置明确列出接收方和范围，补充开关与两项联网权限独立。
+- [x] 构建应用和测试包，静态核对窄宽布局与返回路径，用 Mac 核对原卡草稿未重置。iPad 布局、手势及跳回原卡仍需真机验证。编译通过后提交 `feat: 从输出回看材料并核对手写与补充`。
 
 ### Task 7 · 联合样章与交接
 
 **Files**　新增 `Cloud/ChapterOrganizationJourneyTests.swift`，更新 `README.md`、`PROJECT_STATUS.md`、[验收记录](../../research/2026-12-26-chapter-organization.md)、本计划及必要的产品说明。
 
-- [ ] 用真实的本地 PDF、原卡、独立存档与受控传输串联 `testEightSectionRoundTrip`，检查八节、三节个人材料、切换补充、往返翻页后的请求次数、旧版和原文锚点。针对任何缺口先复现再修复。
-- [ ] 不带过滤运行全部 Mac 测试，再用 `-c release` 复跑。核对所有 XCTest 套件计数与失败数。执行通用 iOS 测试构建，再将命令改为 `-configuration Release` 和 `build`，要求 `BUILD SUCCEEDED`。
+- [x] 用真实的本地 PDF、原卡、独立存档与受控传输串联 `testEightSectionRoundTrip`，检查八节、三节个人材料、切换补充、往返翻页后的请求次数、旧版和原文锚点。针对任何缺口先复现再修复。
+- [x] 不带过滤运行全部 Mac 测试，再用 `-c release` 复跑。核对所有 XCTest 套件计数与失败数。执行通用 iOS 测试构建，再将命令改为 `-configuration Release` 和 `build`，要求 `BUILD SUCCEEDED`。
 - [ ] 逐条映射验收条件。用 `git diff --check debcb3e` 和相对链接检查文档，完整分支独立复审，修复后重验。交接记录区分已执行、仅编译和待真机／实际服务。按路径提交 `test: 验证八小节章末整理并更新交接`。
