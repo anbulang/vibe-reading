@@ -49,7 +49,7 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 **Interfaces:** 沿用 `OrganizationCloud.answer(data:status:evidence:)`。增加 `OrganizationCloud.Result.relations: [OrganizationRelation]`，空为默认值。`OrganizationArchive.Edition` 兼容旧版缺字段。`OrganizationRelation` 保存关系类型、说明和两端原卡、小节、锚点，提供 `references(_ materials: ChapterMaterials) -> Bool`。
 
-- [ ] **Step 1**　先写 `testSummaryAndRelationShareSource`。以真实编号构造两节选文。补齐跨节摘要、虚构编号、非选段、自连、重复、越章、无关系旧包、损坏条目、存档往返和请求体白名单。
+- [x] **Step 1**　先写 `testSummaryAndRelationShareSource`。以真实编号构造两节选文。补齐跨节摘要、虚构编号、非选段、自连、重复、越章、无关系旧包、损坏条目、存档往返和请求体白名单。
 
 ```swift
 XCTAssertEqual(result.items.count, 2)
@@ -57,10 +57,10 @@ XCTAssertEqual(result.relations.count, 1)
 XCTAssertEqual(result.relations.first?.from.cardID, first.id)
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `OrganizationRelationTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　仅扩展章末提示和可选回包 `relations`。以 `from`、`to` 引用两节不同原卡的 `mark` 编号，`kind` 取 support、contrast、prerequisite、example，`reason` 为简短理由。逐条过滤，双端各自校验，不改变摘要规则、材料预算、版本或发送条件。经原事务保存并校验。
-- [ ] **Step 4**　过滤 `OrganizationRelationTests|OrganizationCloudTests|OrganizationStoreTests|OrganizationCoordinatorTests`，确认执行了新增用例且零失败。
-- [ ] **Step 5**　按本项路径提交「增加有原文依据的跨分支关系」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `OrganizationRelationTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　仅扩展章末提示和可选回包 `relations`。以 `from`、`to` 引用两节不同原卡的 `mark` 编号，`kind` 取 support、contrast、prerequisite、example，`reason` 为简短理由。逐条过滤，双端各自校验，不改变摘要规则、材料预算、版本或发送条件。经原事务保存并校验。
+- [x] **Step 4**　过滤 `OrganizationRelationTests|OrganizationCloudTests|OrganizationStoreTests|OrganizationCoordinatorTests`，确认执行了新增用例且零失败。
+- [x] **Step 5**　按本项路径提交「增加有原文依据的跨分支关系」，附测试证据和风险交接，由独立审查者核对。
 
 ### Task 2: 生成整章结构和实时原卡
 
@@ -170,7 +170,7 @@ XCTAssertFalse(visible.contains(rejectedID))
 ```
 
 - [ ] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapReviewTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　点选打开可滚动的完整内容，允许编辑原卡短标题、显式改组、新建和改名主题、恢复自动位置。将 AI 推断与作者原文分开，显示有方向的两端证据和理由，可接受或移除。查看原建议、修订、拒绝摘要并同步大纲。如包含离线手动关系，用两张当前原卡和固定语义创建，另标为「我的关系」。只读不露写操作。
+- [ ] **Step 3**　点选打开可滚动的完整内容，允许编辑原卡短标题、显式改组、新建和改名主题、恢复自动位置。将 AI 推断与作者原文分开，显示有方向的两端证据和理由，可接受或移除。查看原建议、修订、拒绝摘要并同步大纲。提供本地手动关系，用两张当前原卡和固定语义创建，另标为「我的关系」。只读不露写操作。
 - [ ] **Step 4**　过滤 `ChapterMapReviewTests|ChapterMapStoreTests|ChapterMapTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
 - [ ] **Step 5**　按本项路径提交「支持原卡展开、主题归组和逐条核对建议」，附测试证据和风险交接，由独立审查者核对。
 
