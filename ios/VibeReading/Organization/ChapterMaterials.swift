@@ -48,7 +48,7 @@ struct ChapterMaterials: Codable, Equatable, Sendable {
             let attachments = card.attachments.filter { inChapter($0.page) && $0.valid }.map(\.id)
             let located = card.source.text.map(outline.matches) ?? true
             let messages = history(card, outline: outline, located: located)
-            guard card.highlight != nil || card.note?.libraryNameKey.isEmpty == false
+            guard card.acceptedSupplement != nil || card.highlight != nil || card.note?.libraryNameKey.isEmpty == false
                 || card.customTitle?.libraryNameKey.isEmpty == false || !attachments.isEmpty || !messages.isEmpty else { continue }
 
             let index: Int?

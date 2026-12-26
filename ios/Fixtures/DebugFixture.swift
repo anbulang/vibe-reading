@@ -66,15 +66,42 @@ struct DebugFixture {
                                                   rotation: 0))
     }
 
+    /// 只解析隔离演练的 user JSON。原卡对话没有 supplements 字段，仍走原卡的示例回答。
+    static func organizationReply(_ request: URLRequest) throws -> Data? {
+        typealias JSON = [String: Any]
+        guard let bytes = request.httpBody,
+              let payload = try JSONSerialization.jsonObject(with: bytes) as? JSON,
+              let messages = payload["messages"] as? [[String: String]],
+              let user = messages.last, user["role"] == "user", let content = user["content"],
+              let input = try JSONSerialization.jsonObject(with: Data(content.utf8)) as? JSON,
+              let supplements = input["supplements"] as? Bool,
+              let sources = input["sources"] as? [JSON] else { return nil }
+        var items: [JSON] = []
+        if let source = sources.first(where: { $0["card"] is Int }),
+           let id = source["id"] as? Int, let text = source["text"] as? String {
+            items.append(["kind": "summary", "title": "示例整理 · 本章标记",
+                          "summary": "从这条材料回顾本章的训练样例。“\(text)”", "sources": [id]])
+        }
+        if supplements, let passage = sources.first(where: { $0["kind"] as? String == "passage" }),
+           let id = passage["id"] as? Int, let text = passage["text"] as? String {
+            items.append(["kind": "supplement", "title": "示例补充 · 原文线索",
+                          "summary": "还可以对照这一句理解样例。“\(text)”", "sources": [id]])
+        }
+        let result = try JSONSerialization.data(withJSONObject: ["items": items])
+        let message = ["role": "assistant", "content": String(decoding: result, as: UTF8.self)]
+        return try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": message]]])
+    }
+
     func makeSession() -> ReaderSession {
         if let cloud {
             var failOnce = cloud.failOnce
-            let settings = CloudSettings { _ in
+            let settings = CloudSettings { request in
                 if cloud.hold { try await Task.sleep(for: .seconds(60)) }
                 if failOnce {
                     failOnce = false
                     throw CloudError.timeout
                 }
+                if let result = try Self.organizationReply(request) { return (result, 200) }
                 let reply = #"""
                 {"choices":[{"finish_reason":"stop","message":{"role":"assistant",
                 "content":"{\"type\":\"explanation\",\"text\":\"每个输入都与下一个词元配对。\",\"sources\":[1]}"}}]}

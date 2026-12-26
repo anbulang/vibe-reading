@@ -440,3 +440,45 @@ final class OrganizationStoreTests: LibraryTestCase {
     }
 
 }
+
+extension OrganizationStoreTests {
+    func testRejectsForeignOrOutOfSectionHeadingAndDuplicateSectionWithoutReplacingArchive() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await fixture(library)
+        let local = materials(book)
+        let empty = try await library.organizationArchive(for: book.id)
+        var archive = empty
+        _ = archive.begin(local, version: "a", for: book, automatic: true, send: false)
+        try await library.saveOrganization(archive, for: book)
+        let original = try Data(contentsOf: file(book))
+        typealias Object = [String: Any]
+        for damage in ["foreign", "wrongSection", "offset", "duplicate"] {
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? Object)
+            var contents = try XCTUnwrap(json["contents"] as? Object)
+            var records = try XCTUnwrap(contents["records"] as? [Object])
+            var latest = try XCTUnwrap(records[0]["latest"] as? Object)
+            var index = try XCTUnwrap(latest["materials"] as? Object)
+            var heading = anchor(book, page: damage == "wrongSection" ? 1 : 0)
+            if damage == "foreign" { heading.page = .init(bookID: "other", index: 0) }
+            if damage == "offset" { heading.ranges[0].location = 2 }
+            let source = ChapterOutline.Source(title: heading.quote, pages: 0..<1, startOffset: 0,
+                                               endOffset: nil, heading: heading, depth: 1, needsReview: false)
+            let section = ChapterMaterials.Section(source: source)
+            let data = try JSONEncoder().encode(damage == "duplicate" ? [section, section] : [section])
+            index["sections"] = try JSONSerialization.jsonObject(with: data)
+            latest["materials"] = index
+            records[0]["latest"] = latest
+            contents["records"] = records
+            json["contents"] = contents
+            let corrupted = try JSONSerialization.data(withJSONObject: json)
+            try corrupted.write(to: file(book), options: .atomic)
+            do {
+                _ = try await library.organizationArchive(for: book.id)
+                XCTFail("应拒绝损坏的来源 \(damage)")
+            } catch LibraryError.damaged {}
+            XCTAssertEqual(try Data(contentsOf: file(book)), corrupted)
+            let current = try await library.current()
+            XCTAssertEqual(current?.id, book.id)
+        }
+    }
+}

@@ -244,6 +244,7 @@ final class OrganizationCoordinator {
     }
 
     func recognizedText(for copy: InkAttachment) -> String? {
+        guard copy.inkOnly != true else { return nil }
         if let text = copy.recognizedText { return text }
         return recognized.values.joined().first {
             $0.id == copy.id && $0.page == copy.page && $0.drawingData == copy.drawingData

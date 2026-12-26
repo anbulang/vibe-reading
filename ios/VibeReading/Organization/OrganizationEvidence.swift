@@ -75,7 +75,7 @@ struct OrganizationEvidence: Sendable {
                 try Task.checkCancellation()
                 guard !item.needsReview, let card = originals[item.id] else { result.partial = true; continue }
                 cardNumber += 1
-                let copies = card.attachments.filter { item.attachmentIDs.contains($0.id) }.compactMap(\.recognizedText)
+                let copies = card.attachments.filter { $0.inkOnly != true && item.attachmentIDs.contains($0.id) }.compactMap(\.recognizedText)
                 let history = card.conversation.messages
                 guard Set(history.map(\.id)).count == history.count else { result.partial = true; continue }
                 let messages = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })

@@ -21,9 +21,9 @@ struct CloudDisclosure: View {
             if chapterUnconfirmed {
                 Text("本次章界未确认，不附章名或补充段落。")
             }
-            Text("**留在 iPad**　原始 PDF、其他卡片、备注、未发送的草稿、笔迹、附件和录制内容。")
+            Text("**原卡对话不发送**　原始 PDF、其他卡片、备注、未发送的草稿、笔迹、附件和录制内容。")
                 .accessibilityIdentifier("cloud.localScope")
-            Text("所有书籍共用这项授权。书名可能来自文件名或本机改名，作者取自 PDF 信息。服务可能按用量计费。")
+            Text("所有书籍共用这项原卡授权。章末整理需单独授权。书名可能来自文件名或本机改名，作者取自 PDF 信息。服务可能按用量计费。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             #if DEBUG
@@ -69,11 +69,11 @@ struct CloudConfirmationView: View {
                         .disabled(prompt.service == nil)
                         .accessibilityIdentifier("cloud.confirm")
                     if prompt.canUseLocal {
-                        Button("仅在本机使用") {
+                        Button("原卡仅在本机使用") {
                             do { try session.useLocalOnly(prompt) }
                             catch {
                                 session.refreshCloudConfirmation(prompt)
-                                errorMessage = "本次已停止发送，请重试保存「仅在本机使用」。"
+                                errorMessage = "本次已停止发送，请重试保存「原卡仅在本机使用」。"
                             }
                         }
                         .accessibilityIdentifier("cloud.local")

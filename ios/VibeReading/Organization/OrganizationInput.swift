@@ -46,7 +46,7 @@ struct OrganizationInput: Sendable {
                 $0.role == .reader ? !$0.text.libraryNameKey.isEmpty : $0.isExplanation
             }
             value.chat = messages.isEmpty ? nil : CardConversation(messages: messages)
-            guard value.highlight != nil || value.customTitle?.libraryNameKey.isEmpty == false
+            guard value.acceptedSupplement != nil || value.highlight != nil || value.customTitle?.libraryNameKey.isEmpty == false
                 || value.note?.libraryNameKey.isEmpty == false || !value.attachments.isEmpty || !messages.isEmpty
             else { return nil }
             return value
@@ -64,7 +64,8 @@ struct OrganizationInput: Sendable {
         for card in materials.sections.flatMap(\.cards) where !card.attachmentIDs.isEmpty {
             guard let original = cards[card.id] else { continue }
             var copies = original.attachments
-            for i in copies.indices where copies[i].recognizedText == nil && card.attachmentIDs.contains(copies[i].id) {
+            for i in copies.indices where copies[i].inkOnly != true && copies[i].recognizedText == nil
+                && card.attachmentIDs.contains(copies[i].id) {
                 try Task.checkCancellation()
                 if let text = try? await recognize(copies[i]) {
                     copies[i].recognizedText = text

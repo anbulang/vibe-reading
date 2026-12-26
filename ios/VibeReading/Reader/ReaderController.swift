@@ -152,8 +152,45 @@ final class ReaderController: UIViewController {
         return pdf.visiblePages.contains { doc.index(for: $0) == page.index }
     }
 
+    // 从书库切书时先等新文档完成布局。仅在回到阅读页后消费这一次明确的定位请求。
+    func presentOutputLocation() {
+        guard let target = session.pendingOutputLocation, observing, session.canNavigate,
+              bookID == session.book?.id, !changingDocument, !pdf.bounds.isEmpty, laidOutSize == pdf.bounds.size,
+              let document = pdf.document, let bookID else { return }
+        session.pendingOutputLocation = nil
+        func valid(_ key: PageKey) -> Bool {
+            key.bookID == bookID && document.page(at: key.index) != nil
+        }
+        let error = "来源已变化，请回到输出重新核对。"
+        switch target {
+        case .card(let id, let source):
+            guard session.record.cards[id]?.source == source, valid(source.page),
+                  source.text?.canLocate(in: document, bookID: bookID) != false else { session.notice(error); return }
+            if session.activeCardID != nil { session.closeConversation() }
+            session.revealSidebar()
+            locateCard(id, collapseSidebar: false)
+            session.focus(on: id, reveal: true, origin: session.focusOrigin)
+            session.rememberList(top: id, offset: 0)
+        case .source(let source):
+            guard valid(source.page), source.text?.canLocate(in: document, bookID: bookID) != false
+            else { session.notice(error); return }
+            if view.bounds.width < 960 { session.showsSidebar = false }
+            if !go(to: source) { session.notice(error) }
+        case .page(let key):
+            guard valid(key) else { session.notice(error); return }
+            if view.bounds.width < 960 { session.showsSidebar = false }
+            go(toPage: key.index)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        presentOutputLocation()
+    }
+
     private func observePosition() {
         guard observing else { return }
+        if session.pendingOutputLocation != nil, view.window != nil { presentOutputLocation() }
         selection.checkViewport()
         if pendingLayout && session.tools.activity != .drawing {
             pendingLayout = false

@@ -1,0 +1,318 @@
+import SwiftUI
+
+private extension OrganizationCoordinator.Status {
+    var label: String {
+        switch self {
+        case .running: "整理中"
+        case .needsUpdate: "需更新"
+        case .failed: "可重试"
+        case .local: "本机材料"
+        case .ready: "已整理"
+        case .partial: "部分整理"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .running: "hourglass"
+        case .needsUpdate, .failed: "arrow.clockwise.circle"
+        case .ready, .local, .partial: "checkmark.circle"
+        }
+    }
+}
+
+struct OrganizationPrompt: View {
+    let chapter: Chapter
+    let status: OrganizationCoordinator.Status?
+    let compact: Bool
+    let current: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 5) {
+                Image(systemName: status?.icon ?? "sparkles").font(.title3)
+                if !compact {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("输出").font(.subheadline.weight(.medium))
+                        if let status {
+                            Text(current ? status.label : "第 \(chapter.id + 1) 页起 · \(status.label)")
+                                .font(.caption).lineLimit(1)
+                        }
+                    }
+                }
+            }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .foregroundStyle(status == .failed ? Color.orange : .accentColor)
+        .accessibilityLabel("输出")
+        .accessibilityValue("\(chapter.title)，\(chapter.pageLabel)，\(status?.label ?? "查看材料")")
+        .accessibilityIdentifier("reader.output")
+    }
+}
+
+struct OrganizationOutput: View {
+    let session: ReaderSession
+    let route: OrganizationRoute?
+    let select: (OrganizationRoute) -> Void
+    let showSettings: () -> Void
+    let showReader: () -> Void
+    @State private var catalog: OrganizationCatalog?
+    @State private var failed = false
+    @State private var reload = 0
+
+    var body: some View {
+        Group {
+            if let destination = route ?? catalog?.single {
+                OrganizationDetail(session: session, route: destination, select: select, showReader: showReader)
+                    .id(destination)
+                    .safeAreaInset(edge: .top) {
+                        if let catalog, !catalog.unavailable.isEmpty { damaged(catalog).padding(.horizontal) }
+                    }
+            } else if let catalog {
+                volumes(catalog)
+            } else if failed {
+                ContentUnavailableView {
+                    Label("暂时无法读取输出", systemImage: "exclamationmark.circle")
+                } actions: { Button("重新读取") { reload += 1 } }
+            } else {
+                ProgressView("正在读取材料…")
+            }
+        }
+        .navigationTitle("输出")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("设置", systemImage: "gearshape", action: showSettings)
+                    .disabled(!session.canNavigate)
+            }
+        }
+        .task(id: reload) {
+            guard route == nil else { return }
+            failed = false
+            do { catalog = try await session.library.organizationCatalog() }
+            catch is CancellationError {}
+            catch { failed = true }
+        }
+    }
+
+    private func damaged(_ catalog: OrganizationCatalog) -> some View {
+        Label("这些书的材料暂时无法读取，已保留存档。\(catalog.unavailable.joined(separator: "、"))",
+              systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange)
+    }
+
+    @ViewBuilder private func volumes(_ catalog: OrganizationCatalog) -> some View {
+        if catalog.books.isEmpty && catalog.unavailable.isEmpty {
+            ContentUnavailableView {
+                Label("还没有整理好的章节", systemImage: "rectangle.stack")
+            } description: {
+                Text("读到章末时会在本机整理。也可以从阅读页的目录菜单整理本章。")
+            } actions: {
+                if session.book != nil { Button("继续阅读", action: showReader) }
+            }
+        } else {
+            List {
+                if !catalog.unavailable.isEmpty { damaged(catalog) }
+                ForEach(catalog.books) { volume in
+                    Section(volume.title) {
+                        ForEach(volume.chapters, id: \.pages) { chapter in
+                            Button { select(volume.route(for: chapter)) } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(chapter.title).foregroundStyle(.primary)
+                                        Text(chapter.pageLabel).font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                }.frame(minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct OrganizationDetail: View {
+    let session: ReaderSession
+    let route: OrganizationRoute
+    let select: (OrganizationRoute) -> Void
+    let showReader: () -> Void
+    @State private var previous = false
+    @State private var snapshot: OrganizationSnapshot?
+    @State private var failed = false
+    @State private var warning: String?
+    @State private var activity = false
+    @State private var refresh = 0
+    @State private var notice: String?
+
+    private struct Load: Equatable {
+        let previous: Bool
+        let refresh: Int
+        let active: Bool
+        let revision: UUID?
+        let cards: ChapterCards?
+        let supplements: Bool
+    }
+
+    private var active: Bool { session.book?.id == route.bookID }
+    private var load: Load {
+        .init(previous: previous, refresh: refresh, active: active,
+              revision: active ? session.organization.archive?.origin.revision : nil,
+              cards: active ? session.record.cards : nil, supplements: session.cloudSettings.supplementsEnabled)
+    }
+
+    var body: some View {
+        Group {
+            if failed {
+                ContentUnavailableView {
+                    Label("材料暂时无法读取", systemImage: "exclamationmark.circle")
+                } description: { Text("请核对本机书籍、目录和整理存档。原文件已保留。") }
+                actions: { Button("重新读取") { refresh += 1 } }
+            } else if let snapshot, snapshot.review.previous == previous {
+                detail(snapshot)
+            } else { ProgressView("正在核对原书…") }
+        }
+        .disabled(activity)
+        .navigationBarBackButtonHidden(activity)
+        .overlay { if activity { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
+        .task(id: load) {
+            failed = false
+            do {
+                snapshot = try await session.outputSnapshot(route, previous: previous)
+            } catch is CancellationError {}
+            catch { if !Task.isCancelled { failed = true } }
+        }
+        .alert("请核对材料", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
+            Button("知道了", role: .cancel) {}
+        } message: { Text(warning ?? "") }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !activity else { return }
+        activity = true
+        Task {
+            defer { activity = false }
+            do { try await action() }
+            catch let error as LibraryError { warning = error.localizedDescription }
+            catch is OrganizationStoreError {
+                warning = "原书、原卡、笔迹或材料已变化。请重新核对，必要时重新整理。"
+            }
+            catch { warning = "未能完成操作，请检查本机文件和可用空间，再试一次。" }
+        }
+    }
+
+    private func detail(_ snapshot: OrganizationSnapshot) -> some View {
+        let review = snapshot.review
+        let editable = active && !snapshot.readOnly && review.canEdit
+        let actions = OrganizationActions(editable: editable, locate: { location in
+            perform {
+                try await session.openSource(location, from: snapshot)
+                showReader()
+            }
+        }, save: { change in
+            perform {
+                try await session.review(change, in: review)
+                switch change {
+                case .ink, .supplement: notice = "已收录到本章卡片"
+                case .ignore: notice = "已忽略，原页笔迹保留"
+                default: break
+                }
+                refresh += 1
+            }
+        })
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                header(snapshot)
+                if let notice { Label(notice, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.green) }
+                if review.edition != nil {
+                    let items = review.visibleItems(cards: snapshot.cards,
+                                                   supplements: session.cloudSettings.supplementsEnabled)
+                    ForEach(snapshot.sections) { section in
+                        OrganizationSection(session: session, snapshot: snapshot, section: section,
+                                            items: items.filter { $0.sectionID == section.id }, actions: actions)
+                    }
+                    if editable, let chapter = review.chapter {
+                        OrganizationHandwriting(session: session, chapter: chapter, cards: snapshot.cards,
+                                                ignored: review.archive.ignoredInkIDs, actions: actions)
+                    }
+                }
+            }
+            .frame(maxWidth: 820, alignment: .leading)
+            .padding()
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private func header(_ snapshot: OrganizationSnapshot) -> some View {
+        let review = snapshot.review
+        let materials = review.edition?.materials
+        let chapter = review.chapter
+        let state = active ? chapter.flatMap { session.organization.status(for: $0) } : nil
+        let old = materials != nil && !review.canEdit
+        let range = Chapter(title: "", pages: review.pages).pageLabel
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(review.book.title).font(.subheadline).foregroundStyle(.secondary)
+            Text(materials?.chapter ?? chapter?.title ?? "章节材料").font(.title.bold())
+            Text("\(range) · 材料预览").foregroundStyle(.secondary)
+            if old { Text(previous ? "上一版 · 只读" : "旧目录 · 只读").foregroundStyle(.orange) }
+            if snapshot.readOnly { Text("目录或阅读记录无法恢复，仅可回看。").foregroundStyle(.orange) }
+            if snapshot.outdated || state == .needsUpdate {
+                Text("材料或设置有变化，请重新整理。卡片内容以现有原卡为准。").foregroundStyle(.orange)
+            }
+            if !previous {
+                if state == .running { ProgressView("整理中，可以继续阅读") }
+                if state == .failed || review.record?.status == .retry {
+                    Text(session.organization.errors[route.pages].flatMap { active ? $0 : nil }
+                         ?? "上次整理未完成，已保留可用材料。").foregroundStyle(.orange)
+                }
+                if materials == nil && state != .running { Text("本章还没有材料，可手动整理。") }
+            }
+            if let edition = review.edition {
+                if edition.enhanced {
+                    Text(edition.partial ? "AI 仅整理了部分材料，未覆盖的内容请查原卡。"
+                         : "AI 只参考部分原文与有来源的材料，请核对依据。")
+                } else { Text("本机材料 · 原文与原卡保存在 iPad 上") }
+                if !edition.materials.chapterVerified { Text("章节范围待核对，当前仅作本机整理。").foregroundStyle(.orange) }
+            }
+            if review.record?.previous != nil {
+                Button(previous ? "查看最新版" : "查看上一版") {
+                    previous.toggle()
+                    notice = nil
+                }.frame(minHeight: 44).accessibilityIdentifier("organization.previous")
+            }
+            if !active && !snapshot.readOnly {
+                Button("切换到本书以核对或重整") { perform { try await session.activateOutput(review) } }
+                    .buttonStyle(.borderedProminent)
+            } else if active, !previous, !snapshot.readOnly, let chapter {
+                let grant = session.cloudSettings.organizationAuthorization
+                let label = state == .failed ? "重试" : (materials == nil ? "整理本章" : "重新整理")
+                Button(grant != nil ? "\(label) · 联网发送文字" : "\(label) · 仅本机") {
+                    perform {
+                        try await session.activateOutput(review)
+                        guard grant == session.cloudSettings.organizationAuthorization else { throw OrganizationStoreError.outdated }
+                        guard session.organize(chapter, manual: true) != nil else { throw LibraryError.busy }
+                    }
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(state == .running).accessibilityIdentifier("organization.retry")
+            }
+            if !previous {
+                ForEach(review.archive.records.filter {
+                    $0.latest.materials.pages != review.pages && $0.latest.materials.pages.overlaps(review.pages)
+                }, id: \.latest.materials.pages) { other in
+                    let index = other.latest.materials
+                    let range = Chapter(title: index.chapter, pages: index.pages)
+                    Button("回看 \(index.chapter) · \(range.pageLabel)") {
+                        select(.init(bookID: index.bookID, pages: index.pages, entryID: review.archive.origin.entryID))
+                    }
+                }
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

@@ -7,6 +7,8 @@ struct InkAttachment: Identifiable, Codable, Sendable, Equatable {
     let geometry: PageGeometry
     let drawingData: Data
     var recognizedText: String?
+    // 旧版套索副本没有识别偏好。核对时主动留空的副本只保留原迹，不能再回填或发送识别文字。
+    var inkOnly: Bool?
 
     var valid: Bool {
         !page.bookID.isEmpty && page.index >= 0 && geometry.valid && !region.isEmpty && !region.isInfinite

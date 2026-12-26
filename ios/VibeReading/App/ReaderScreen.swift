@@ -62,7 +62,7 @@ struct ReaderScreen: View {
     #endif
 
     private enum Page: Hashable {
-        case reading, chapters, editCard(UUID), settings
+        case reading, chapters, editCard(UUID), settings, output(OrganizationRoute?)
     }
 
     @State private var started = false
@@ -74,7 +74,9 @@ struct ReaderScreen: View {
         Group {
             if started {
                 NavigationStack(path: $path) {
-                    LibraryView(session: session, showSettings: openSettings) { path = [.reading] }
+                    LibraryView(session: session, showSettings: openSettings, showOutput: {
+                        path.append(.output(nil))
+                    }) { path = [.reading] }
                         .navigationDestination(for: Page.self, destination: destination)
                 }
             } else {
@@ -122,6 +124,9 @@ struct ReaderScreen: View {
 
     @ViewBuilder private func destination(_ page: Page) -> some View {
         switch page {
+        case .output(let route):
+            OrganizationOutput(session: session, route: route, select: { path.append(.output($0)) },
+                               showSettings: openSettings, showReader: { path = [.reading] })
         case .settings:
             ReaderSettingsView(settings: session.cloudSettings)
         case .reading:
@@ -201,6 +206,12 @@ struct ReaderScreen: View {
         session.controller?.captureState()
     }
 
+    private func showOutput(_ chapter: Chapter) {
+        guard session.canNavigate, session.attachmentPreview == nil, let book = session.book else { return }
+        prepareToLeaveReader()
+        path.append(.output(.init(bookID: book.id, pages: chapter.pages)))
+    }
+
     private func openSettings() {
         if path.last == .reading {
             guard session.canNavigate, session.attachmentPreview == nil else { return }
@@ -233,16 +244,15 @@ struct ReaderScreen: View {
 
     private func header(_ book: Book) -> some View {
         ViewThatFits(in: .horizontal) {
-            bar(book, compact: false)
-            bar(book, compact: true)
+            bar(book, compact: false).padding(.horizontal, 16)
+            bar(book, compact: true).padding(.horizontal, 4)
         }
-        .padding(.horizontal, 16)
         .frame(minHeight: 58)
         .background(Color(uiColor: .systemBackground))
     }
 
     private func bar(_ book: Book, compact: Bool) -> some View {
-        HStack(spacing: compact ? 6 : 14) {
+        HStack(spacing: compact ? 1 : 12) {
             libraryButton(compact: compact)
             Menu {
                 Button("打开其他 PDF", systemImage: "folder") { choosingBook = true }
@@ -252,6 +262,17 @@ struct ReaderScreen: View {
                 }
                 .accessibilityIdentifier("chapters.manage")
                 .disabled(!session.canManageChapters)
+                if let chapter = session.chapter {
+                    Button("查看本章材料", systemImage: "rectangle.stack") { showOutput(chapter) }
+                        .disabled(session.attachmentPreview != nil)
+                        .accessibilityIdentifier("organization.current")
+                    Button(session.cloudSettings.organizationAuthorization == nil ? "在本机整理本章" : "用 AI 整理本章",
+                           systemImage: "sparkles") {
+                        session.organize(chapter, manual: true)
+                    }
+                    .accessibilityIdentifier("organization.manual")
+                    .disabled(!session.canManageChapters || session.organization.status(for: chapter) == .running)
+                }
                 Button("设置", systemImage: "gearshape", action: openSettings)
                     .accessibilityIdentifier("reader.settings")
                 Section(book.title) {
@@ -272,16 +293,18 @@ struct ReaderScreen: View {
                     if !compact {
                         Text(session.chapter?.title ?? book.title).lineLimit(1).frame(maxWidth: 320, alignment: .leading)
                     }
-                    Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(.secondary)
+                    if !compact { Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(.secondary) }
                 }
-                .foregroundStyle(Color(uiColor: .label)).frame(minHeight: 44)
+                .foregroundStyle(Color(uiColor: .label)).frame(minWidth: 44, minHeight: 44)
             }
             .disabled(!session.canNavigate)
             .accessibilityLabel("目录与文件")
             .accessibilityIdentifier("book.chapters")
             Spacer(minLength: 4)
             if session.canReportSaved {
-                Text("已保存").font(.caption).foregroundStyle(.secondary)
+                Text(compact ? "✓" : "已保存")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .accessibilityLabel("已保存")
                     .accessibilityIdentifier("reader.saved")
             }
             modePicker(compact: compact)
@@ -290,6 +313,13 @@ struct ReaderScreen: View {
                     #if DEBUG
                     .accessibilityIdentifier(DebugFixture.scrollMarker(session))
                     #endif
+            }
+            if let chapter = session.outputChapter {
+                OrganizationPrompt(chapter: chapter, status: session.organization.status(for: chapter),
+                                   compact: compact, current: chapter == session.chapter) {
+                    showOutput(chapter)
+                }
+                .disabled(!session.canNavigate || session.attachmentPreview != nil)
             }
             Button {
                 session.controller?.selection.cancel()

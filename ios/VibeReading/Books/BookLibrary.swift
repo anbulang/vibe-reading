@@ -227,6 +227,18 @@ actor BookLibrary {
         return book
     }
 
+    /// 材料预览只读取目标书，不更新续读标识或最近阅读顺序。
+    func organizationBook(id: String, origin: OrganizationArchive.Origin) throws -> Book {
+        let latest = try organizationArchive(for: id)
+        guard origin.entryID == latest.origin.entryID, origin.source == latest.origin.source,
+              origin.chapterRevision == latest.origin.chapterRevision,
+              origin.chapterLoadFailed == latest.origin.chapterLoadFailed,
+              let item = try shelf().first(where: { $0.id == id }) else { throw OrganizationStoreError.outdated }
+        var book = try existingBook(id: id, title: item.title)
+        book.applyRename(item)
+        return book
+    }
+
     private func existingBook(id: String, title: String) throws -> Book {
         let file = try localSource(for: id)
         guard try Self.digest(file) == id else { throw LibraryError.damaged }

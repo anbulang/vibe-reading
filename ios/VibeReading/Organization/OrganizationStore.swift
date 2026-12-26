@@ -11,6 +11,20 @@ private struct OrganizationFile: Codable {
     let revision: UUID
     let contents: OrganizationArchive.Contents
 
+    private func unique<T: Identifiable>(_ entries: [T]) -> Bool {
+        Set(entries.map(\.id)).count == entries.count
+    }
+
+    // 先检查索引内部的页段与标题身份，打开出处时再对照实际 PDF 逐行核验。
+    private func valid(_ source: ChapterOutline.Source, in index: ChapterMaterials) -> Bool {
+        guard !source.pages.isEmpty, index.pages.contains(source.pages), source.startOffset >= 0,
+              source.endOffset.map({ $0 > 0 }) != false else { return false }
+        guard let heading = source.heading else { return true }
+        return !heading.needsReview && heading.page.bookID == index.bookID
+            && heading.page.index == source.pages.lowerBound && heading.quote == source.title
+            && heading.ranges.first?.location == source.startOffset && source.contains(heading)
+    }
+
     func validate(bookID: String, pageCount: Int?) throws {
         guard format == 1, contents.bookID == bookID else { throw LibraryError.damaged }
         var ranges = Set<Range<Int>>()
@@ -27,7 +41,8 @@ private struct OrganizationFile: Codable {
                 let index = edition.materials
                 guard !edition.version.isEmpty, record.processed.contains(edition.version),
                       index.bookID == bookID, index.pages == pages,
-                      index.sections.allSatisfy({ !$0.source.pages.isEmpty && pages.contains($0.source.pages) }),
+                      !index.sections.isEmpty, unique(index.sections), unique(index.sections.flatMap(\.cards)),
+                      unique(edition.items), index.sections.allSatisfy({ valid($0.source, in: index) }),
                       edition.items.allSatisfy({ $0.references(index) }) else { throw LibraryError.damaged }
             }
         }
