@@ -67,7 +67,7 @@ final class ChapterMaterialsTests: CloudPDFTestCase {
         XCTAssertEqual(Set(result.sections.map(\.id)).count, 3)
     }
 
-    private func indexedBook(_ lines: [String], entries: [(String, Int)]) throws -> Book {
+    private func indexedBook(_ lines: [String], entries: [(String, Int?)]) throws -> Book {
         let original = try makeBook(lines: lines)
         let source = try XCTUnwrap(PDFDocument(url: original.url))
         let document = PDFDocument()
@@ -81,7 +81,9 @@ final class ChapterMaterialsTests: CloudPDFTestCase {
         for (index, entry) in entries.enumerated() {
             let child = PDFOutline()
             child.label = entry.0
-            child.destination = try PDFDestination(page: XCTUnwrap(document.page(at: entry.1)), at: .zero)
+            if let page = entry.1 {
+                child.destination = try PDFDestination(page: XCTUnwrap(document.page(at: page)), at: .zero)
+            }
             chapter.insertChild(child, at: index)
         }
         let file = folder.appending(path: UUID().uuidString + ".pdf")
@@ -302,5 +304,84 @@ extension ChapterMaterialsTests {
         let original = try XCTUnwrap(cards[id]?.conversation.messages.first?.id)
         XCTAssertEqual(item.messages.last?.correctionOf, original)
         XCTAssertEqual(item.unansweredIDs, [try XCTUnwrap(cards[id]?.conversation.messages.last?.id)])
+    }
+}
+
+extension ChapterMaterialsTests {
+    func testMissingChildDestinationDoesNotExtendPreviousSectionAcrossPages() throws {
+        let book = try indexedBook(["Methods\nNotes.", "Results\nConclusion.", "Review\nSummary."],
+                                   entries: [("Methods", 0), ("Results", nil), ("Review", 2)])
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        XCTAssertNil(try XCTUnwrap(pdf.outlineRoot?.child(at: 0)?.child(at: 1)).destination)
+        var cards = ChapterCards()
+        let mark = try cards.upsert(text("Conclusion", in: book, page: 1), action: .mark(.green))
+        let result = try project(book, cards)
+        XCTAssertEqual(result.sections.compactMap { $0.source.heading?.quote }, ["Methods", "Review"])
+        let section = try XCTUnwrap(result.sections.first(where: \.expanded))
+        XCTAssertEqual(section.cards.map(\.id), [mark])
+        XCTAssertNil(section.source.heading)
+        XCTAssertTrue(section.source.needsReview)
+        XCTAssertFalse(try XCTUnwrap(result.sections.last { $0.source.title == "Review" }).source.needsReview)
+    }
+
+    func testDuplicateAndDescendingSectionNumbersAreNotIndependentHeadingEvidence() throws {
+        for lines in [["2.5 kg", "2.5 m"], ["2.2 Second", "2.1 First"], ["第二节 对照", "第一节 观察"]] {
+            let book = try makeBook(lines: lines)
+            let sections = try project(book).sections
+            XCTAssertTrue(sections.allSatisfy { $0.source.needsReview && $0.source.heading == nil }, "\(lines)")
+            XCTAssertEqual(sections.flatMap { Array($0.source.pages) }, [0, 1])
+        }
+    }
+
+    func testOrderedChineseHeadingsCanBeLocatedAfterReadingSectionNumbers() throws {
+        let book = try makeBook(lines: ["第九节 观察", "第十节 对照"])
+        let result = try project(book)
+        XCTAssertEqual(result.sections.compactMap { $0.source.heading?.page.index }, [0, 1])
+    }
+
+    func testRepeatedNumberedTitleInterruptsPreviousSectionUntilVerifiedNextHeading() throws {
+        let book = try makeBook(lines: ["2.1 First\nStart.", "2.2 Repeated\nMid.", "2.2 Repeated\nAgain.", "2.3 Last\nEnd."])
+        var cards = ChapterCards()
+        let mark = try cards.upsert(text("Again", in: book, page: 2), action: .mark(.yellow))
+        let result = try project(book, cards)
+        XCTAssertEqual(result.sections.compactMap { $0.source.heading?.quote }, ["2.1 First", "2.3 Last"])
+        XCTAssertEqual(result.sections.first?.source.pages, 0..<1)
+        let section = try XCTUnwrap(result.sections.first(where: \.expanded))
+        XCTAssertTrue(section.source.needsReview)
+        XCTAssertEqual(section.cards.map(\.id), [mark])
+    }
+
+    func testOrdinaryQuestionAboutCorrectionStillLinksToItsVerifiedAnswer() throws {
+        let book = try makeBook(lines: ["Alpha"])
+        let anchor = try text("Alpha", in: book)
+        let source = origin(book, anchor)
+        var cards = ChapterCards()
+        let id = cards.upsert(anchor, action: .explain)
+        let reply = ConversationReply.Result.answer(.explanation(text: "纠正误差需要校准。", sources: [anchor]))
+        try ask(nil, reply, cards: &cards, id: id, origin: source)
+        try ask("纠正误差的原理是什么？", reply, cards: &cards, id: id, origin: source)
+        let item = try XCTUnwrap(project(book, cards).sections.first?.cards.first)
+        let reader = try XCTUnwrap(cards[id]?.conversation.messages.first { $0.role == .reader })
+        XCTAssertEqual(item.messages.last?.questionID, reader.id)
+        XCTAssertTrue(item.unansweredIDs.isEmpty)
+        XCTAssertTrue(item.messages.allSatisfy { !$0.needsReview && $0.correctionOf == nil })
+    }
+}
+
+extension ChapterMaterialsTests {
+    func testAmbiguousReaderCorrectionDoesNotInvalidateItsOwnVerifiedAnswer() throws {
+        let book = try makeBook(lines: ["Alpha"])
+        let anchor = try text("Alpha", in: book)
+        let source = origin(book, anchor)
+        var cards = ChapterCards()
+        let id = cards.upsert(anchor, action: .explain)
+        try ask("更正：温度应该是十五度，判断的依据是什么？", .answer(.explanation(text: "原文给出了测量值。", sources: [anchor])),
+                cards: &cards, id: id, origin: source)
+        let item = try XCTUnwrap(project(book, cards).sections.first?.cards.first)
+        let reader = try XCTUnwrap(item.messages.first)
+        XCTAssertTrue(reader.needsReview)
+        XCTAssertNil(reader.correctionOf)
+        XCTAssertEqual(item.messages.last?.questionID, reader.id)
+        XCTAssertTrue(item.unansweredIDs.isEmpty)
     }
 }

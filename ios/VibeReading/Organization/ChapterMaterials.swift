@@ -89,6 +89,7 @@ struct ChapterMaterials: Codable, Equatable, Sendable {
         var result: [Message] = []
         var excerpt: String?
         var previousAnswer: CardConversation.Message?
+        var verifiedQuestion: UUID?
         let source = card.source.text.map { CloudSource(book: outline.book, anchor: $0) }
         for (i, message) in history.enumerated() {
             excerpt = message.excerpt ?? excerpt
@@ -100,18 +101,19 @@ struct ChapterMaterials: Codable, Equatable, Sendable {
             // 消息本身没有「替代」字段。仅采信明确指向上一条回答、来源相同的声明。
             var correctionOf: UUID?
             let text = message.text.libraryNameKey
-            if text.hasPrefix("更正") || text.hasPrefix("纠正") {
-                if !review, let old = previousAnswer, old.cloud?.origin == message.cloud?.origin,
-                   text.prefixMatch(of: /(?:更正|纠正)上一条回答[：:]\s*\S/) != nil {
-                    correctionOf = old.id
-                } else {
-                    review = true
-                }
+            let declaration = text.prefixMatch(of: /(?:更正|纠正)(?:上一条回答)?[：:]/) != nil
+            if declaration, !review, let old = previousAnswer, old.cloud?.origin == message.cloud?.origin,
+               text.prefixMatch(of: /(?:更正|纠正)上一条回答[：:]\s*\S/) != nil {
+                correctionOf = old.id
             }
+            let ambiguousCorrection = declaration && correctionOf == nil
             if message.role == .reader {
                 let mismatched = message.cloud.map { $0.readerID != message.id } ?? false
-                result.append(Message(id: message.id, kind: .question, questionID: nil, correctionOf: mismatched ? nil : correctionOf,
-                                      needsReview: review || mismatched))
+                // 更正指向存疑不代表读者问题来源有误，仍可关联同轮有效回答。
+                verifiedQuestion = review || mismatched ? nil : message.id
+                result.append(Message(id: message.id, kind: .question, questionID: nil,
+                                      correctionOf: mismatched ? nil : correctionOf,
+                                      needsReview: review || mismatched || ambiguousCorrection))
                 continue
             }
             guard message.isExplanation else {
@@ -128,8 +130,8 @@ struct ChapterMaterials: Codable, Equatable, Sendable {
                 questionID = reader?.id
             }
             let linked = questionID != nil && questionID == reader?.id && reader?.cloud == message.cloud
-                && result.last?.id == questionID && result.last?.needsReview == false
-            if questionID != nil && !linked { review = true }
+                && verifiedQuestion == questionID
+            if ambiguousCorrection || (questionID != nil && !linked) { review = true }
 
             result.append(Message(id: message.id, kind: message.cloud == nil ? .example : .answer,
                                   questionID: linked ? questionID : nil, correctionOf: review ? nil : correctionOf,

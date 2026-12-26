@@ -70,24 +70,37 @@ private extension ChapterOutline {
         let heading: TextAnchor?
         let depth: Int
         var uncertain = false
-        var offset: Int { heading?.ranges.first?.location ?? 0 }
+        var unknownOffset = 0
+        var offset: Int { heading?.ranges.first?.location ?? unknownOffset }
     }
 
-    static func bookmarks(in pdf: PDFDocument, chapter: Chapter) throws -> [Int: [Bookmark]] {
-        guard let root = pdf.outlineRoot else { return [:] }
-        var result: [Int: [Bookmark]] = [:]
+    struct BookmarkIndex {
+        var entries: [Int: [Bookmark]] = [:]
+        var damagedAfter: Set<Int> = []
+    }
+
+    static func bookmarks(in pdf: PDFDocument, chapter: Chapter) throws -> BookmarkIndex {
+        var result = BookmarkIndex()
+        guard let root = pdf.outlineRoot else { return result }
+        var previousPage: Int?
         func collect(_ parent: PDFOutline, depth: Int) throws {
             guard depth <= 32 else { return }
             for index in 0..<parent.numberOfChildren {
                 try Task.checkCancellation()
                 guard let item = parent.child(at: index) else { continue }
                 let destination = item.destination ?? (item.action as? PDFActionGoTo)?.destination
-                if let page = destination?.page, page.document === pdf {
+                if let page = destination?.page, page.document === pdf, pdf.index(for: page) != NSNotFound {
                     let number = pdf.index(for: page)
+                    previousPage = number
                     if depth > 0, chapter.pages.contains(number) {
                         let title = PDFText.matchingText(item.label?.libraryNameKey ?? "")
-                        result[number, default: []].append(Bookmark(title: title, depth: depth))
+                        result.entries[number, default: []].append(Bookmark(title: title, depth: depth))
                     }
+                } else if depth == 0 {
+                    previousPage = nil
+                } else if let previousPage, chapter.pages.contains(previousPage) {
+                    // 目录顺序只能说明上一项之后存在断点，不能把下一页默认为上一节。
+                    result.damagedAfter.insert(previousPage)
                 }
                 try collect(item, depth: depth + 1)
             }
@@ -137,30 +150,73 @@ private extension ChapterOutline {
         return found
     }
 
+    /// 同一上级下按正文顺序核对节号。冲突位置仍是边界，防止前一节跨过它吞并后文。
+    static func verifiedNumbers(_ boundaries: [Boundary]) -> [Boundary] {
+        var groups: [[Int]: [(position: Int, value: Int)]] = [:]
+        var accepted: Set<Int> = []
+        let chinese = NumberFormatter()
+        chinese.locale = Locale(identifier: "zh_CN")
+        chinese.numberStyle = .spellOut
+        for (i, boundary) in boundaries.enumerated() {
+            guard let anchor = boundary.heading else { continue }
+            let title = PDFText.matchingText(anchor.quote)
+            if title.hasPrefix("第") {
+                let digits = String(title.dropFirst().prefix { $0 != "节" })
+                if let value = Int(digits) ?? chinese.number(from: digits)?.intValue {
+                    groups[[], default: []].append((i, value))
+                }
+            } else {
+                var parts = title.prefix { !$0.isWhitespace }.split(separator: ".").compactMap { Int($0) }
+                if let value = parts.popLast(), !parts.isEmpty { groups[parts, default: []].append((i, value)) }
+            }
+        }
+        for (parent, items) in groups {
+            // 单个小数可能是正文中的数量，需同级编号佐证。「第…节」本身已有标题标记。
+            guard parent.isEmpty || items.count >= 2 else { continue }
+            var highest = Int.min
+            var increasing: Set<Int> = []
+            for item in items {
+                if item.value > highest { increasing.insert(item.position) }
+                highest = max(highest, item.value)
+            }
+            var lowest = Int.max
+            for item in items.reversed() {
+                if item.value < lowest, increasing.contains(item.position) { accepted.insert(item.position) }
+                lowest = min(lowest, item.value)
+            }
+        }
+        var result: [Boundary] = []
+        for (i, boundary) in boundaries.enumerated() {
+            if accepted.contains(i) {
+                result.append(boundary)
+            } else if result.last?.heading != nil {
+                result.append(Boundary(page: boundary.page, heading: nil, depth: 0, unknownOffset: boundary.offset))
+            }
+        }
+        return result
+    }
+
     static func sections(in pdf: PDFDocument, bookID: String, chapter: Chapter) throws -> [Source] {
         let index = try bookmarks(in: pdf, chapter: chapter)
+        let usesNumbers = index.entries.isEmpty && index.damagedAfter.isEmpty
         var boundaries: [Boundary] = []
         for number in chapter.pages {
             try Task.checkCancellation()
             let page = PageKey(bookID: bookID, index: number)
-            boundaries += autoreleasepool {
-                Self.boundaries(on: pdf.page(at: number), key: page, bookmarks: index.isEmpty ? nil : index[number] ?? [])
+            let entries = usesNumbers ? nil : index.entries[number] ?? []
+            var found = autoreleasepool {
+                Self.boundaries(on: pdf.page(at: number), key: page, bookmarks: entries)
             }
+            if index.damagedAfter.contains(number) {
+                for i in found.indices { found[i].uncertain = true }
+                if found.isEmpty { found.append(Boundary(page: number, heading: nil, depth: 0)) }
+            }
+            if index.damagedAfter.contains(number - 1), found.first?.offset != 0 {
+                found.insert(Boundary(page: number, heading: nil, depth: 0), at: 0)
+            }
+            boundaries += found
         }
-        if index.isEmpty {
-            // 重复出现的整行可能是页眉。单个小数也可能是正文中的数量，需有同级编号佐证。
-            let labels = boundaries.compactMap { $0.heading.map { PDFText.matchingText($0.quote) } }
-            let unique = Dictionary(grouping: labels, by: { $0 }).filter { $0.value.count == 1 }.keys
-            func prefix(_ title: String) -> String {
-                title.prefix { !$0.isWhitespace }.split(separator: ".").dropLast().joined(separator: ".")
-            }
-            let groups = Dictionary(grouping: unique, by: prefix)
-            boundaries.removeAll { item in
-                guard let anchor = item.heading else { return false }
-                let label = PDFText.matchingText(anchor.quote)
-                return !unique.contains(label) || (!label.hasPrefix("第") && (groups[prefix(label)]?.count ?? 0) < 2)
-            }
-        }
+        if usesNumbers { boundaries = verifiedNumbers(boundaries) }
         let start = chapter.pages.lowerBound
         if boundaries.first?.page != start || boundaries.first?.offset != 0 {
             boundaries.insert(Boundary(page: start, heading: nil, depth: 0), at: 0)
