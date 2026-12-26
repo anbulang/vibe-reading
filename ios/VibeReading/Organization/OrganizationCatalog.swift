@@ -57,19 +57,22 @@ extension BookLibrary {
 }
 
 extension OrganizationReview {
+    func previewRecord(in store: ReaderStore) async throws -> ReaderRecord? {
+        let loaded = try await BookRecord(for: book.id) { id in try await store.loadForOpening(id) }
+        return try loaded.checked(for: book, allowReadOnly: true)
+    }
+
     /// 最新预览立即反映收录与删卡。回看存档只解析仍在原节的卡和仍存在的消息。
     func sections(cards: ChapterCards) async throws -> [ChapterMaterials.Section] {
         guard let index = edition?.materials else { return [] }
-        if let chapter, !book.chapterLoadFailed {
+        if usesLiveCards, let chapter {
             let outline = try ChapterOutline.read(book: book, chapter: chapter)
             let live = ChapterMaterials.make(outline: outline, cards: cards)
-            if canEdit {
-                // 额外的待核对组随手写变化。真实小节必须仍对应原书标题和位置。
-                guard index.sections.filter({ $0.source.heading != nil }).map(\.source)
-                    == live.sections.filter({ $0.source.heading != nil }).map(\.source)
-                else { throw OrganizationStoreError.outdated }
-                return live.sections
-            }
+            // 额外的待核对组随手写变化。真实小节必须仍对应原书标题和位置。
+            guard index.sections.filter({ $0.source.heading != nil }).map(\.source)
+                == live.sections.filter({ $0.source.heading != nil }).map(\.source)
+            else { throw OrganizationStoreError.outdated }
+            return live.sections
         }
         return index.sections.map { saved in
             var section = saved

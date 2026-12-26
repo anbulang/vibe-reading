@@ -164,12 +164,17 @@ final class ReaderController: UIViewController {
         let error = "来源已变化，请回到输出重新核对。"
         switch target {
         case .card(let id, let source):
-            guard session.record.cards[id]?.source == source, valid(source.page),
-                  source.text?.canLocate(in: document, bookID: bookID) != false else { session.notice(error); return }
+            guard session.record.cards[id]?.source == source, valid(source.page) else { session.notice(error); return }
             if session.activeCardID != nil { session.closeConversation() }
             session.revealSidebar()
-            locateCard(id, collapseSidebar: false)
-            session.focus(on: id, reveal: true, origin: session.focusOrigin)
+            if let anchor = source.text, !anchor.canLocate(in: document, bookID: bookID) {
+                go(toPage: anchor.page.index)
+                session.focus(on: id, reveal: true)
+                session.notice("原卡选段待核对，已打开所在页。")
+            } else {
+                locateCard(id, collapseSidebar: false)
+                session.focus(on: id, reveal: true, origin: session.focusOrigin)
+            }
             session.rememberList(top: id, offset: 0)
         case .source(let source):
             guard valid(source.page), source.text?.canLocate(in: document, bookID: bookID) != false

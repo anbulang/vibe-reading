@@ -287,3 +287,129 @@ extension OrganizationAdoptionTests {
         } catch OrganizationStoreError.outdated {}
     }
 }
+
+extension OrganizationAdoptionTests {
+    func testRenameOtherChapterRetainsAcceptedCardButRejectsStaleWrite() async throws {
+        let review = try await sample()
+        let item = try XCTUnwrap(review.edition?.items.first)
+        let cards = try await review.accepting(item, cards: .init(), supplements: true)
+        let adopted = try await store.commitReview(review, original: .init(), change: .supplement(item), accepted: cards)
+        let id = try XCTUnwrap(adopted.cards.items.first?.id)
+        var draft = ChapterDraft(book: review.book)
+        try draft.apply(.update(title: "仅改下一章", firstPage: 3), at: 1)
+        let updated = try await library.saveChapters(draft, for: review.book)
+        let disk = try await library.organizationArchive(for: updated.id)
+        let current = OrganizationReview(book: updated, archive: disk, pages: review.pages)
+        let record = try await store.loadRecord(updated.id)
+        var latest = try XCTUnwrap(record?.cards)
+        _ = try latest.upsert(text("Other", in: updated, page: 2), action: .mark(.yellow))
+        let sections = try await current.sections(cards: latest)
+        XCTAssertEqual(sections.flatMap(\.cards).map(\.id), [id])
+        XCTAssertFalse(current.visibleItems(cards: latest, supplements: true).contains(item))
+        XCTAssertFalse(current.canEdit)
+        do {
+            _ = try await library.checkedReview(review)
+            XCTFail("旧目录快照不得写入")
+        } catch OrganizationStoreError.outdated {}
+    }
+
+    private func localReview(lines: [String]) async throws -> OrganizationReview {
+        let original = try await library.importPDF(from: makeBook(lines: lines).url)
+        var draft = ChapterDraft(book: original)
+        try draft.apply(.update(title: "样章", firstPage: 1), at: 0)
+        let book = try await library.saveChapters(draft, for: original)
+        let outline = try ChapterOutline.read(book: book, chapter: book.chapters[0])
+        let materials = ChapterMaterials.make(outline: outline, cards: .init())
+        var archive = try await library.organizationArchive(for: book.id)
+        _ = archive.begin(materials, version: "local", for: book, automatic: false, send: false)
+        try await library.saveOrganization(archive, for: book)
+        let saved = try await library.organizationArchive(for: book.id)
+        return .init(book: book, archive: saved, pages: materials.pages)
+    }
+
+    func testNewUnplacedInkSectionOnlyOpensTheLivePageWhileItsCardExists() async throws {
+        let review = try await localReview(lines: ["2.1 One\nFirst example.\n2.2 Two\nSecond example.", "Last page."])
+        let candidate = try await sampleInk(review)
+        let saved = try await store.commitReview(review, original: .init(), change: .ink(candidate, text: "", target: nil))
+        let sections = try await review.sections(cards: saved.cards)
+        let source = try XCTUnwrap(sections.first(where: { !$0.cards.isEmpty })?.source)
+        XCTAssertNil(source.heading)
+        XCTAssertTrue(source.needsReview)
+        let destination = try await review.destination(.section(source), cards: saved.cards)
+        XCTAssertEqual(destination, .page(candidate.page))
+        do {
+            _ = try await review.destination(.section(source), cards: .init())
+            XCTFail("已删除的待核对组不能作为原书小节")
+        } catch OrganizationStoreError.outdated {}
+    }
+
+    func testSplitKeepsExactHistoricalHeadingAndQuoteButRejectsWrongSectionAndGeometry() async throws {
+        let review = try await localReview(lines: ["2.1 One\nFirst example.", "A second paragraph.", "2.2 Two\nOther idea."])
+        let source = try XCTUnwrap(review.edition?.materials.sections.first?.source)
+        XCTAssertEqual(source.pages, 0..<2)
+        let heading = try XCTUnwrap(source.heading)
+        let quote = try text("First example.", in: review.book)
+        var draft = ChapterDraft(book: review.book)
+        try draft.apply(.split(title: "拆分后的章节", firstPage: 2), at: 0)
+        let updated = try await library.saveChapters(draft, for: review.book)
+        let disk = try await library.organizationArchive(for: updated.id)
+        let history = OrganizationReview(book: updated, archive: disk, pages: review.pages)
+        XCTAssertFalse(history.canEdit)
+        for (location, anchor) in [(OrganizationReview.Location.section(source), heading), (.passage(source, quote), quote)] {
+            do {
+                let destination = try await history.destination(location, cards: .init())
+                XCTAssertEqual(destination, .source(.text(anchor)))
+            } catch { XCTFail("原书仍有逐行匹配的锚点 \(anchor.quote)") }
+        }
+        var wrong = quote
+        wrong.rects[0].origin.x += 20
+        for invalid in [wrong, try text("Other idea.", in: updated, page: 2)] {
+            do {
+                _ = try await history.destination(.passage(source, invalid), cards: .init())
+                XCTFail("不能跳到错误小节或失配的锚点")
+            } catch OrganizationStoreError.outdated {}
+        }
+    }
+
+    func testUncertainCardCanRevealOnlyItsStableSourceAndNeverAnotherChapter() async throws {
+        let review = try await sample()
+        var anchor = try text("Water", in: review.book)
+        anchor.needsReview = true
+        var cards = ChapterCards()
+        let id = cards.upsert(anchor, action: .mark(.green))
+        let shown = try XCTUnwrap(cards[id])
+        let destination = try await review.destination(.card(shown), cards: cards)
+        XCTAssertEqual(destination, .card(id, shown.source))
+        let other = try text("Other", in: review.book, page: 2)
+        cards.update(id) { $0.source = .text(other) }
+        for target in [shown, try XCTUnwrap(cards[id])] {
+            do {
+                _ = try await review.destination(.card(target), cards: cards)
+                XCTFail("移动的卡片不得通过旧章定位")
+            } catch OrganizationStoreError.outdated {}
+        }
+    }
+}
+
+extension OrganizationAdoptionTests {
+    func testDamagedRecordPreviewOnlyAllowsExplicitReadOnlySourceOpening() async throws {
+        let review = try await sample()
+        let other = try await library.importPDF(from: makeBook(lines: ["In progress"]).url)
+        let file = review.book.url.deletingLastPathComponent().appending(path: "reader.json")
+        let original = Data("invalid".utf8)
+        try original.write(to: file, options: .atomic)
+        let preview = try await review.previewRecord(in: store)
+        let current = try await library.current()
+        XCTAssertEqual(current?.id, other.id)
+        XCTAssertNil(preview)
+        let source = try XCTUnwrap(review.edition?.materials.sections.first?.source)
+        let found = try await review.destination(.section(source), cards: .init())
+        XCTAssertEqual(found, .source(.text(try XCTUnwrap(source.heading))))
+        let open = try await library.open(.shelf(review.book.id), allowReadOnly: preview == nil) { [store] id in
+            try await store.loadForOpening(id)
+        }
+        XCTAssertNil(open.record)
+        XCTAssertEqual(open.book.id, review.book.id)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+}

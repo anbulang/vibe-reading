@@ -14,10 +14,15 @@ struct OrganizationReview: Sendable {
         return current
     }
 
-    var canEdit: Bool {
+    // 其他章修改也会刷新全书 revision。本章范围和名称未动时，仍从原书与现有卡片投影。
+    var usesLiveCards: Bool {
         guard !previous, archive.contents.bookID == book.id, !archive.isReadOnly, !book.chapterLoadFailed,
               let chapter, let edition else { return false }
-        return edition.chapterRevision == book.chapterRevision && edition.materials.chapter == chapter.title
+        return edition.materials.chapter == chapter.title && archive.origin.chapterRevision == book.chapterRevision
+    }
+
+    var canEdit: Bool {
+        usesLiveCards && edition?.chapterRevision == book.chapterRevision
     }
 
     enum Change: Sendable {
@@ -125,14 +130,22 @@ struct OrganizationReview: Sendable {
         case .section(let source):
             let key = PageKey(bookID: book.id, index: source.pages.lowerBound)
             let live = try outline(at: key)
+            // 同页多节的新手写先归到实时的待核对组，不会先写入旧版索引。
+            if source.heading == nil && usesLiveCards {
+                let current = ChapterMaterials.make(outline: live, cards: cards)
+                guard current.sections.contains(where: { $0.source == source }) else { throw OrganizationStoreError.outdated }
+                return .page(key)
+            }
             guard index.sections.contains(where: { $0.source == source }) else { throw OrganizationStoreError.outdated }
             guard let heading = source.heading else { return .page(key) }
-            guard live.sources.contains(source), source.contains(heading), live.matches(heading)
+            // 旧章拆分后小节截止位置可能变化。回看时核对原节归属与具体字句，不沿用旧范围写入。
+            guard (!usesLiveCards || live.sources.contains(source)), source.contains(heading), live.matches(heading)
             else { throw OrganizationStoreError.outdated }
             return .source(.text(heading))
         case .passage(let source, let anchor):
             let live = try outline(at: anchor.page)
-            guard live.sources.contains(source), source.contains(anchor), live.matches(anchor),
+            guard (!usesLiveCards || live.sources.contains(source)), source.contains(anchor), live.matches(anchor),
+                  source.heading?.canLocate(in: live.document, bookID: book.id) != false,
                   index.sections.contains(where: { $0.source == source }) else { throw OrganizationStoreError.outdated }
             return .source(.text(anchor))
         case .card(let shown):
@@ -140,7 +153,8 @@ struct OrganizationReview: Sendable {
                   current.source.text != nil || current.attachments.first?.id == shown.attachments.first?.id
             else { throw OrganizationStoreError.outdated }
             let live = try outline(at: current.source.page)
-            if let text = current.source.text, !live.matches(text) { throw OrganizationStoreError.outdated }
+            // 这里定位稳定原卡，是否可准确标出文字由阅读器对当前 PDF 再核验。
+            guard live.document.page(at: current.source.page.index) != nil else { throw OrganizationStoreError.outdated }
             return .card(current.id, current.source)
         case .ink(let copy):
             let live = try outline(at: copy.page)

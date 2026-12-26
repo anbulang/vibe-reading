@@ -258,7 +258,13 @@ private struct OrganizationDetail: View {
             Text(review.book.title).font(.subheadline).foregroundStyle(.secondary)
             Text(materials?.chapter ?? chapter?.title ?? "章节材料").font(.title.bold())
             Text("\(range) · 材料预览").foregroundStyle(.secondary)
-            if old { Text(previous ? "上一版 · 只读" : "旧目录 · 只读").foregroundStyle(.orange) }
+            if old {
+                if review.usesLiveCards {
+                    Text("目录已变动，本章显示现有原卡。重新整理后可编辑。").foregroundStyle(.orange)
+                } else {
+                    Text(previous ? "上一版 · 只读" : "旧目录 · 只读").foregroundStyle(.orange)
+                }
+            }
             if snapshot.readOnly { Text("目录或阅读记录无法恢复，仅可回看。").foregroundStyle(.orange) }
             if snapshot.outdated || state == .needsUpdate {
                 Text("材料或设置有变化，请重新整理。卡片内容以现有原卡为准。").foregroundStyle(.orange)

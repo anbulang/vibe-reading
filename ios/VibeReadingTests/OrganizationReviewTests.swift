@@ -169,3 +169,51 @@ extension OrganizationReviewTests {
         }
     }
 }
+
+extension OrganizationReviewTests {
+    func testUncertainCardOpensItsPageAndListWithoutClaimingPreciseSelection() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(session.book)
+        var text = CardSample.anchor(page: 1, book: book.id)
+        text.needsReview = true
+        let id = try XCTUnwrap(session.apply(.mark(.yellow), to: text))
+        await session.organize(book.chapters[0], manual: true)?.value
+        let preview = try await session.outputSnapshot(.init(bookID: book.id, pages: 0..<2), previous: false)
+        let card = try XCTUnwrap(preview.cards[id])
+        try await session.openSource(.card(card), from: preview)
+        reader.presentOutputLocation()
+        XCTAssertEqual(session.page, 1)
+        XCTAssertEqual(session.cardReveal?.id, id)
+        XCTAssertEqual(session.focusedCardID, id)
+        XCTAssertTrue(session.showsSidebar)
+        XCTAssertNotNil(session.toast)
+        if case .cardSource = session.focusOrigin { XCTFail("不可冒充核验过的选段") }
+    }
+
+    func testReadOnlyPreviewOpensOtherBooksSourceWithoutReplacingDamagedReaderFile() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let first = try XCTUnwrap(session.book)
+        await session.organize(first.chapters[0], manual: true)?.value
+        let file = root.appending(path: "新书.pdf")
+        try SamplePDF.make(pages: 3).write(to: file)
+        try await session.open(.file(file))
+        let current = try XCTUnwrap(session.book)
+        let damaged = first.url.deletingLastPathComponent().appending(path: "reader.json")
+        let sentinel = Data("broken".utf8)
+        try sentinel.write(to: damaged, options: .atomic)
+        let preview = try await session.outputSnapshot(.init(bookID: first.id, pages: 0..<2), previous: false)
+        XCTAssertTrue(preview.readOnly)
+        XCTAssertEqual(session.book?.id, current.id)
+        let source = try XCTUnwrap(preview.sections.first?.source)
+        try await session.openSource(.section(source), from: preview)
+        XCTAssertEqual(session.book?.id, first.id)
+        XCTAssertTrue(session.readOnly)
+        XCTAssertNotNil(session.pendingOutputLocation)
+        await session.flush()
+        XCTAssertEqual(try Data(contentsOf: damaged), sentinel)
+    }
+}
