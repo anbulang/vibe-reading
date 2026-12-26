@@ -78,10 +78,11 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 **Interfaces**　`CloudSettings.organizationAuthorization: CloudAuthorization?`、`enableOrganization() throws`、`disableOrganization() throws`、`sendOrganization(_:authorization:beforeSend:)`。输入由 `OrganizationEvidence` 从当前书、已核验章节、材料、原卡、补充开关及服务构造。输出使用任务 3 的 AI 条目，关联本地编号映射后的真实来源。
 
-- [ ] `testChatConsentNeverEnablesOrganization` 断言 `XCTAssertNil(settings.organizationAuthorization)`。在注入传输核对同一短章、其他章节、超过预算、旧范围对话、未收录笔迹与本地路径哨兵，断言 `XCTAssertFalse(body.contains(secretMarker))`。覆盖开关、无依据编号、跨节回复、换密钥、撤权、偏好写入失败与重开。
-- [ ] 运行 `--filter OrganizationCloudTests`，确认缺少独立授权和请求构造。
-- [ ] 默认关闭，旧数据解码兼容。两个授权独立，换配置或删除密钥撤销两者。发送前再查当前授权、配对状态和来源。一次请求按总文字预算选取，超出说明范围，不分页轮发。按已发出处编号校验整理与补充，拒绝模型臆造的出处。
-- [ ] 重跑同组及已有 `CloudSettingsTests` 和 `CloudChatTests`。0 失败后提交 `feat: 单独授权章末 AI 并核对每条建议的原文`。
+- [x] `testChatConsentNeverEnablesOrganization` 断言 `XCTAssertNil(settings.organizationAuthorization)`。在注入传输核对同一短章、其他章节、超过预算、旧范围对话、未收录笔迹与本地路径哨兵，断言 `XCTAssertFalse(body.contains(secretMarker))`。覆盖开关、无依据编号、跨节回复、换密钥、撤权、偏好写入失败与重开。
+- [x] 运行 `--filter OrganizationCloudTests`，确认缺少独立授权和请求构造。
+- [x] 默认关闭，旧数据解码兼容。两个授权独立，换配置或删除密钥撤销两者。发送前再查当前授权、配对状态和来源。一次请求按总文字预算选取，超出说明范围，不分页轮发。按已发出处编号校验整理与补充，拒绝模型臆造的出处。
+- [x] 重跑同组及已有 `CloudSettingsTests` 和 `CloudChatTests`。0 失败后提交 `feat: 单独授权章末 AI 并核对每条建议的原文`。
+- [x] 在[中文样书](../../research/2026-12-26-chapter-organization.md#可导入的中文样书)上复现 PDF 折行截断，补齐同节连续文字、已标记边界和精确定位的回归。
 
 ### Task 5 · 章节任务、版次与阅读会话
 
@@ -89,10 +90,10 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 **Interfaces**　`ReaderSession.organize(_ chapter: Chapter, manual: Bool)`、可观察的进行中、待更新、就绪、部分完成及失败状态。使用任务 1 至 4 的结构和传输。章节任务要能在非当前页完成，提供人工重整和过期重试。
 
-- [ ] `testRevisitAndRestartIssueOnlyOneAutomaticRequest` 断言 `XCTAssertEqual(requestCount, 1)`。覆盖本地先就绪、原卡草稿滚动不变版、下一章、改卡、改分章、离线、中断、旧结果保留、撤权和切书删除。会话用例覆盖恢复位置与原文定位不触发。
-- [ ] 运行 `--filter OrganizationCoordinatorTests`，确认缺少调度行为。
-- [ ] 把真实章末事件接入可测试调度。保留同一材料版本的自动处理记录，发出前持久化，并在发送与回写前重查有效性。PDF 与识别在非 UI 线程进行，独立候选不参与云端输入。用户重试需显式触发。
-- [ ] 重跑同组并运行通用 iOS 测试构建。0 失败且 `TEST BUILD SUCCEEDED` 后提交 `feat: 章末按版本去重并支持中断后重试`。
+- [x] `testRevisitAndRestartIssueOnlyOneAutomaticRequest` 断言 `XCTAssertEqual(requestCount, 1)`。覆盖本地先就绪、原卡草稿滚动不变版、下一章、改卡、改分章、离线、中断、旧结果保留、撤权和切书删除。会话用例覆盖恢复位置与原文定位不触发。
+- [x] 运行 `--filter OrganizationCoordinatorTests`，确认缺少调度行为。
+- [x] 把真实章末事件接入可测试调度。保留同一材料版本的自动处理记录，发出前持久化，并在发送与回写前重查有效性。PDF 与识别在非 UI 线程进行，独立候选不参与云端输入。用户重试需显式触发。
+- [x] 重跑同组并运行通用 iOS 测试构建。0 失败且 `TEST BUILD SUCCEEDED` 后提交 `feat: 章末按版本去重并支持中断后重试`。
 
 ### Task 6 · 输出预览、采纳与阅读提示
 
