@@ -34,13 +34,13 @@ final class ChapterMapJourneyTests: CloudPDFTestCase {
         _ = try record.cards.upsert(text("OTHER-CHAPTER", in: book, page: 8), action: .mark(.blue))
         let copy = try await draw(in: book)
         record.cards.update(a) { card in
-            card.conversation.append(.assistant, text: "旧回答只对应上次选段。", quote: "Old river")
+            card.conversation.append(.assistant, text: "LOCAL_REPLY_731 旧回答只对应上次选段。", quote: "Old river")
             for n in 1...14 {
-                card.conversation.append(.reader, text: "问题 \(n)", quote: first.quote)
-                card.conversation.append(.assistant, text: "河口有潮汐 \(n)", quote: first.quote)
+                card.conversation.append(.reader, text: "LOCAL_QUESTION_731 问题 \(n)", quote: first.quote)
+                card.conversation.append(.assistant, text: "LOCAL_EXAMPLE_731 河口有潮汐 \(n)", quote: first.quote)
             }
-            card.conversation.append(.reader, text: "更正上一条回答：上游呢？", quote: first.quote)
-            card.conversation.draft = "UNSENT"
+            card.conversation.append(.reader, text: "更正上一条回答：LOCAL_CORRECTION_731 上游呢？", quote: first.quote)
+            card.conversation.draft = "LOCAL_UNSENT_731"
             card.attachments = [copy]
             card.note = "蓝色河道"
         }
@@ -74,7 +74,7 @@ final class ChapterMapJourneyTests: CloudPDFTestCase {
         let tideSummary = try XCTUnwrap(map.summaries.first { $0.original.anchors == [tide] })
         XCTAssertEqual(map[d]?.dialogue(citing: tideSummary.original).map(\.text), ["谁推动船？", "潮水推动小船。"])
         let uncollected = try await organizer.inkSuggestions(for: chapter)
-        XCTAssertEqual(uncollected.map(\.copy.recognizedText), ["未采纳"])
+        XCTAssertEqual(uncollected.map(\.copy.recognizedText), ["未采纳-LOCAL_INK_731"])
         let ai = try XCTUnwrap(map.relations.first)
         XCTAssertEqual(ai.origin, .suggested)
         XCTAssertEqual(ai.suggestion?.from.anchor, first)
@@ -182,14 +182,21 @@ final class ChapterMapJourneyTests: CloudPDFTestCase {
         } catch OrganizationStoreError.outdated {}
         XCTAssertEqual(service.inputs.count, 4)
         XCTAssertEqual(service.inputs.suffix(2).first, service.inputs.last)
+        XCTAssertEqual(service.httpBodies.count, service.inputs.count)
         for (index, input) in service.inputs.enumerated() {
             let body = String(decoding: input, as: UTF8.self)
             XCTAssertTrue(body.contains(index < 2 ? "蓝色河道" : "绿色河道"))
             XCTAssertTrue(body.contains(index < 2 ? "潮汐手写" : "修正的手写"))
-            for secret in ["旧手写的修订", "未采纳", "UNSENT", "旧回答", "问题", "OTHER-CHAPTER", "PRIVATE-KEY", "PRIVATE-LIBRARY",
+            let request = try XCTUnwrap(service.httpBodies.dropFirst(index).first)
+            // 用户材料是嵌套的 JSON 字符串。去掉转义符，避免 base64 里的斜杠绕过断言。
+            let envelope = String(decoding: request, as: UTF8.self).replacingOccurrences(of: "\\", with: "")
+            let secrets = ["LOCAL_REPLY_731", "LOCAL_QUESTION_731", "LOCAL_EXAMPLE_731", "LOCAL_CORRECTION_731",
+                           "LOCAL_UNSENT_731", "旧手写的修订", "未采纳-LOCAL_INK_731", "OTHER-CHAPTER", "PRIVATE-KEY", "PRIVATE-LIBRARY",
                            "我的修订", "RESERVED", book.id, copy.id.uuidString, copy.drawingData.base64EncodedString()]
-                + record.cards.items.map({ $0.id.uuidString }) {
+                + record.cards.items.map { $0.id.uuidString }
+            for secret in secrets {
                 XCTAssertFalse(body.contains(secret), secret)
+                XCTAssertFalse(envelope.contains(secret), "完整请求体含本机材料 \(secret)")
             }
         }
         let final = try await store.loadRecord(book.id)
@@ -241,7 +248,7 @@ final class ChapterMapJourneyTests: CloudPDFTestCase {
     }
 
     private func coordinator(_ book: Book) -> OrganizationCoordinator {
-        OrganizationCoordinator(library: library, store: store, settings: settings, recognize: { _ in "未采纳" }) {
+        OrganizationCoordinator(library: library, store: store, settings: settings, recognize: { _ in "未采纳-LOCAL_INK_731" }) {
             [weak self] in
             guard let self else { return nil }
             return .init(book: book, cards: record.cards, readOnly: false)
@@ -294,12 +301,15 @@ final class ChapterMapJourneyTests: CloudPDFTestCase {
     @MainActor
     private final class Service {
         var inputs: [Data] = []
+        var httpBodies: [Data] = []
         var offline = false
 
         func send(_ request: URLRequest) async throws -> (Data, Int) {
             typealias JSON = [String: Any]
             XCTAssertEqual(request.url?.host, "reader.invalid")
-            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? JSON)
+            let payload = try XCTUnwrap(request.httpBody)
+            httpBodies.append(payload)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? JSON)
             let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
             XCTAssertEqual(messages.compactMap { $0["role"] }, ["system", "user"])
             let content = try XCTUnwrap(messages.last?["content"])
