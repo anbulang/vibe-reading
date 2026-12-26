@@ -49,6 +49,15 @@ struct ChapterMapReview: Sendable {
         return "第 \(card.source.page.index + 1) 页\(order) · \(card.section.source.title)"
     }
 
+    func relationLabel(_ link: ChapterMapLayout.Relation) -> String {
+        func endpoint(_ id: UUID) -> String {
+            guard let card = map[id] else { return "原卡待核对" }
+            let title = card.original.customTitle ?? card.source.title
+            return "\(position(card)) · \(title.prefix(48))"
+        }
+        return "\(link.origin.mapLabel) · \(link.kind.reading) · 甲，\(endpoint(link.from)) · 乙，\(endpoint(link.to))"
+    }
+
     func relations(for id: UUID) -> [ChapterMap.Relation] {
         map.relations.filter { $0.from == id || $0.to == id }
     }

@@ -24,6 +24,8 @@ struct ChapterMap: Sendable {
         let cardIDs: [UUID]
         let retained: Bool
         let hasPersonalTitle: Bool
+        let canRemove: Bool
+        var canvasTitle: String { id.kind == .section && !hasPersonalTitle ? "我的卡片" : title }
         var isAITopic: Bool {
             if case .ai = id.kind { return true }
             return false
@@ -232,18 +234,24 @@ struct ChapterMap: Sendable {
             members[target, default: []].append(card.id)
             if let position = positions[target.section.source.id] { sections[position].cardCount += 1 }
         }
+        // 删卡后撤销仍会用到历史归属。只有已显式移走全部成员的个人主题可移除。
+        let assigned = Set(edits.assignments.values)
         groups = order.compactMap { id in
             let adjustment = edits.groups[id]
             guard let title = adjustment?.title ?? titles[id] else { return nil }
             if members[id] == nil && adjustment == nil { return nil }
             let personal: Bool
+            var removable = false
             switch id.kind {
-            case .theme: personal = true
+            case .theme:
+                personal = true
+                removable = canEdit && members[id] == nil && !assigned.contains(id)
             case .section: personal = adjustment?.title != nil
             case .ai: personal = adjustment?.renamed == true
             }
             return Group(id: id, title: title, expanded: adjustment?.expanded ?? true,
-                         cardIDs: members[id] ?? [], retained: retained.contains(id), hasPersonalTitle: personal)
+                         cardIDs: members[id] ?? [], retained: retained.contains(id),
+                         hasPersonalTitle: personal, canRemove: removable)
         }
     }
 }

@@ -7,6 +7,7 @@ enum ChapterMapChange: Sendable {
     case assign(UUID, to: ChapterMap.GroupID?)
     case restoreGrouping(UUID)
     case createTheme(ChapterMap.SectionKey, title: String, card: UUID)
+    case removeTheme(ChapterMap.GroupID)
     case title(ChapterMap.Node, String)
     case expanded(ChapterMap.Node, Bool)
     case connect(OrganizationRelation.Kind, from: UUID, to: UUID)
@@ -106,6 +107,12 @@ private extension ChapterMapEdits {
             let id = GroupID(section: key, kind: .theme(UUID()))
             groups[id] = .init(title: try checked(title))
             assignments[card] = id
+        case .removeTheme(let id):
+            guard map.groups.contains(where: { $0.id == id && $0.canRemove }),
+                  !shown.assignments.values.contains(id), groups[id] == shown.groups[id],
+                  offsets[.group(id)] == shown.offsets[.group(id)] else { throw conflict }
+            groups[id] = nil
+            offsets[.group(id)] = nil
         case .title(.group(let id), let title):
             // 首次移动或折叠会自动保留当时的 AI 标题，不能因此阻止同一页上的改名。
             let original = map.summaries.first(where: { $0.id == id })?.original.title

@@ -37,6 +37,13 @@ struct ChapterMapDraft: Identifiable {
         text = initial
     }
 
+    var hidesCardByClearingTitle: Bool {
+        guard case .title(.card(let id)) = target, let card = review.map[id],
+              !initial.libraryNameKey.isEmpty, text.libraryNameKey.isEmpty else { return false }
+        return !ChapterMaterials.hasContentBesidesTitle(card.original, attachments: card.entry.attachmentIDs,
+                                                       messages: card.entry.messages)
+    }
+
     func change(in display: OrganizationOutputState) -> ChapterMapChange? {
         let map = review.map
         guard display.canPersist(generation), display.snapshot?.editable == true, map.canEdit else { return nil }

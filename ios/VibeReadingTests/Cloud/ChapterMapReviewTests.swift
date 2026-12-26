@@ -468,3 +468,57 @@ extension ChapterMapReviewTests {
         XCTAssertEqual(display.inkCorrection(for: scanned[1]), "")
     }
 }
+
+extension ChapterMapReviewTests {
+    func testAccessibleRelationDescriptionDisambiguatesIdenticalTitlesAndReadsDirection() async throws {
+        let snapshot = try await sample()
+        let graph = snapshot.chapterMap(supplements: true)
+        let cards = graph.cards
+        try await edit(.connect(.support, from: cards[1].id, to: cards[0].id), snapshot)
+        let latest = try await reload(snapshot)
+        let review = ChapterMapReview(latest.chapterMap(supplements: true))
+        let link = try XCTUnwrap(ChapterMapLayout(map: review.map).relations.first { $0.kind == .support })
+        let label = review.relationLabel(link)
+        XCTAssertTrue(label.contains("我的关系"))
+        XCTAssertTrue(label.contains("甲支持乙"))
+        let from = try XCTUnwrap(label.range(of: "本页第 2 处"))
+        let to = try XCTUnwrap(label.range(of: "本页第 1 处"))
+        XCTAssertLessThan(from.lowerBound, to.lowerBound)
+        XCTAssertEqual(label.components(separatedBy: "同一个标题").count, 3)
+    }
+
+    func testClearingOnlyTitleWarnsBeforeHidingCardAndRelationButDoesNotExposeDraft() async throws {
+        let snapshot = try await sample()
+        var cards = snapshot.cards
+        let id = cards.items[1].id
+        let other = cards.items[2].id
+        cards.removeHighlight(id)
+        cards.update(id) { $0.conversation.draft = "只留在原卡" }
+        let outline = try ChapterOutline.read(book: snapshot.review.book, chapter: XCTUnwrap(snapshot.review.chapter))
+        func project() -> ChapterMap {
+            let materials = ChapterMaterials.make(outline: outline, cards: cards)
+            return ChapterMap(review: snapshot.review, sections: materials.sections, cards: cards,
+                              edits: .init(relations: [.manual(.support, from: id, to: other)]),
+                              supplements: true, current: false)
+        }
+        let graph = project()
+        XCTAssertTrue(graph.relations.contains { $0.from == id })
+        XCTAssertNil(graph[id]?.original.chat)
+        var draft = ChapterMapDraft(.title(.card(id)), map: graph, generation: UUID())
+        XCTAssertFalse(draft.hidesCardByClearingTitle)
+        draft.text = "  "
+        XCTAssertTrue(draft.hidesCardByClearingTitle)
+        cards.update(id) { $0.customTitle = nil }
+        let hidden = project()
+        XCTAssertNil(hidden[id])
+        XCTAssertFalse(hidden.relations.contains { $0.from == id })
+        XCTAssertEqual(cards[id]?.conversation.draft, "只留在原卡")
+        cards.update(id) {
+            $0.customTitle = "恢复的标题"
+            $0.note = "有可收录的备注"
+        }
+        var annotated = ChapterMapDraft(.title(.card(id)), map: project(), generation: UUID())
+        annotated.text = ""
+        XCTAssertFalse(annotated.hidesCardByClearingTitle)
+    }
+}

@@ -114,6 +114,10 @@ struct ChapterMapInspector: View {
                 Text("所在小节 · \(id.section.source.title)").foregroundStyle(.secondary)
                 if group.retained { Text("保留的 AI 主题，当前分组由你管理。").font(.callout) }
                 tools(node, expanded: group.expanded)
+                if editable && group.canRemove {
+                    Button("移除空主题", role: .destructive) { controls.commit(.removeTheme(id)) }
+                        .frame(minHeight: 44).accessibilityIdentifier("map.removeTheme")
+                }
                 if let summary = review.summaries.first(where: { $0.id == id }) { summaryButton(summary) }
                 Text("\(group.cardIDs.count) 张原卡").font(.headline)
                 ForEach(group.cardIDs, id: \.self) { endpoint($0) }
@@ -155,7 +159,7 @@ struct ChapterMapInspector: View {
                 }
             }
             if let expanded {
-                Button(expanded ? "折叠分支" : "展开分支", systemImage: expanded ? "minus.circle" : "plus.circle") {
+                Button(expanded ? "在脑图中折叠" : "在脑图中展开", systemImage: expanded ? "minus.circle" : "plus.circle") {
                     controls.toggle(node, !expanded)
                 }
             }

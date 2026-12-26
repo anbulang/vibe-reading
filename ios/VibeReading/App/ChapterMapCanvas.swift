@@ -3,13 +3,14 @@ import UIKit
 
 struct ChapterMapCanvas: View {
     let scene: ChapterMapScene
+    let review: ChapterMapReview
     @Binding var input: ChapterMapInteraction
     let perform: (ChapterMapIntent) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { proxy in
-                ChapterMapNodes(scene: scene, layout: input.preview ?? scene.layout, viewport: input.viewport,
+                ChapterMapNodes(scene: scene, review: review, layout: input.preview ?? scene.layout, viewport: input.viewport,
                                 dragging: input.preview != nil, perform: perform)
                     .background(Color(uiColor: .systemGroupedBackground))
                     .overlay {

@@ -735,3 +735,42 @@ extension ChapterMapStoreTests {
         XCTAssertEqual(try map(restored).offsets[.card(card)], offset)
     }
 }
+
+extension ChapterMapStoreTests {
+    func testEmptyPersonalThemeRemovalProtectsUndoAndRejectsStaleOrAutomaticTargets() async throws {
+        let base = try await sample()
+        let graph = try map(base)
+        let card = try XCTUnwrap(graph.cards.first)
+        let key = card.section
+        try await reject(.removeTheme(card.groupID), base)
+        try await reject(.removeTheme(graph.sections[0].defaultGroup), base)
+        try await edit(.createTheme(key, title: "临时归组", card: card.id), base)
+        let assigned = try await reload(base)
+        let theme = try XCTUnwrap(assigned.mapEdits.assignments[card.id])
+        try await reject(.removeTheme(theme), assigned)
+        let original = cards
+        cards.remove(card.id)
+        try await saveCards(base.book)
+        let empty = try XCTUnwrap(map(assigned).groups.first { $0.id == theme })
+        XCTAssertTrue(empty.cardIDs.isEmpty)
+        XCTAssertFalse(empty.canRemove)
+        try await reject(.removeTheme(theme), assigned)
+        cards = original
+        try await saveCards(base.book)
+        let undone = try await reload(assigned)
+        XCTAssertEqual(try map(undone)[card.id]?.groupID, theme)
+        try await edit(.restoreGrouping(card.id), undone)
+        let restored = try await reload(undone)
+        let removable = try XCTUnwrap(map(restored).groups.first { $0.id == theme })
+        XCTAssertTrue(removable.canRemove)
+        try await edit(.offset(.group(theme), .init(width: 5, height: 9)), restored)
+        try await reject(.removeTheme(theme), restored)
+        let moved = try await reload(restored)
+        try await edit(.removeTheme(theme), moved)
+        let final = try await reload(moved, in: BookLibrary(root: root))
+        XCTAssertNil(final.mapEdits.groups[theme])
+        XCTAssertNil(final.mapEdits.offsets[.group(theme)])
+        XCTAssertFalse(try map(final).groups.contains { $0.id == theme })
+        XCTAssertEqual(try map(final).cards.map(\.id), graph.cards.map(\.id))
+    }
+}

@@ -42,7 +42,7 @@ struct ChapterMapWorkspace<Outline: View>: View {
                 } else if showingOutline {
                     outline(review, controls).disabled(prepared.request != request)
                 } else if let scene = prepared.scene {
-                    ChapterMapCanvas(scene: scene, input: $input) { perform($0, in: scene.map) }
+                    ChapterMapCanvas(scene: scene, review: review, input: $input) { perform($0, in: scene.map) }
                         .id(request)
                 }
             } else {
@@ -166,7 +166,7 @@ struct ChapterMapWorkspace<Outline: View>: View {
             do {
                 try await save(change)
                 switch change {
-                case .remove, .decide(_, .rejected): _ = path.popLast()
+                case .remove, .removeTheme, .decide(_, .rejected): _ = path.popLast()
                 default: break
                 }
             }

@@ -90,7 +90,13 @@ struct ChapterMapEditor: View {
             Section {
                 if case .card = node {
                     CardTitleField(title: $draft.text)
-                    Text("留空可移除我的标题，原文和备注保留。").font(.footnote)
+                    if draft.hidesCardByClearingTitle {
+                        Label("清空后，这张卡可能只在阅读页的原卡列表可见。脑图会隐藏这张卡和相连的关系。",
+                              systemImage: "exclamationmark.circle")
+                            .font(.footnote).foregroundStyle(.orange)
+                    } else {
+                        Text("留空可移除我的标题，原文和备注保留。").font(.footnote)
+                    }
                 } else {
                     TextField("标题", text: $draft.text, axis: .vertical)
                     if case .section = node {

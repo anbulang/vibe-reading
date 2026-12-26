@@ -49,6 +49,35 @@ struct ChapterMapScene: Sendable {
         expanded = states
     }
 
+    enum Direction: String, CaseIterable {
+        case left = "向左微调", right = "向右微调", up = "向上微调", down = "向下微调"
+    }
+
+    func nudge(_ node: ChapterMap.Node, _ direction: Direction) -> ChapterMapIntent? {
+        guard map.canEdit, layout.frames[node] != nil else { return nil }
+        var offset = map.offsets[node] ?? .zero
+        switch direction {
+        case .left: offset.width -= 16
+        case .right: offset.width += 16
+        case .up: offset.height -= 16
+        case .down: offset.height += 16
+        }
+        return ChapterMapEdits.validOffset(offset) ? .move(node, offset) : nil
+    }
+
+    func disclosureLabel(_ node: ChapterMap.Node) -> String {
+        guard let open = expanded[node] else { return "" }
+        let action = open ? "在脑图中折叠" : "在脑图中展开"
+        switch node {
+        case .section(let key):
+            return "\(action) · \(sections[key]?.title ?? key.source.title) · \(Chapter(title: "", pages: key.source.pages).pageLabel)"
+        case .group(let id):
+            let section = sections[id.section]?.title ?? id.section.source.title
+            return "\(action) · \(section) · \(groups[id]?.canvasTitle ?? "")"
+        case .card: return ""
+        }
+    }
+
     func hit(_ point: CGPoint) -> ChapterMapIntent? {
         if let link = layout.relations.last(where: { $0.label.contains(point) }) {
             return .select(.relation(link.id))

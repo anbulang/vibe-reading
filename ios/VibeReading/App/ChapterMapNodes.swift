@@ -3,6 +3,7 @@ import SwiftUI
 /// 连线按画布坐标绘制，节点保留独立的文字和辅助功能动作。
 struct ChapterMapNodes: View {
     let scene: ChapterMapScene
+    let review: ChapterMapReview
     let layout: ChapterMapLayout
     let viewport: ChapterMapViewport
     let dragging: Bool
@@ -60,12 +61,12 @@ struct ChapterMapNodes: View {
                                 Text(link.origin.mapLabel).font(.system(size: 12, weight: .medium))
                             }
                         }
-                        .accessibilityLabel("\(link.name) · \(link.origin.mapLabel)")
                         .foregroundStyle(link.origin.labelInk(scheme))
                         .frame(width: link.label.width, height: link.label.height)
                         .background(paper, in: .rect(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(link.origin.tone.opacity(0.65)))
                         .mapAction("map.relation") { perform(.select(.relation(link.id))) }
+                        .accessibilityLabel(review.relationLabel(link))
                         .projected(link.label, through: viewport)
                     }
                 }
@@ -83,7 +84,7 @@ struct ChapterMapNodes: View {
                     disclosure(node)
                     if level.structureOnly {
                         compactHeader(section.title, count: level.counts(section, in: scene), section: true)
-                            .mapAction("map.section") { perform(.select(.node(node))) }
+                            .nodeAction("map.section", node, in: scene, perform: perform)
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(section.title).font(.system(size: 19, weight: .bold)).lineLimit(1)
@@ -98,7 +99,7 @@ struct ChapterMapNodes: View {
                             }.font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .mapAction("map.section") { perform(.select(.node(node))) }
+                        .nodeAction("map.section", node, in: scene, perform: perform)
                     }
                 }
                 .padding(.trailing, 8)
@@ -108,13 +109,12 @@ struct ChapterMapNodes: View {
         case .group(let id):
             if let group = scene.groups[id] {
                 let summary = scene.summaries[id].flatMap { $0.text != nil ? $0 : nil }
-                let defaultTitle = id.kind == .section && !group.hasPersonalTitle
-                let title = defaultTitle ? "我的卡片" : group.title
+                let title = group.canvasTitle
                 HStack(spacing: 0) {
                     disclosure(node)
                     if level.structureOnly {
                         compactHeader((group.isAITopic ? "AI · " : "") + title, count: "\(group.cardIDs.count) 张", section: false)
-                            .mapAction("map.group") { perform(.select(.node(node))) }
+                            .nodeAction("map.group", node, in: scene, perform: perform)
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
@@ -139,7 +139,7 @@ struct ChapterMapNodes: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .mapAction("map.group") { perform(.select(.node(node))) }
+                        .nodeAction("map.group", node, in: scene, perform: perform)
                     }
                 }
                 .padding(.trailing, 12)
@@ -149,7 +149,7 @@ struct ChapterMapNodes: View {
         case .card(let id):
             if let card = scene.map[id] {
                 MapCardFace(card: card, paper: paper, level: level)
-                    .mapAction("map.card") { perform(.select(.node(node))) }
+                    .nodeAction("map.card", node, in: scene, perform: perform)
             }
         }
     }
@@ -170,8 +170,8 @@ struct ChapterMapNodes: View {
             Image(systemName: open ? "minus.circle" : "plus.circle")
                 .font(.system(size: 23)).foregroundStyle(.secondary)
                 .frame(width: 48, height: 48)
-                .accessibilityLabel(open ? "折叠" : "展开")
                 .mapAction(open ? "map.collapse" : "map.expand") { perform(.toggle(node, !open)) }
+                .accessibilityLabel(scene.disclosureLabel(node))
         } else {
             Spacer().frame(width: 12)
         }
@@ -240,6 +240,18 @@ private extension View {
     func projected(_ rect: CGRect, through viewport: ChapterMapViewport) -> some View {
         scaleEffect(viewport.scale)
             .position(viewport.screenPoint(CGPoint(x: rect.midX, y: rect.midY)))
+    }
+
+    func nodeAction(_ id: String, _ node: ChapterMap.Node, in scene: ChapterMapScene,
+                    perform: @escaping (ChapterMapIntent) -> Void) -> some View {
+        mapAction(id) { perform(.select(.node(node))) }
+            .accessibilityActions {
+                ForEach(ChapterMapScene.Direction.allCases, id: \.self) { direction in
+                    if let intent = scene.nudge(node, direction) {
+                        Button(direction.rawValue) { perform(intent) }
+                    }
+                }
+            }
     }
 
     func mapAction(_ id: String, action: @escaping () -> Void) -> some View {

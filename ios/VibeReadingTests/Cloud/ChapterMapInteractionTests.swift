@@ -313,3 +313,24 @@ extension ChapterMapInteractionTests {
         XCTAssertFalse(display.mapAwaitingRead)
     }
 }
+
+extension ChapterMapInteractionTests {
+    func testAccessibleNudgesHonorSavedOffsetVisibleTargetsAndReadOnlyMode() throws {
+        let scene = try sample()
+        let node = ChapterMap.Node.card(scene.map.cards[0].id)
+        let group = ChapterMap.Node.group(scene.map.cards[0].groupID)
+        let section = ChapterMap.Node.section(scene.map.sections[0].key)
+        XCTAssertEqual(scene.nudge(node, .left), .move(node, .init(width: 4, height: 10)))
+        XCTAssertEqual(scene.nudge(node, .right), .move(node, .init(width: 36, height: 10)))
+        XCTAssertEqual(scene.nudge(group, .up), .move(group, .init(width: 0, height: -16)))
+        XCTAssertEqual(scene.nudge(section, .down), .move(section, .init(width: 0, height: 16)))
+        let preview = try sample(writable: false)
+        let folded = ChapterMapScene(map: preview.map, temporary: [.section(preview.map.sections[0].key): false])
+        XCTAssertNil(folded.nudge(.card(preview.map.cards[0].id), .right))
+        XCTAssertNil(preview.nudge(.section(preview.map.sections[0].key), .right))
+        XCTAssertNil(scene.nudge(.card(UUID()), .down))
+        XCTAssertTrue(scene.disclosureLabel(section).contains("2.1 First"))
+        XCTAssertTrue(scene.disclosureLabel(group).contains("2.1 First"))
+        XCTAssertTrue(scene.disclosureLabel(group).contains("我的卡片"))
+    }
+}
