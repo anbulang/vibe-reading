@@ -1,14 +1,14 @@
 # 项目状态
 
-最后更新：2026-12-26 22:00（Asia/Shanghai）
+最后更新：2026-12-26 22:20（Asia/Shanghai）
 更新者：Codex
-交接基线：[`debcb3e`](https://github.com/anbulang/vibe-reading/commit/debcb3e8462c9b7892ec092601a220d760e5aa3a)（每次接手时重新核对当前分支）
+交接基线：[`a0438c5`](https://github.com/anbulang/vibe-reading/commit/a0438c5667d11d10804df5054c3ac2928cff3457)（每次接手时重新核对当前分支）
 
 ## 当前目标与阶段
 
 **测试约定（2026-12-17）**　按用户要求，后续测试只用已配对的 iPad 真机，不创建、启动或使用模拟器。真机不可用时记录未验证项，可继续做静态检查。下文的模拟器结果仅为历史记录。
 
-**验证范围**　#12 沿用 #11 的隔离验证范围，不占用 iPad。仅在 Mac 用自制样本与临时目录运行独立 Swift 测试，编译通用 iPad 包。不开模拟器，不安装或启动应用，不访问个人书库、个人密钥及付费服务。真机与真实服务另行验收。
+**验证范围**　#13 沿用 #11、#12 的隔离验证范围，不占用 iPad。仅在 Mac 用自制样本与临时目录运行独立 Swift 测试，编译通用 iPad 包。不开模拟器，不安装或启动应用，不访问个人书库、个人密钥及付费服务。真机与真实服务另行验收。
 
 **目标：先做 iPad App，优先验证手写笔体验，再完成阅读完整章节到主动输出的最小闭环。**
 
@@ -18,9 +18,13 @@
 
 [#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) 由 iPad 在选段所在章检索，读者授权后将书目信息、选段及相关段落发给 DeepSeek。原 PDF 保留在本机。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)、[使用说明](README.md#在原卡问书)及[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 
-**当前工作 [#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** 独立分支 `codex/12-chapter-organization` 已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。[PR #22](https://github.com/anbulang/vibe-reading/pull/22) 记录合并审查、验证和最终提交。二维卡片脑图和讲解工作区分别见 #13 和 #14。
+**当前工作 [#13 二维卡片脑图](https://github.com/anbulang/vibe-reading/issues/13)。** 从合入 #12 的主线建立独立分支 `codex/13-chapter-mind-map`。根据现行规格拆分任务，逐项实施和审查。见[验收记录](docs/research/2026-12-26-chapter-mind-map.md)。
+
+**[#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** [PR #22](https://github.com/anbulang/vibe-reading/pull/22) 已合入主线。已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。真机与真实服务待验收。
 
 ## 已完成
+
+- 2026-12-26 22:20　#13 已核对 [5 项验收要求](https://github.com/anbulang/vibe-reading/issues/13)、产品与视觉基线、原卡和章末整理。分支起点为 `a0438c5`。独立 Mac 基线两种配置各 432 项通过。
 
 - 2026-12-26 22:00　#12 已推送并创建 [PR #22](https://github.com/anbulang/vibe-reading/pull/22)。[合并前复验](docs/research/2026-12-26-chapter-organization.md#pr-合并前复验)覆盖忽略后邻近补写、同一原文的草稿保留与章末自动分析手写。原书笔迹、未采纳文字和草稿保留在本机。
 
@@ -259,6 +263,8 @@
 
 ## 下一步
 
+**#13 二维卡片脑图。** 明确离线连线操作，沿用 #12 的原卡、章节、来源和授权，分任务交给不同代理实施并逐项复核。讲解、写字板和录制由 #14 跟踪。
+
 **#12 章末整理。** [#12](https://github.com/anbulang/vibe-reading/issues/12) 继续跟踪设备和服务验收。真机安排恢复后，用独立验证版和[自制样书](output/pdf/等雨书店.pdf)核对实际滚动、分屏、回到原文及原卡、实笔和识别准确率。按[六项验收对照](docs/research/2026-12-26-chapter-organization.md#六项验收对照)另行验证真实服务，之后再更新 GitHub 验收状态。
 
 **书库与设置。** 用户已暂缓真机界面回归。复测时在同一隔离版交替使用手动样书和自动化样书，各自检查续读目标。待恢复后用独立验证版和自制样书，先走查系统「文件」两种模式、取消后切换模式、最窄分屏叠加辅助字号、键盘查找、多选跨筛选、取消批量操作后重试和导入后返回。再从空库、阅读页、对话和首次确认进入设置，核对返回时的接收方、草稿和页码。保持个人书库与真实服务隔离。
@@ -402,6 +408,8 @@
 **后置：** 摄像头录像、完整复杂脑图编辑器、扫描件 OCR、多端同步、间隔重复等，不在首次手写技术验证中一并展开。
 
 ## 验证与限制
+
+- 2026-12-26 22:20　#13 [起点](docs/research/2026-12-26-chapter-mind-map.md#起点)的 Mac Debug 和 Release 各通过 432/432，测试名称一致。未占用 iPad，实际手势与真实服务未验证。
 
 - 2026-12-26 22:00　#12 从 `93f5da1` 导出干净副本，Mac Debug 和 Release 各 432/432 项通过，两套用例一致。通用 iPad 无签名 Debug 测试包与 Release 应用构建通过。编译 710 个单元及集成测试方法、84 个界面测试方法，均未在 iOS 执行。未使用 iPad、模拟器、个人书库或实际服务。
 
