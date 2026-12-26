@@ -642,3 +642,90 @@ extension OrganizationCloudTests {
         }
     }
 }
+
+extension OrganizationCloudTests {
+    func testPassageUsesShortestCompleteSentenceAtExactWrappedPDFRange() async throws {
+        let quotes = ["雨停了。", "纸条上写着：「请在\n九月初三的清晨\n送回这本书。」"]
+        let settings = try configured { request in
+            let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            let messages = try XCTUnwrap(payload?["messages"] as? [[String: String]])
+            let user = try XCTUnwrap(messages.last?["content"])
+            let input = try JSONSerialization.jsonObject(with: Data(user.utf8)) as? [String: Any]
+            let sources = try XCTUnwrap(input?["sources"] as? [[String: Any]])
+            XCTAssertEqual(sources.compactMap { $0["text"] as? String }, quotes)
+            return try Self.response(#"""
+            {"items":[{"kind":"supplement","title":"天气","summary":"雨停了。","sources":[1]},
+                      {"kind":"supplement","title":"日期","summary":"核对纸条的日期。","sources":[2]}]}
+            """#)
+        }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: [
+            "2.1 风雨\n雨停了。有人从门缝里\n塞进纸条。\n2.2 纸条\n纸条上写着：「请在\n九月初三的清晨\n送回这本书。」后面还写着\n另一个日期。\n这一行只在本机。"
+        ], lineStep: 17)
+        let expected = try quotes.map { try text($0, in: book) }
+        let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
+        for _ in 0..<2 {
+            let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+            let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+            let anchors = result.items.flatMap(\.anchors)
+            XCTAssertEqual(anchors.map(\.quote), quotes)
+            XCTAssertEqual(anchors.map(\.ranges), expected.map(\.ranges))
+            XCTAssertEqual(anchors.map(\.rects.count), [1, 3])
+            XCTAssertTrue(anchors.allSatisfy(outline.matches))
+        }
+    }
+
+    func testPassageContinuationRequiresUninterruptedUnmarkedRows() throws {
+        let settings = try configured()
+        for barrier in ["", "画线处", "path=/Users/test/SECRET.pdf", "实验手册", "Page 12", "重复页眉"] {
+            let middle = barrier.isEmpty ? "" : barrier + "\n"
+            let book = try makeBook(lines: [
+                "2.1 前言\n目录上的全名是《桥边的\n" + middle + "小书店》。多余内容。\n2.2 结语\n重复页眉\n正文。\n重复页眉\n保留行。"
+            ], lineStep: 17)
+            var cards = ChapterCards()
+            if barrier == "画线处" {
+                _ = try cards.upsert(text("画线处", in: book), action: .mark(.green))
+            }
+            let evidence = try XCTUnwrap(prepare(book, cards, settings))
+            let passage = evidence.input.sources.first { $0.kind == "passage" && $0.section == 1 }
+            let expected = barrier.isEmpty ? "目录上的全名是《桥边的\n小书店》。" : "目录上的全名是《桥边的"
+            XCTAssertEqual(passage?.text, expected, barrier)
+        }
+    }
+
+    func testPassageNeverJoinsOtherPagesSectionsReservedBodyOrDistantRows() throws {
+        let settings = try configured()
+        let prefix = "2.1 前言\n这一行"
+        for (lines, step, expected) in [
+            ([prefix + "\n紧邻下一行。\n2.2 结语\n保留行。"], 17, "这一行\n紧邻下一行。"),
+            ([prefix + "\n独立段落。\n2.2 结语\n保留行。"], 40, "这一行"),
+            ([prefix + "\n2.2 结语\n另一节。\n保留行。"], 17, "这一行"),
+            ([prefix, "另一页。\n2.2 结语\n保留行。"], 17, "这一行"),
+            (["第一节 前言\n这一行\n保留行。"], 17, "这一行")
+        ] {
+            let book = try makeBook(lines: lines, lineStep: step)
+            let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+            XCTAssertEqual(evidence.input.sources.first?.text, expected, "\(lines), \(step)")
+        }
+    }
+
+    func testPassageEndingInsideBudgetDoesNotDependOnNextSentenceLength() throws {
+        let settings = try configured()
+        let rows = (1...12).map { "第\($0)段" + String(repeating: "字", count: 34) }
+        let sentence = (rows + ["到此结束。"]).joined(separator: "\n")
+        let page = "第一节 长句\n" + sentence + String(repeating: "余", count: 24) + "\n保留行。"
+        let book = try makeBook(lines: [page], lineStep: 17)
+        let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+        XCTAssertEqual(evidence.input.sources.first?.text.utf16.count, 464)
+        XCTAssertEqual(evidence.references.first?.anchor?.ranges, try text(sentence, in: book).ranges)
+    }
+
+    func testPassageCannotExpandPastBudgetToCompleteAnOversizedSentence() throws {
+        let settings = try configured()
+        let rows = (1...15).map { "第\($0)段" + String(repeating: "字", count: 34) }
+        let page = (["第一节 长句"] + rows + ["句尾。", "保留行。"]).joined(separator: "\n")
+        let book = try makeBook(lines: [page], lineStep: 17)
+        let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+        XCTAssertEqual(evidence.input.sources.map(\.text), [rows[0]])
+    }
+}
