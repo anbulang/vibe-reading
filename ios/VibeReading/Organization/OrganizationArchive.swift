@@ -1,0 +1,195 @@
+import Foundation
+
+/// 只保存已核对的建议及其出处。原话、原卡和手写副本由阅读存档持有。
+struct OrganizationItem: Codable, Equatable, Sendable, Identifiable {
+    enum Kind: String, Codable { case summary, supplement }
+    var id = UUID()
+    let kind: Kind
+    let sectionID: String
+    let title: String
+    let summary: String
+    var cardIDs: [UUID] = []
+    var messageIDs: [UUID] = []
+    var anchors: [TextAnchor] = []
+    var needsReview = false
+}
+
+struct OrganizationArchive: Sendable, Equatable {
+    struct Attempt: Codable, Equatable, Sendable {
+        let bookID: String
+        let pages: Range<Int>
+        let chapterRevision: UUID?
+        let version: String
+        let requestID: UUID
+        let session: UUID
+    }
+
+    struct Edition: Codable, Equatable, Sendable {
+        let materials: ChapterMaterials
+        let version: String
+        let chapterRevision: UUID?
+        var items: [OrganizationItem] = []
+        var partial = false
+        var enhanced = false
+
+        func matches(_ other: Edition) -> Bool {
+            version == other.version && chapterRevision == other.chapterRevision && materials == other.materials
+        }
+    }
+
+    enum Status: Codable, Equatable, Sendable {
+        case local, running(Attempt), ready, retry
+    }
+
+    struct Record: Codable, Equatable, Sendable {
+        var latest: Edition
+        var previous: Edition?
+        var status: Status = .local
+        var processed: Set<String> = []
+
+        mutating func select(_ local: Edition) {
+            guard !latest.matches(local) else { return }
+            // 回到已成功的版本可直接复用。连续失败的本地版不能挤掉上次成功的整理。
+            if let saved = previous, saved.enhanced, saved.matches(local) {
+                previous = latest
+                latest = saved
+                status = .ready
+            } else {
+                if latest.enhanced || previous?.enhanced != true { previous = latest }
+                latest = local
+                status = .local
+            }
+        }
+    }
+
+    struct Adjustment: Codable, Equatable, Sendable {
+        var title: String?
+        var expanded: Bool?
+    }
+
+    struct Contents: Codable, Equatable, Sendable {
+        let bookID: String
+        var records: [Record] = []
+        // 老存档没有可靠的开始顺序，缺失时阅读页沿用当前章。
+        var recentPages: Range<Int>?
+        var ignoredInkIDs: Set<String> = []
+        var adjustments: [String: Adjustment] = [:]
+    }
+
+    struct Origin: Equatable, Sendable {
+        let entryID: UUID?
+        let chapterLoadFailed: Bool
+        let chapterRevision: UUID?
+        let source: LibrarySourceVersion
+        let revision: UUID?
+        let session: UUID
+    }
+
+    let origin: Origin
+    private(set) var contents: Contents
+    var isReadOnly: Bool { origin.chapterLoadFailed }
+    var records: [Record] { contents.records }
+    var ignoredInkIDs: Set<String> {
+        get { contents.ignoredInkIDs }
+        set { contents.ignoredInkIDs = newValue }
+    }
+
+    init(origin: Origin, contents: Contents) {
+        self.origin = origin
+        self.contents = contents
+        for i in contents.records.indices {
+            if case let .running(task) = contents.records[i].status,
+               origin.chapterLoadFailed || task.session != origin.session || task.chapterRevision != origin.chapterRevision {
+                self.contents.records[i].status = .retry
+            }
+        }
+    }
+
+    // 书库会话和乐观锁只用于提交，比对可见结果时不包含这些临时信息。
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.contents == rhs.contents }
+
+    func record(for pages: Range<Int>) -> Record? {
+        records.first { $0.latest.materials.pages == pages }
+    }
+
+    /// 先提交本地版和已处理标记，保存成功后才能发送。版本由调用方据材料及相关设置计算。
+    /// 未授权时也记为已处理，避免开权限或重启后自动补发。手动重试永远产生新请求。
+    mutating func begin(_ materials: ChapterMaterials, version: String, for book: Book,
+                        automatic: Bool, send: Bool, makeRecent: Bool = true) -> Attempt? {
+        guard !isReadOnly, materials.bookID == contents.bookID, book.id == contents.bookID, !version.isEmpty,
+              book.chapterRevision == origin.chapterRevision,
+              let chapter = book.chapter(containing: materials.pages.lowerBound),
+              chapter.pages == materials.pages, chapter.title == materials.chapter else { return nil }
+        let local = Edition(materials: materials, version: version, chapterRevision: book.chapterRevision)
+        let index = records.firstIndex { $0.latest.materials.pages == materials.pages }
+        let existing = index.map { records[$0] }
+        var record = existing ?? Record(latest: local)
+        record.select(local)
+        let first = record.processed.insert(version).inserted
+        var request: Attempt?
+        if send, materials.chapterVerified, !chapter.needsReview, !book.chapterLoadFailed, !automatic || first {
+            let task = Attempt(bookID: book.id, pages: materials.pages, chapterRevision: book.chapterRevision,
+                               version: version, requestID: UUID(), session: origin.session)
+            record.status = .running(task)
+            request = task
+        }
+        if makeRecent && (!automatic || existing != record) { contents.recentPages = materials.pages }
+        if let index { contents.records[index] = record }
+        else { contents.records.append(record) }
+        return request
+    }
+
+    mutating func finish(_ task: Attempt, items: [OrganizationItem], partial: Bool = false) -> Bool {
+        guard let index = records.firstIndex(where: { $0.status == .running(task) }) else { return false }
+        var record = records[index]
+        guard items.allSatisfy({ $0.references(record.latest.materials) }) else { return false }
+        // 首次增强同一版本时不挤走早先版本。手动重整成功后可回看旧的增强结果。
+        if record.latest.enhanced { record.previous = record.latest }
+        record.latest.items = items
+        record.latest.partial = partial
+        record.latest.enhanced = true
+        record.status = .ready
+        contents.records[index] = record
+        return true
+    }
+
+    mutating func fail(_ task: Attempt) -> Bool {
+        guard let index = records.firstIndex(where: { $0.status == .running(task) }) else { return false }
+        contents.records[index].status = .retry
+        return true
+    }
+
+    mutating func adjust(_ value: Adjustment, section: ChapterMaterials.Section, in materials: ChapterMaterials) {
+        guard materials.bookID == contents.bookID, materials.sections.contains(section) else { return }
+        contents.adjustments[section.adjustmentKey(in: materials)] = value
+    }
+
+    func adjustment(for section: ChapterMaterials.Section, in materials: ChapterMaterials) -> Adjustment? {
+        guard materials.bookID == contents.bookID else { return nil }
+        return contents.adjustments[section.adjustmentKey(in: materials)]
+    }
+}
+
+private extension ChapterMaterials.Section {
+    func adjustmentKey(in materials: ChapterMaterials) -> String {
+        // 同书内已核实的标题锚点不受章界影响。其余调整只在原范围回看，不按同名标题迁移。
+        if materials.chapterVerified, !source.needsReview, let heading = source.heading,
+           !heading.needsReview, heading.page.bookID == materials.bookID, source.contains(heading) {
+            return "\(id)-\(heading.quote)"
+        }
+        return "\(materials.pages.lowerBound)-\(materials.pages.upperBound)-\(id)"
+    }
+}
+
+extension OrganizationItem {
+    // 云端解析负责对照请求核对原文。此处再核对轻量索引，防止挂到另一章、另一节或另一张卡。
+    func references(_ materials: ChapterMaterials) -> Bool {
+        guard let section = materials.sections.first(where: { $0.id == sectionID }),
+              !anchors.isEmpty || (kind == .summary && (!cardIDs.isEmpty || !messageIDs.isEmpty)),
+              anchors.allSatisfy({ $0.page.bookID == materials.bookID && materials.pages.contains($0.page.index)
+                  && !$0.needsReview && section.source.contains($0) }) else { return false }
+        let cards = section.cards.filter { cardIDs.isEmpty || cardIDs.contains($0.id) }
+        let messages = Set(cards.flatMap(\.messages).map(\.id))
+        return Set(cardIDs).isSubset(of: cards.map(\.id)) && Set(messageIDs).isSubset(of: messages)
+    }
+}

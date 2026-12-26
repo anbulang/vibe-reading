@@ -53,10 +53,12 @@ struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
     var source: CardSource
     var customTitle: String?
     var note: String?
+    // 收录的 AI 内容和被引用的原文一同保留。用户改标题、备注或选段不会把它变成读者原话。
+    var acceptedSupplement: OrganizationItem?
     var highlight: HighlightColor?
     var chat: CardConversation?
     var hasDetails: Bool {
-        customTitle != nil || note != nil || chat != nil || !attachments.isEmpty
+        customTitle != nil || note != nil || acceptedSupplement != nil || chat != nil || !attachments.isEmpty
     }
     var menuState: CardMenuState { CardMenuState(self) }
     var canRemoveAttachment: Bool { source.text != nil || attachments.count > 1 }

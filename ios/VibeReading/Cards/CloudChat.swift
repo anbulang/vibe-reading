@@ -136,10 +136,6 @@ enum CloudChat {
     }
 
     static func request(for input: Input, key: String) throws -> URLRequest {
-        let root = try normalizedRoot(input.root)
-        guard let url = URL(string: root + "/chat/completions") else { throw CloudError.invalidRoot }
-        guard validKey(key) else { throw CloudError.invalidKey }
-        guard !input.model.libraryNameKey.isEmpty else { throw CloudError.invalidModel }
         let context = input.context
         guard let selected = context.sources.first, context.sources.count <= 4,
               input.question?.libraryNameKey.isEmpty != true else { throw CloudError.invalidInput }
@@ -161,11 +157,19 @@ enum CloudChat {
         }
         let encoder = JSONEncoder()
         messages.append(["role": "user", "content": String(decoding: try encoder.encode(material), as: UTF8.self)])
+        return try request(root: input.root, model: input.model, messages: messages, key: key)
+    }
+
+    static func request(root rawRoot: String, model: String, messages: [[String: String]], key: String) throws -> URLRequest {
+        let root = try normalizedRoot(rawRoot)
+        guard let url = URL(string: root + "/chat/completions") else { throw CloudError.invalidRoot }
+        guard validKey(key) else { throw CloudError.invalidKey }
+        guard !model.libraryNameKey.isEmpty else { throw CloudError.invalidModel }
         let official = root == defaultRoot || root == defaultRoot + "/v1"
-        let payload = Payload(model: input.model, messages: messages, thinking: official ? ["type": "disabled"] : nil)
+        let payload = Payload(model: model, messages: messages, thinking: official ? ["type": "disabled"] : nil)
         var request = URLRequest(url: url, timeoutInterval: 60)
         request.httpMethod = "POST"
-        request.httpBody = try encoder.encode(payload)
+        request.httpBody = try JSONEncoder().encode(payload)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         return request
@@ -213,7 +217,7 @@ enum CloudChat {
         let sources: [Int]
     }
 
-    static func answer(data: Data, status: Int, context: ChapterContext) throws -> CloudAnswer {
+    static func response<T: Decodable>(data: Data, status: Int, as type: T.Type) throws -> T {
         switch status {
         case 200: break
         case 300..<400: throw CloudError.redirect
@@ -228,8 +232,14 @@ enum CloudChat {
               response.choices.count == 1,
               let choice = response.choices.first, choice.finish_reason == "stop", choice.message.role == "assistant",
               choice.message.refusal == nil,
-              let content = try? decoder.decode(Content.self, from: Data(choice.message.content.utf8)),
-              !content.text.libraryNameKey.isEmpty else { throw CloudError.invalidResponse }
+              let content = try? decoder.decode(type, from: Data(choice.message.content.utf8))
+        else { throw CloudError.invalidResponse }
+        return content
+    }
+
+    static func answer(data: Data, status: Int, context: ChapterContext) throws -> CloudAnswer {
+        let content = try response(data: data, status: status, as: Content.self)
+        guard !content.text.libraryNameKey.isEmpty else { throw CloudError.invalidResponse }
         var references: [TextAnchor] = []
         for id in content.sources {
             guard id > 0, id <= context.sources.count else { throw CloudError.invalidResponse }

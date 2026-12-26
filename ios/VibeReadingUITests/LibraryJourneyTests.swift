@@ -1009,7 +1009,10 @@ final class LibraryJourneyTests: XCTestCase {
         tap(disable)
         XCTAssertTrue(enable.wait(for: \.isEnabled, toEqual: true, timeout: 6))
         let delete = app.buttons["cloud.delete"]
-        if !delete.exists || !delete.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !delete.isHittable {
+            app.swipeUp()
+            _ = delete.wait(for: \.isHittable, toEqual: true, timeout: 1)
+        }
         tap(delete)
         tap(app.buttons["删除密钥"])
         XCTAssertTrue(delete.waitForNonExistence(timeout: 6))

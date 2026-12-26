@@ -52,13 +52,24 @@ final class ReaderSession {
     let cloudSettings: CloudSettings
     let lookup: CloudLookup
     let conversationRequests = ConversationRequests()
+    @ObservationIgnored lazy var organization = OrganizationCoordinator(
+        library: library, store: store, settings: cloudSettings, ink: ink
+    ) { [weak self] in
+        guard let self, let book else { return nil }
+        return .init(book: book, cards: record.cards, readOnly: readOnly)
+    }
     var cloudConfirmation: CloudConfirmation?
+    var pendingOutputLocation: OrganizationReview.Destination?
     let store: ReaderStore
     let ink: InkSession
     let removals = CardRemovalHistory()
     @ObservationIgnored weak var controller: ReaderController?
     private(set) var book: Book?
-    var record = ReaderRecord()
+    var record = ReaderRecord() {
+        didSet {
+            if oldValue.cards != record.cards { organization.sourceDidChange() }
+        }
+    }
     var page = 0 {
         didSet {
             guard page != oldValue, let focusedCardID,
@@ -354,6 +365,7 @@ final class ReaderSession {
         let books = try await library.rename(item, to: title)
         if book?.id == item.id, let renamed = books.first(where: { $0.id == item.id }) {
             book?.applyRename(renamed)
+            organization.sourceDidChange()
         }
         return books
     }
@@ -417,6 +429,8 @@ final class ReaderSession {
     }
 
     private func resetReadingState(_ incoming: ReaderRecord) {
+        organization.reset()
+        pendingOutputLocation = nil
         delay?.cancel()
         dirty = false
         saveTips.newCards.removeAll()
@@ -450,7 +464,11 @@ final class ReaderSession {
     private func publishChapters(of updated: Book) {
         let previousPages = chapter?.pages
         let sameBook = book?.id == updated.id
+        if sameBook, book?.chapterRevision != updated.chapterRevision || updated.chapterLoadFailed {
+            organization.reset()
+        }
         book = updated
+        Task { [weak self] in try? await self?.organization.reload() }
         if updated.chapterLoadFailed {
             let warning = ChapterStoreError.unreadable.localizedDescription + "暂时使用自动目录。"
             message = readOnly ? "阅读记录暂时无法恢复，本书只读。\n" + warning : warning
@@ -596,6 +614,21 @@ final class ReaderSession {
         showsSidebar = true
         focus(on: destination, reveal: true, origin: .savedInk(change.attachment.page))
         succeeded = true
+    }
+
+    /// 等待采纳写盘期间，暂停普通保存并暂存对话回复，不改变阅读视口、侧栏和草稿。
+    func withReviewLock(_ operation: () async throws -> Void) async throws {
+        guard canNavigate, !readOnly, attachmentPreview == nil else { throw LibraryError.busy }
+        busy = true
+        defer {
+            holdingRecord = false
+            if dirty { enqueueRecord() }
+            busy = false
+        }
+        await flush()
+        guard !saveFailed, !inkSaving else { throw LibraryError.unsaved }
+        holdingRecord = true
+        try await operation()
     }
 
     func saveBeforeSuspension() {

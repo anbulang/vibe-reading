@@ -105,6 +105,8 @@ actor BookLibrary {
     private let fm = FileManager.default
     let root: URL
     typealias Write = @Sendable (Data, URL) throws -> Void
+    var organizationSessions: [String: UUID] = [:]
+    let writeOrganization: Write
     let writeChapters: Write
     let writeCurrent: Write
     let covers = NSCache<NSString, CachedLibraryCover>()
@@ -112,9 +114,11 @@ actor BookLibrary {
     let renderCover: RenderCover
 
     init(root: URL = defaultRoot, writeCurrent: @escaping Write = AtomicFiles.write,
+         writeOrganization: @escaping Write = AtomicFiles.write,
          writeChapters: @escaping Write = AtomicFiles.write, renderCover: RenderCover? = nil) {
         self.root = root
         self.writeCurrent = writeCurrent
+        self.writeOrganization = writeOrganization
         self.writeChapters = writeChapters
         let renderer = LibraryCoverRenderer()
         self.renderCover = renderCover ?? { file, id, version in
@@ -220,6 +224,18 @@ actor BookLibrary {
         guard let ref = try currentReference() else { return nil }
         var book = try existingBook(id: ref.id, title: ref.title)
         if let item = ref.item { book.applyRename(item) }
+        return book
+    }
+
+    /// 材料预览只读取目标书，不更新续读标识或最近阅读顺序。
+    func organizationBook(id: String, origin: OrganizationArchive.Origin) throws -> Book {
+        let latest = try organizationArchive(for: id)
+        guard origin.entryID == latest.origin.entryID, origin.source == latest.origin.source,
+              origin.chapterRevision == latest.origin.chapterRevision,
+              origin.chapterLoadFailed == latest.origin.chapterLoadFailed,
+              let item = try shelf().first(where: { $0.id == id }) else { throw OrganizationStoreError.outdated }
+        var book = try existingBook(id: id, title: item.title)
+        book.applyRename(item)
         return book
     }
 

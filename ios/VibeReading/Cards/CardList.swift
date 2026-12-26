@@ -171,6 +171,9 @@ struct CardList: View {
             .accessibilityIdentifier(cardIdentifier(card))
             .accessibilityHint("定位到书页上的原文")
             .accessibilityAddTraits(focused ? .isSelected : [])
+            if let item = card.acceptedSupplement {
+                AcceptedSupplement(card: card, item: item)
+            }
             if let note = card.note { CardNote(text: note).onTapGesture { locate() } }
             CardAttachments(session: session, card: card, wide: wide)
             if card.source.text?.needsReview == true {
@@ -206,5 +209,24 @@ struct CardList: View {
         .shadow(color: .black.opacity(0.03), radius: 4, y: 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("row." + cardIdentifier(card))
+    }
+}
+
+struct AcceptedSupplement: View {
+    let card: ReadingCard
+    let item: OrganizationItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label("AI 补充 · 已采纳", systemImage: "sparkles")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.purple)
+            Text(item.title).font(.headline)
+            Text(item.summary)
+            if let original = item.anchors.first, card.source.text != original {
+                Text("原选段已调整 · 采纳时的依据").font(.caption).foregroundStyle(.orange)
+                Text(original.quote).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

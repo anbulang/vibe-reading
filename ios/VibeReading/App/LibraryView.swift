@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     let session: ReaderSession
     let showSettings: () -> Void
+    let showOutput: () -> Void
     let showReader: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -45,9 +46,11 @@ struct LibraryView: View {
     @ScaledMetric(relativeTo: .title2) private var menuIconSize: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var actionIconWidth: CGFloat = 26
 
-    init(session: ReaderSession, showSettings: @escaping () -> Void, showReader: @escaping () -> Void) {
+    init(session: ReaderSession, showSettings: @escaping () -> Void,
+         showOutput: @escaping () -> Void, showReader: @escaping () -> Void) {
         self.session = session
         self.showSettings = showSettings
+        self.showOutput = showOutput
         self.showReader = showReader
         _layout = AppStorage(wrappedValue: .grid, LibraryLayout.preferenceKey(for: session.library.root))
         _sort = AppStorage(wrappedValue: LibrarySort(), LibrarySort.preferenceKey(for: session.library.root))
@@ -70,6 +73,12 @@ struct LibraryView: View {
                     actionButton("继续阅读", icon: "book", compact: compactToolbar) { open(.shelf(book.id)) }
                         .accessibilityValue("\(book.title)，第 \(session.page + 1) 页")
                         .accessibilityIdentifier("library.resume")
+                }
+            }
+            if shelf.selection == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("输出", action: showOutput)
+                        .accessibilityIdentifier("library.output")
                 }
             }
             if case .failed = shelf.phase, shelf.selection == nil {
