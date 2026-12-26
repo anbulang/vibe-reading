@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-26 22:20（Asia/Shanghai）
+最后更新：2026-12-26 22:28（Asia/Shanghai）
 更新者：Codex
 交接基线：[`a0438c5`](https://github.com/anbulang/vibe-reading/commit/a0438c5667d11d10804df5054c3ac2928cff3457)（每次接手时重新核对当前分支）
 
@@ -23,6 +23,8 @@
 **[#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** [PR #22](https://github.com/anbulang/vibe-reading/pull/22) 已合入主线。已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。真机与真实服务待验收。
 
 ## 已完成
+
+- 2026-12-26 22:28　#13 [设计稿](docs/superpowers/specs/2026-12-26-chapter-mind-map-design.md)已由独立代理检查。另两位代理分别复核来源和交互边界。已将跨节依据、同版重整、删卡撤销与旧附件定位纳入[实施计划](docs/superpowers/plans/2026-12-26-chapter-mind-map.md)。
 
 - 2026-12-26 22:20　#13 已核对 [5 项验收要求](https://github.com/anbulang/vibe-reading/issues/13)、产品与视觉基线、原卡和章末整理。分支起点为 `a0438c5`。独立 Mac 基线两种配置各 432 项通过。
 
@@ -263,7 +265,7 @@
 
 ## 下一步
 
-**#13 二维卡片脑图。** 明确离线连线操作，沿用 #12 的原卡、章节、来源和授权，分任务交给不同代理实施并逐项复核。讲解、写字板和录制由 #14 跟踪。
+**#13 二维卡片脑图。** 按[八项计划](docs/superpowers/plans/2026-12-26-chapter-mind-map.md)逐项实施，先核对关系回包和旧版兼容，再接入布局与画布。沿用 #12 的原卡、章节、来源和授权。讲解、写字板和录制由 #14 跟踪。
 
 **#12 章末整理。** [#12](https://github.com/anbulang/vibe-reading/issues/12) 继续跟踪设备和服务验收。真机安排恢复后，用独立验证版和[自制样书](output/pdf/等雨书店.pdf)核对实际滚动、分屏、回到原文及原卡、实笔和识别准确率。按[六项验收对照](docs/research/2026-12-26-chapter-organization.md#六项验收对照)另行验证真实服务，之后再更新 GitHub 验收状态。
 
@@ -408,6 +410,8 @@
 **后置：** 摄像头录像、完整复杂脑图编辑器、扫描件 OCR、多端同步、间隔重复等，不在首次手写技术验证中一并展开。
 
 ## 验证与限制
+
+- 2026-12-26 22:28　#13 起点的 iPad 通用无签名 Debug 测试包编译成功，含 710 个单元及集成方法、84 个界面方法。未执行 iOS 测试。
 
 - 2026-12-26 22:20　#13 [起点](docs/research/2026-12-26-chapter-mind-map.md#起点)的 Mac Debug 和 Release 各通过 432/432，测试名称一致。未占用 iPad，实际手势与真实服务未验证。
 
