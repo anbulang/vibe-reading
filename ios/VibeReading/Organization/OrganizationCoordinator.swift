@@ -21,6 +21,7 @@ final class OrganizationCoordinator {
         let task: Task<Void, Never>
         var attempt: Attempt?
         var origin: OrganizationArchive.Origin?
+        var dispatching = false
     }
 
     private let library: BookLibrary
@@ -28,6 +29,7 @@ final class OrganizationCoordinator {
     private let settings: CloudSettings
     private let reading: () -> Reading?
     private let recognize: Recognize
+    @ObservationIgnored private var generation = 0
     private var jobs: [Range<Int>: Job] = [:]
     private var inputs: [Range<Int>: OrganizationInput.Content] = [:]
     private var recognized: [Range<Int>: [InkAttachment]] = [:]
@@ -75,11 +77,13 @@ final class OrganizationCoordinator {
 
     // 恢复与预览只核对原卡和版本。任何设置变化都不在这里发起任务。
     func reload() async throws {
+        let session = generation
         guard let source = reading() else { return }
         let before = archive?.origin
         let disk = try await library.organizationArchive(for: source.book.id)
         var valid: [Range<Int>: OrganizationInput.Content] = [:]
         for record in disk.records {
+            guard session == generation else { return }
             let pages = record.latest.materials.pages
             guard let chapter = source.book.chapter(containing: pages.lowerBound), chapter.pages == pages else { continue }
             let input = OrganizationInput(book: source.book, chapter: chapter, cards: source.cards,
@@ -88,8 +92,19 @@ final class OrganizationCoordinator {
             if version == record.latest.version { valid[pages] = content }
         }
         guard let current = reading(), current.book.id == source.book.id,
-              current.book.chapterRevision == source.book.chapterRevision, archive?.origin == before
+              current.book.chapterRevision == source.book.chapterRevision, generation == session
         else { return }
+        if archive?.origin != before {
+            // 计算摘要时同书其他任务可能先发布。只合并仍属同一次导入、同一版的材料，
+            // 不让较早的读档覆盖已发布的任务状态、人工编辑或其他章节的新版。
+            guard let archive, archive.origin.matchesSource(disk.origin) else { return }
+            for (pages, content) in valid {
+                guard let loaded = disk.record(for: pages)?.latest,
+                      archive.record(for: pages)?.latest.matches(loaded) == true else { continue }
+                inputs[pages] = content
+            }
+            return
+        }
         inputs = valid
         archive = disk
         if latestChapter == nil, let last = disk.records.last {
@@ -98,6 +113,7 @@ final class OrganizationCoordinator {
     }
 
     func reset() {
+        generation += 1
         for job in jobs.values { cancel(job) }
         jobs.removeAll()
         inputs.removeAll()
@@ -137,7 +153,12 @@ final class OrganizationCoordinator {
               archive?.isReadOnly != true else { return nil }
         let pages = chapter.pages
         if let existing = jobs[pages] {
-            if !existing.task.isCancelled, matches(existing.input, input) { return existing.task }
+            if !existing.task.isCancelled, matches(existing.input, input) {
+                // 等待自动去重的任务可能直接返回。显式重试只与同授权的手动任务或已发请求合并。
+                if !manual || ((existing.manual || existing.dispatching) && existing.grant == settings.organizationAuthorization) {
+                    return existing.task
+                }
+            }
             cancel(existing)
         }
         latestChapter = chapter
@@ -201,7 +222,9 @@ final class OrganizationCoordinator {
                 guard let self,
                       let latest = try? await library.checkedOrganization(for: book, origin: disk.origin),
                       latest.record(for: pages)?.status == .running(attempt) else { return false }
-                return valid(job) && settings.organizationAuthorization == grant
+                guard valid(job), settings.organizationAuthorization == grant else { return false }
+                jobs[pages]?.dispatching = true
+                return true
             }
             guard valid(job), settings.organizationAuthorization == grant else { throw OrganizationStoreError.outdated }
             let final = try await library.finishOrganization(for: book, origin: disk.origin,

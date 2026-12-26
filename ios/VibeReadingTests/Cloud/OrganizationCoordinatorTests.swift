@@ -337,16 +337,18 @@ extension OrganizationCoordinatorTests {
         XCTAssertNil(move(1, scrolling: false), "内部定位")
         XCTAssertNil(move(1))
         XCTAssertEqual(move(2), r.first, "恢复或原文定位后继续滚动仍能读完这一章")
-        XCTAssertNil(move(0))
+        XCTAssertNil(move(0, scrolling: false))
         XCTAssertNil(move(1))
         XCTAssertEqual(move(1, bottom: true), r.first)
         XCTAssertNil(move(1, bottom: true))
+        XCTAssertNil(move(1, bottom: true, scrolling: false))
         XCTAssertEqual(move(2), r.first, "末页可能又有新标记")
+        XCTAssertNil(move(2, scrolling: false))
         XCTAssertEqual(move(2, bottom: true), r.book.chapters[1])
         XCTAssertNil(move(2, bottom: true))
-        XCTAssertNil(move(0))
+        XCTAssertNil(move(0, scrolling: false))
         XCTAssertEqual(move(2), r.first)
-        XCTAssertNil(move(0))
+        XCTAssertNil(move(0, scrolling: false))
         r.book.chapterRevision = UUID()
         XCTAssertNil(move(1), "分章后须重新定位")
     }
@@ -384,16 +386,17 @@ extension OrganizationCoordinatorTests {
     func testMarkAddedAtBottomIsIncludedWhenCrossingBoundaryAndRepeatedCallbacksDoNotResend() async throws {
         let r = try await reader()
         var arrival = ChapterArrival()
-        func move(_ page: Int, _ bottom: Bool) async {
-            if let chapter = arrival.observe(book: r.book, page: page, bottomVisible: bottom, scrolling: true) {
+        func move(_ page: Int, _ bottom: Bool, scrolling: Bool = true) async {
+            if let chapter = arrival.observe(book: r.book, page: page, bottomVisible: bottom, scrolling: scrolling) {
                 await r.coordinator.organize(chapter, manual: false)?.value
             }
         }
-        await move(0, true)
+        await move(0, true, scrolling: false)
         await move(1, false)
         XCTAssertTrue(r.transport.requests.isEmpty)
         await move(1, true)
         XCTAssertEqual(r.transport.requests.count, 1)
+        await move(1, true, scrolling: false)
         _ = r.cards.upsert(try text("Second", in: r.book, page: 1), action: .mark(.pink))
         await move(1, true)
         XCTAssertEqual(r.transport.requests.count, 1)
@@ -495,5 +498,174 @@ extension OrganizationCoordinatorTests {
         await r.organize()
         XCTAssertEqual(r.coordinator.status(for: r.first), .local)
         XCTAssertTrue(r.transport.requests.isEmpty)
+    }
+}
+
+extension OrganizationCoordinatorTests {
+    func testSingleFlingThroughConsecutiveChapterCallbacksOnlySendsDepartureChapter() async throws {
+        let r = try await reader()
+        var draft = ChapterDraft(book: r.book)
+        try draft.apply(.split(title: "Middle", firstPage: 2), at: 0)
+        r.book = try await r.library.saveChapters(draft, for: r.book)
+        _ = r.cards.upsert(try text("Second", in: r.book, page: 1), action: .mark(.green))
+        var arrival = ChapterArrival()
+        func move(_ page: Int, _ scrolling: Bool, _ bottom: Bool = false) async {
+            if let chapter = arrival.observe(book: r.book, page: page, bottomVisible: bottom, scrolling: scrolling) {
+                await r.coordinator.organize(chapter, manual: false)?.value
+            }
+        }
+        await move(0, false)
+        await move(0, true, true)
+        await move(1, true)
+        await move(1, true, true)
+        await move(2, true)
+        await move(2, false)
+        XCTAssertEqual(r.transport.requests.count, 1)
+        XCTAssertEqual(r.coordinator.archive?.records.count, 1)
+        XCTAssertEqual(r.coordinator.latestChapter, r.first)
+        // 再次停在中间章后新起一次滚动，这才是真实的第二次到达。
+        await move(1, false)
+        await move(2, true)
+        XCTAssertEqual(r.transport.requests.count, 2)
+        XCTAssertEqual(r.coordinator.latestChapter, r.book.chapters[1])
+    }
+}
+
+extension OrganizationCoordinatorTests {
+    func testManualRetryDuringAutomaticDedupResendsExactlyOnce() async throws {
+        let r = try await reader()
+        r.transport.duringRequest = { throw CloudError.offline }
+        await r.organize()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .failed)
+        r.transport.duringRequest = nil
+        let revisit = try XCTUnwrap(r.coordinator.organize(r.first, manual: false))
+        let retry = try XCTUnwrap(r.coordinator.organize(r.first, manual: true))
+        await revisit.value
+        await retry.value
+        let saved = try await r.disk(r.first)
+        XCTAssertEqual(saved?.status, .ready)
+        XCTAssertEqual(r.transport.requests.count, 2)
+    }
+
+    func testManualRetryMustStillMatchSourceAndAuthorizationWhenDispatched() async throws {
+        enum Change: CaseIterable { case revoke, note, authorizedAfterManual }
+        for change in Change.allCases {
+            let r = try await reader()
+            r.transport.duringRequest = { throw CloudError.offline }
+            await r.organize()
+            r.transport.duringRequest = nil
+            let revisit = try XCTUnwrap(r.coordinator.organize(r.first, manual: false))
+            if change == .authorizedAfterManual { try r.settings.disableOrganization() }
+            let retry = try XCTUnwrap(r.coordinator.organize(r.first, manual: true))
+            switch change {
+            case .revoke:
+                try r.settings.disableOrganization()
+                try r.settings.enableOrganization()
+            case .note: r.cards.update(r.mark) { $0.note = "NEW" }
+            case .authorizedAfterManual: try r.settings.enableOrganization()
+            }
+            await revisit.value
+            await retry.value
+            XCTAssertEqual(r.transport.requests.count, 1, "\(change)")
+        }
+    }
+
+    func testManualRequestMergesWithAnAutomaticRequestAlreadyInTransport() async throws {
+        let r = try await reader()
+        r.transport.duringRequest = { [unowned r] in
+            r.transport.duringRequest = nil
+            _ = r.coordinator.organize(r.first, manual: true)
+        }
+        await r.organize()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .ready)
+        XCTAssertEqual(r.transport.requests.count, 1)
+    }
+}
+
+private final class InterleavedRead: TaskExecutor {
+    private let between: @MainActor @Sendable () async -> Void
+
+    init(between: @escaping @MainActor @Sendable () async -> Void) {
+        self.between = between
+    }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let work = UnownedJob(job)
+        Task.detached { [self] in
+            await between()
+            work.runSynchronously(on: asUnownedTaskExecutor())
+        }
+    }
+}
+
+extension OrganizationCoordinatorTests {
+    // 在读档后的后台版本核对前插入另一次真实操作，避免靠文件大小或定时器制造竞态。
+    private func interleaveReload(_ r: Reader, action: @escaping @MainActor () async throws -> Void) async throws {
+        var step = 0
+        let executor = InterleavedRead {
+            step += 1
+            if step == 2 {
+                do { try await action() }
+                catch { XCTFail("并发操作失败 \(error)") }
+            }
+        }
+        try await withTaskExecutorPreference(executor) {
+            try await r.coordinator.reload()
+        }
+        XCTAssertGreaterThanOrEqual(step, 2)
+    }
+
+    func testReloadRetainsOtherChapterWhenDuplicatePublishesFirst() async throws {
+        let r = try await reader()
+        let other = r.book.chapters[1]
+        await r.organize()
+        await r.coordinator.organize(other, manual: false)?.value
+        XCTAssertEqual(r.coordinator.status(for: other), .local)
+        r.coordinator.reset()
+        try await interleaveReload(r) {
+            await r.organize()
+            XCTAssertEqual(r.coordinator.status(for: r.first), .ready)
+        }
+        XCTAssertEqual(r.coordinator.status(for: other), .local)
+        XCTAssertEqual(r.transport.requests.count, 1)
+    }
+
+    func testReloadCannotRestorePreviousImportOfSamePDF() async throws {
+        let original = try makeBook(lines: ["Measure temperature.\nReserve the rest."])
+        let root = folder.appending(path: UUID().uuidString)
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: original.url)
+        let r = try Reader(book: book, selection: text("Measure", in: book), library: library, root: root)
+        await r.organize()
+        XCTAssertEqual(r.coordinator.archive?.records.count, 1)
+        r.coordinator.reset()
+        try await interleaveReload(r) {
+            let shelf = try await library.shelf()
+            _ = try await library.delete(shelf)
+            r.coordinator.reset()
+            r.book = try await library.importPDF(from: original.url)
+            r.cards = .init()
+        }
+        XCTAssertNil(r.coordinator.latestChapter)
+        XCTAssertTrue(r.coordinator.archive?.records.isEmpty ?? true)
+        XCTAssertTrue(r.transport.requests.isEmpty)
+    }
+}
+
+extension OrganizationCoordinatorTests {
+    func testReloadDoesNotReplaceNewerChapterVersionWhileMergingRemainingChapters() async throws {
+        let r = try await reader()
+        let other = r.book.chapters[1]
+        await r.organize()
+        await r.coordinator.organize(other, manual: false)?.value
+        r.coordinator.reset()
+        try await interleaveReload(r) {
+            r.cards.update(r.mark) { $0.note = "ADDED" }
+            await r.organize()
+        }
+        XCTAssertEqual(r.coordinator.status(for: r.first), .ready)
+        XCTAssertEqual(r.coordinator.status(for: other), .local)
+        XCTAssertEqual(r.coordinator.archive?.record(for: r.first.pages)?.processed.count, 2)
+        XCTAssertEqual(r.transport.requests.count, 2)
     }
 }

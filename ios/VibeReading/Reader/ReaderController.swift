@@ -246,14 +246,15 @@ final class ReaderController: UIViewController {
         guard let scroll = documentScroll else { return }
         let y = scroll.contentOffset.y
         // 最后一次位置采样可能在减速刚结束时到达。旋转、跳页与文档切换都会清除手势起点。
+        let scrolling = scrollOffset != nil
         let forward = scrollOffset.map { y >= $0 && !scroll.isZooming && !scroll.isZoomBouncing } ?? false
-        if scrollOffset != nil {
+        if scrolling {
             let moving = scroll.isDragging || scroll.isDecelerating || scroll.panGestureRecognizer.state == .ended
             scrollOffset = moving ? y : nil
         }
         let frame = pdf.convert(page.bounds(for: .cropBox), from: page)
         if let end = arrival.observe(book: book, page: number, bottomVisible: frame.maxY <= pdf.bounds.maxY + 1,
-                                     scrolling: forward) {
+                                     scrolling: scrolling, forward: forward) {
             session.organize(end, manual: false)
         }
     }
