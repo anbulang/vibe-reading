@@ -90,6 +90,8 @@ struct OrganizationArchive: Sendable, Equatable {
     struct Adjustment: Codable, Equatable, Sendable {
         var title: String?
         var expanded: Bool?
+        // 移动 AI 主题也会固定标题。仅在明确改名时标记为读者标题，旧记录不推测。
+        var renamed: Bool?
     }
 
     struct Contents: Codable, Equatable, Sendable {

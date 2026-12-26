@@ -107,6 +107,7 @@ private extension ChapterMapEdits {
             guard (groups[id]?.title ?? original) == (shown.groups[id]?.title ?? original) else { throw conflict }
             try retain(id, in: map)
             groups[id, default: .init()].title = try checked(title)
+            if case .ai = id.kind { groups[id]?.renamed = true }
         case .expanded(.group(let id), let expanded):
             guard groups[id]?.expanded == shown.groups[id]?.expanded else { throw conflict }
             try retain(id, in: map)

@@ -108,28 +108,32 @@ struct ChapterMapNodes: View {
         case .group(let id):
             if let group = scene.groups[id] {
                 let summary = scene.summaries[id].flatMap { $0.text != nil ? $0 : nil }
-                let defaultTitle = id.kind == .section && group.title == scene.sections[id.section]?.title
+                let defaultTitle = id.kind == .section && !group.hasPersonalTitle
                 let title = defaultTitle ? "我的卡片" : group.title
                 HStack(spacing: 0) {
                     disclosure(node)
                     if level.structureOnly {
-                        compactHeader((summary == nil ? "" : "AI · ") + title, count: "\(group.cardIDs.count) 张", section: false)
+                        compactHeader((group.isAITopic ? "AI · " : "") + title, count: "\(group.cardIDs.count) 张", section: false)
                             .mapAction("map.group") { perform(.select(.node(node))) }
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                if summary != nil {
-                                    Text(summary?.needsReview == true ? "AI · 待核对" : "AI 主题")
+                                if group.isAITopic {
+                                    Text(group.hasPersonalTitle ? "AI 主题 · 我的标题" : "AI 主题")
                                         .foregroundStyle(ChapterMap.Relation.Origin.suggested.labelInk(scheme))
-                                        .font(.system(size: 13, weight: .medium))
+                                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                } else {
+                                    Text(title).lineLimit(1).font(.system(size: 17, weight: .semibold))
                                 }
-                                Text(title).lineLimit(1).font(.system(size: 17, weight: .semibold))
                                 Spacer(minLength: 0)
                                 Text("\(group.cardIDs.count) 张").font(.system(size: 14)).foregroundStyle(.secondary)
                             }
+                            if group.isAITopic {
+                                Text(title).lineLimit(1).font(.system(size: 17, weight: .semibold))
+                            }
                             if let text = summary?.text {
-                                Text(summary?.decision == nil ? "AI 摘要 · \(text)" : "我的修订 · \(text)")
-                                    .font(.system(size: 15)).lineLimit(3)
+                                Text((summary?.needsReview == true ? "待核对 · " : "") + (summary?.decision == nil ? "AI 摘要 · \(text)" : "我的修订 · \(text)"))
+                                    .font(.system(size: 15)).lineLimit(2)
                             } else if group.retained {
                                 Text("保留的主题").font(.system(size: 14)).foregroundStyle(.secondary)
                             }

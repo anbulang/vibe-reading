@@ -23,14 +23,7 @@ struct ChapterMapLayout: Sendable {
         let from, to: UUID
         let origin: ChapterMap.Relation.Origin
         var kind: OrganizationRelation.Kind { id.kind }
-        var name: String {
-            switch kind {
-            case .support: "支持"
-            case .contrast: "对比"
-            case .example: "举例"
-            case .prerequisite: "前提"
-            }
-        }
+        var name: String { kind.name }
         var directed: Bool { kind != .contrast }
         let label: CGRect
         let points: [CGPoint]

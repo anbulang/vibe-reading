@@ -148,6 +148,7 @@ private struct OrganizationDetail: View {
     @State private var activity = false
     @State private var refresh = 0
     @State private var notice: String?
+    @State private var editor: ChapterMapDraft?
 
     private struct Load: Equatable {
         let previous: Bool
@@ -187,6 +188,16 @@ private struct OrganizationDetail: View {
                         }
                     }
             } else { ProgressView("正在核对原书…") }
+        }
+        .sheet(item: $editor) { draft in
+            ChapterMapEditor(draft: draft, display: display, active: active,
+                             reload: { refresh += 1 }) { input in
+                guard active, let change = input.change(in: display), let snapshot = display.snapshot else {
+                    throw OrganizationStoreError.outdated
+                }
+                try await session.editMap(change, from: snapshot)
+                refresh += 1
+            }
         }
         .disabled(activity)
         .navigationBarBackButtonHidden(activity)
@@ -230,7 +241,7 @@ private struct OrganizationDetail: View {
     @ViewBuilder private func detail(_ snapshot: OrganizationSnapshot) -> some View {
         let review = snapshot.review
         let generation = display.generation
-        let editable = active && snapshot.editable
+        let editable = active && snapshot.editable && display.canPersist(generation)
         let actions = OrganizationActions(editable: editable, locate: { location in
             perform {
                 try await session.openSource(location, from: snapshot)
@@ -255,8 +266,8 @@ private struct OrganizationDetail: View {
                 guard editable, display.canPersist(generation) else { throw OrganizationStoreError.outdated }
                 try await session.editMap(change, from: snapshot)
                 refresh += 1
-            }, reload: { refresh += 1 }) {
-                outline(snapshot, actions: actions)
+            }, reload: { refresh += 1 }, edit: { editor = $0 }) { content, controls in
+                outline(snapshot, actions: actions, content: content, controls: controls)
             }
             .id(review.archive.origin.entryID)
         } else {
@@ -264,23 +275,21 @@ private struct OrganizationDetail: View {
         }
     }
 
-    private func outline(_ snapshot: OrganizationSnapshot, actions: OrganizationActions) -> some View {
+    private func outline(_ snapshot: OrganizationSnapshot, actions: OrganizationActions,
+                         content: ChapterMapReview? = nil, controls: ChapterMapControls? = nil) -> some View {
         let review = snapshot.review
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 header(snapshot)
                 if let notice { Label(notice, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.green) }
-                if review.edition != nil {
-                    let items = review.visibleItems(cards: snapshot.cards,
-                                                   supplements: session.cloudSettings.supplementsEnabled)
-                    ForEach(snapshot.sections) { section in
-                        OrganizationSection(session: session, snapshot: snapshot, section: section,
-                                            items: items.filter { $0.sectionID == section.id }, actions: actions)
+                if let content, let controls {
+                    ForEach(content.outline) { branch in
+                        OrganizationSection(session: session, review: content, branch: branch, controls: controls)
                     }
-                    .id(snapshot.isLastRead)
-                    if actions.editable, let chapter = review.chapter {
+                    if active && snapshot.editable, let chapter = review.chapter {
                         OrganizationHandwriting(session: session, chapter: chapter, cards: snapshot.cards,
                                                 ignored: review.archive.ignoredInkIDs, actions: actions)
+                            .disabled(!actions.editable)
                     }
                 }
             }

@@ -23,6 +23,11 @@ struct ChapterMap: Sendable {
         var expanded: Bool
         let cardIDs: [UUID]
         let retained: Bool
+        let hasPersonalTitle: Bool
+        var isAITopic: Bool {
+            if case .ai = id.kind { return true }
+            return false
+        }
     }
 
     struct Card: Identifiable, Sendable {
@@ -203,8 +208,14 @@ struct ChapterMap: Sendable {
             let adjustment = edits.groups[id]
             guard let title = adjustment?.title ?? titles[id] else { return nil }
             if members[id] == nil && adjustment == nil { return nil }
+            let personal: Bool
+            switch id.kind {
+            case .theme: personal = true
+            case .section: personal = adjustment?.title != nil
+            case .ai: personal = adjustment?.renamed == true
+            }
             return Group(id: id, title: title, expanded: adjustment?.expanded ?? true,
-                         cardIDs: members[id] ?? [], retained: retained.contains(id))
+                         cardIDs: members[id] ?? [], retained: retained.contains(id), hasPersonalTitle: personal)
         }
     }
 }
