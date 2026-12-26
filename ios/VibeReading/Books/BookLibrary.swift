@@ -105,6 +105,8 @@ actor BookLibrary {
     private let fm = FileManager.default
     let root: URL
     typealias Write = @Sendable (Data, URL) throws -> Void
+    let organizationSession = UUID()
+    let writeOrganization: Write
     let writeChapters: Write
     let writeCurrent: Write
     let covers = NSCache<NSString, CachedLibraryCover>()
@@ -112,9 +114,11 @@ actor BookLibrary {
     let renderCover: RenderCover
 
     init(root: URL = defaultRoot, writeCurrent: @escaping Write = AtomicFiles.write,
+         writeOrganization: @escaping Write = AtomicFiles.write,
          writeChapters: @escaping Write = AtomicFiles.write, renderCover: RenderCover? = nil) {
         self.root = root
         self.writeCurrent = writeCurrent
+        self.writeOrganization = writeOrganization
         self.writeChapters = writeChapters
         let renderer = LibraryCoverRenderer()
         self.renderCover = renderCover ?? { file, id, version in
