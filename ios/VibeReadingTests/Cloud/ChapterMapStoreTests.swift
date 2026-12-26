@@ -1,0 +1,351 @@
+import XCTest
+import PencilKit
+@testable import VibeReading
+
+@MainActor
+final class ChapterMapStoreTests: CloudPDFTestCase {
+    private var root: URL { folder.appending(path: "书库") }
+    private lazy var library = BookLibrary(root: root)
+    private var cards = ChapterCards()
+
+    func testReorganizingPreservesManualDecisionsAndRejectsStaleWrites() async throws {
+        let initial = try await sample()
+        let item = try XCTUnwrap(initial.edition?.items.first)
+        let id = try XCTUnwrap(map(initial).summaries.first?.id)
+        let reader = initial.book.url.deletingLastPathComponent().appending(path: "reader.json")
+        let unchangedRecord = try Data(contentsOf: reader)
+        try await edit(.decide(id, .revised("我的修订")), initial)
+        try await reject(.decide(id, .rejected), initial)
+        let saved = try await reload(initial)
+        XCTAssertEqual(saved.mapEdits.summaries[id]?.decision, .revised("我的修订"))
+        XCTAssertEqual(saved.mapEdits.summaries[id]?.version, initial.edition?.version)
+        XCTAssertEqual(saved.mapEdits.summaries[id]?.original, item)
+
+        let identical = try await enhance(saved, items: [item])
+        try await reject(.decide(id, .rejected), saved)
+        let fresh = OrganizationItem(kind: .summary, sectionID: item.sectionID, title: "新标题",
+                                     summary: "另一种表述", cardIDs: item.cardIDs, anchors: item.anchors)
+        let next = try await enhance(identical, items: [fresh])
+        try await reject(.decide(id, .rejected), identical)
+        let reopened = try await reload(next, in: BookLibrary(root: root))
+        XCTAssertEqual(reopened.mapEdits, saved.mapEdits)
+        XCTAssertEqual(reopened.edition?.version, initial.edition?.version)
+        XCTAssertEqual(try Data(contentsOf: reader), unchangedRecord)
+        XCTAssertEqual(try map(reopened).summaries.first?.original, item)
+        XCTAssertEqual(try map(reopened).summaries.first?.text, "我的修订")
+        var old = next
+        old.previous = true
+        XCTAssertEqual(try map(old).summaries.first?.text, item.summary)
+        XCTAssertEqual(old.mapEdits, .init())
+        try await reject(.decide(id, .rejected), old)
+    }
+
+    private func sample() async throws -> OrganizationReview {
+        let pdf = try makeBook(lines: ["2.1 Water\nAlpha.", "2.2 Air\nBeta."])
+        let original = try await library.importPDF(from: pdf.url)
+        var draft = ChapterDraft(book: original)
+        try draft.apply(.update(title: "样章", firstPage: 1), at: 0)
+        let book = try await library.saveChapters(draft, for: original)
+        let alpha = try text("Alpha", in: book)
+        let a = cards.upsert(alpha, action: .mark(.yellow))
+        _ = try cards.upsert(text("Beta", in: book, page: 1), action: .mark(.blue))
+        cards.update(a) { $0.conversation.draft = "不入图的草稿" }
+        try await saveCards(book)
+        let archive = try await library.organizationArchive(for: book.id)
+        let review = OrganizationReview(book: book, archive: archive, pages: book.chapters[0].pages)
+        let materials = try materials(review)
+        let item = OrganizationItem(kind: .summary, sectionID: materials.sections[0].id, title: "水",
+                                    summary: "关于水", cardIDs: [a], anchors: [alpha])
+        return try await enhance(review, items: [item])
+    }
+
+    private func saveCards(_ book: Book) async throws {
+        let store = ReaderStore(root: root)
+        var record = try await store.loadRecord(book.id) ?? ReaderRecord()
+        record.revision += 1
+        record.cards = cards
+        let saved = try await store.saveRecord(record, for: book.id)
+        XCTAssertTrue(saved)
+    }
+
+    private func materials(_ review: OrganizationReview) throws -> ChapterMaterials {
+        let outline = try ChapterOutline.read(book: review.book, chapter: XCTUnwrap(review.chapter))
+        return .make(outline: outline, cards: cards)
+    }
+
+    private func enhance(_ review: OrganizationReview, items: [OrganizationItem],
+                         relations: [OrganizationRelation] = []) async throws -> OrganizationReview {
+        var archive = review.archive
+        let input = try OrganizationInput(book: review.book, chapter: XCTUnwrap(review.chapter),
+                                          cards: cards, supplements: true)
+        let version = try await input.versioned().1
+        let task = try XCTUnwrap(archive.begin(materials(review), version: version, for: review.book,
+                                               automatic: false, send: true))
+        XCTAssertTrue(archive.finish(task, items: items, relations: relations))
+        try await library.saveOrganization(archive, for: review.book)
+        return try await reload(review)
+    }
+
+    private func reload(_ review: OrganizationReview, in other: BookLibrary? = nil) async throws -> OrganizationReview {
+        let archive = try await (other ?? library).organizationArchive(for: review.book.id)
+        return .init(book: review.book, archive: archive, pages: review.pages)
+    }
+
+    private func map(_ review: OrganizationReview, current: Bool = true) throws -> ChapterMap {
+        try ChapterMap(review: review, sections: materials(review).sections, cards: cards,
+                       edits: review.mapEdits, supplements: true, current: current)
+    }
+
+    private func edit(_ change: ChapterMapChange, _ review: OrganizationReview, current: Bool = true) async throws {
+        try await library.editMap(change, in: review, cards: cards, sections: materials(review).sections, current: current)
+    }
+
+    private func reject(_ change: ChapterMapChange, _ review: OrganizationReview, current: Bool = true,
+                        line: UInt = #line) async throws {
+        do {
+            try await edit(change, review, current: current)
+            XCTFail("失效或冲突的操作不应落盘", line: line)
+        } catch OrganizationStoreError.outdated {}
+    }
+}
+
+extension ChapterMapStoreTests {
+    func testPositionsThemesAndSectionAdjustmentsMergeAndSurviveMissingSuggestion() async throws {
+        let initial = try await sample()
+        let first = try map(initial)
+        let ai = try XCTUnwrap(first.summaries.first?.id)
+        let a = try XCTUnwrap(first.cards.first?.id)
+        let b = try XCTUnwrap(first.cards.last?.id)
+        let section = first.sections[0].key
+        let shift = CGSize(width: -70.75, height: 130)
+        try await edit(.offset(.group(ai), shift), initial)
+        try await edit(.expanded(.group(ai), false), initial)
+        try await edit(.assign(b, to: ai), initial)
+        try await edit(.offset(.card(b), shift), initial)
+        try await edit(.title(.section(section), " 本节 "), initial)
+        try await edit(.expanded(.section(section), false), initial)
+        try await reject(.title(.section(section), "冲突"), initial)
+        try await reject(.offset(.group(ai), .zero), initial)
+        try await reject(.assign(b, to: nil), initial)
+        let changed = try await reload(initial)
+        let next = try await enhance(changed, items: [])
+        let result = try map(next)
+        let group = try XCTUnwrap(result.groups.first { $0.id == ai })
+        XCTAssertTrue(group.retained)
+        XCTAssertFalse(group.expanded)
+        XCTAssertEqual(group.title, "水")
+        XCTAssertEqual(group.cardIDs, [b])
+        XCTAssertEqual(result[a]?.groupID, result.sections[0].defaultGroup)
+        XCTAssertEqual(result.sections[0].title, "本节")
+        XCTAssertFalse(result.sections[0].expanded)
+        XCTAssertEqual(result.offsets, [.group(ai): shift, .card(b): shift])
+
+        try await edit(.resetPosition(.card(b)), next)
+        try await edit(.title(.group(ai), "新主题"), next)
+        let reset = try await reload(next)
+        XCTAssertEqual(reset.mapEdits.offsets, [.group(ai): shift])
+        try await edit(.resetPositions, reset)
+        try await edit(.assign(b, to: nil), reset)
+        try await edit(.createTheme(section, title: "重读", card: a), reset)
+        let latest = try await reload(reset)
+        let saved = try map(latest)
+        XCTAssertEqual(saved.groups.first { $0.id == ai }?.title, "新主题")
+        XCTAssertEqual(saved.groups.first { $0.title == "重读" }?.cardIDs, [a])
+        XCTAssertEqual(saved[b]?.groupID, saved.sections[1].defaultGroup)
+        XCTAssertTrue(saved.offsets.isEmpty)
+    }
+
+    func testManualRelationsNeedLiveEndpointsAndDoNotFollowRedrawnCards() async throws {
+        let shown = try await sample()
+        let first = try map(shown)
+        let card = try XCTUnwrap(first.cards.first)
+        let a = card.id, b = try XCTUnwrap(first.cards.last?.id)
+        try await reject(.connect(.support, from: a, to: a), shown)
+        try await reject(.connect(.support, from: a, to: UUID()), shown)
+        try await edit(.connect(.contrast, from: b, to: a), shown, current: false)
+        let linked = try await reload(shown)
+        try await reject(.connect(.contrast, from: a, to: b), linked)
+        let relation = try XCTUnwrap(map(linked).relations.first)
+        XCTAssertEqual(relation.origin, .manual)
+        let before = cards
+        cards.remove(a)
+        let new = cards.upsert(try XCTUnwrap(card.source.text), action: .mark(.green))
+        XCTAssertNotEqual(a, new)
+        try await saveCards(shown.book)
+        XCTAssertTrue(try map(linked).relations.isEmpty)
+        try await reject(.assign(a, to: nil), linked)
+        cards = before
+        try await reject(.offset(.card(a), .zero), linked)
+        try await saveCards(shown.book)
+        XCTAssertEqual(try map(linked).relations.first?.id, relation.id)
+        try await edit(.remove(relation.id), linked)
+        let removed = try await reload(linked)
+        XCTAssertTrue(try map(removed).relations.isEmpty)
+    }
+
+    func testAcceptAndRemoveKeepOriginalSuggestionAndSkipStaleOrConflictingDecisions() async throws {
+        let initial = try await sample()
+        let first = try map(initial)
+        let a = first.cards[0], b = first.cards[1]
+        let link = try OrganizationRelation(kind: .support, reason: "前者直接支持后者。",
+            from: .init(cardID: a.id, sectionID: a.sectionID, anchor: XCTUnwrap(a.source.text)),
+            to: .init(cardID: b.id, sectionID: b.sectionID, anchor: XCTUnwrap(b.source.text)))
+        let shown = try await enhance(initial, items: [], relations: [link])
+        try await reject(.accept(link.key), shown, current: false)
+        try await edit(.accept(link.key), shown)
+        try await reject(.remove(link.key), shown)
+        let accepted = try await reload(shown)
+        XCTAssertEqual(accepted.mapEdits.relations, [.accepted(link)])
+        XCTAssertEqual(try map(accepted).relations.first?.origin, .accepted)
+        try await edit(.remove(link.key), accepted)
+        let removed = try await reload(accepted)
+        XCTAssertEqual(removed.mapEdits.relations, [.removed(link)])
+        let next = try await enhance(removed, items: [], relations: [link])
+        XCTAssertTrue(try map(next).relations.isEmpty)
+        try await edit(.connect(.support, from: a.id, to: b.id), next)
+        let manual = try await reload(next)
+        XCTAssertEqual(try map(manual).relations.first?.origin, .manual)
+        try await edit(.remove(link.key), manual)
+        let cleared = try await reload(manual)
+        XCTAssertTrue(try map(cleared).relations.isEmpty, "移除手动关系后不应复活先前移除的同义建议")
+    }
+
+    func testNoteAndTwoInkDecisionsStaySeparateThroughReloadAndEvidenceChanges() async throws {
+        let initial = try await sample()
+        let a = try XCTUnwrap(cards.items.first?.id)
+        let page = PageKey(bookID: initial.book.id, index: 0)
+        func ink(_ x: Int) -> InkAttachment {
+            let region = CGRect(x: x, y: 10, width: 30, height: 30)
+            let points = [x, x + 15].map { point in
+                PKStrokePoint(location: CGPoint(x: point, y: 15), timeOffset: Double(point) / 100,
+                              size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+            }
+            let stroke = PKStroke(ink: .init(.pen, color: .blue),
+                                  path: .init(controlPoints: points, creationDate: Date()))
+            return InkAttachment(page: page, region: region,
+                geometry: .init(canvasToPage: .identity, crop: region, rotation: 0),
+                drawingData: PKDrawing(strokes: [stroke]).dataRepresentation(), recognizedText: "手写副本\(x)")
+        }
+        let one = ink(10), two = ink(50)
+        cards.update(a) {
+            $0.note = "个人原备注"
+            $0.attachments = [one, two]
+        }
+        try await saveCards(initial.book)
+        let section = try XCTUnwrap(initial.edition?.items.first?.sectionID)
+        func item(_ source: OrganizationItem.PersonalSource, _ text: String) -> OrganizationItem {
+            .init(kind: .summary, sectionID: section, title: text, summary: text,
+                  cardIDs: [a], personalSources: [source])
+        }
+        let note = OrganizationItem.PersonalSource.note(cardID: a)
+        let first = OrganizationItem.PersonalSource.ink(cardID: a, attachmentID: one.id)
+        let second = OrganizationItem.PersonalSource.ink(cardID: a, attachmentID: two.id)
+        var malformed = item(note, "缺失依据")
+        malformed.personalSources = []
+        XCTAssertFalse(try malformed.references(materials(initial)))
+        let shown = try await enhance(initial, items: [item(note, "备注"), item(first, "甲"), item(second, "乙")])
+        let summaries = try map(shown).summaries
+        try await edit(.decide(summaries[0].id, .rejected), shown)
+        try await edit(.decide(summaries[1].id, .revised("我的甲")), shown)
+        let saved = try await reload(shown)
+        let items = [item(second, "乙新"), item(first, "甲新"), item(note, "备注新")]
+        let reloaded = try await enhance(saved, items: items)
+        let projected = try map(reloaded).summaries
+        XCTAssertEqual(projected.map(\.text), ["乙新", "我的甲", nil])
+        XCTAssertEqual(projected.map(\.original.summary), ["乙新", "甲", "备注"])
+        let bytes = try Data(contentsOf: initial.book.url.deletingLastPathComponent().appending(path: "organization.json"))
+        let json = String(decoding: bytes, as: UTF8.self)
+        for secret in ["个人原备注", "手写副本10", "不入图的草稿"] { XCTAssertFalse(json.contains(secret)) }
+        cards.update(a) { $0.attachments[0].recognizedText = "更正后" }
+        try await saveCards(initial.book)
+        let changed = try await enhance(reloaded, items: items)
+        let edited = try XCTUnwrap(map(changed).summaries.first { $0.id == summaries[1].id })
+        XCTAssertTrue(edited.needsReview)
+        XCTAssertEqual(edited.text, "我的甲")
+    }
+}
+
+extension ChapterMapStoreTests {
+    func testBadCoordinatesUnverifiedTargetsAndWriteFailureLeaveOldFileUntouched() async throws {
+        let shown = try await sample()
+        let file = shown.book.url.deletingLastPathComponent().appending(path: "organization.json")
+        let before = try Data(contentsOf: file)
+        let first = try map(shown)
+        let a = try XCTUnwrap(first.cards.first?.id)
+        let id = try XCTUnwrap(first.summaries.first?.id)
+        for value in [CGFloat.nan, .infinity, .greatestFiniteMagnitude] {
+            try await reject(.offset(.card(a), CGSize(width: value, height: 4)), shown)
+        }
+        try await reject(.assign(a, to: .init(section: id.section, kind: .theme(UUID()))), shown)
+        try await reject(.createTheme(id.section, title: " ", card: a), shown)
+        try await reject(.decide(id, .revised("\n")), shown)
+        try await reject(.decide(id, .rejected), shown, current: false)
+        try await reject(.title(.card(a), "不应改动原卡"), shown)
+        let failing = BookLibrary(root: root, writeOrganization: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        let active = try await reload(shown, in: failing)
+        do {
+            try await failing.editMap(.expanded(.section(id.section), false), in: active, cards: cards,
+                                      sections: materials(active).sections, current: true)
+            XCTFail("写入失败应传给调用者")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        XCTAssertEqual(try Data(contentsOf: file), before)
+    }
+
+    func testDeletedAndReimportedBookCannotReceiveOldEdits() async throws {
+        let shown = try await sample()
+        let snapshot = try materials(shown).sections
+        let copy = folder.appending(path: "备份.pdf")
+        try FileManager.default.copyItem(at: shown.book.url, to: copy)
+        let shelf = try await library.shelf()
+        _ = try await library.delete(XCTUnwrap(shelf.first))
+        let reimported = try await library.importPDF(from: copy)
+        XCTAssertEqual(reimported.id, shown.book.id)
+        do {
+            try await library.editMap(.resetPositions, in: shown, cards: cards, sections: snapshot, current: true)
+            XCTFail("重导不接收旧编辑")
+        } catch OrganizationStoreError.outdated {}
+        let empty = try await library.organizationArchive(for: reimported.id)
+        XCTAssertTrue(empty.records.isEmpty)
+    }
+}
+
+extension ChapterMapStoreTests {
+    func testPendingEnhancementKeepsConcurrentPositionAndTitleWithoutTriggeringAnotherAttempt() async throws {
+        let shown = try await sample()
+        let edition = try XCTUnwrap(shown.edition)
+        let id = try XCTUnwrap(map(shown).summaries.first?.id)
+        let (_, task) = try await library.beginOrganization(for: shown.book, origin: shown.archive.origin,
+            materials: edition.materials, version: edition.version, automatic: false, send: true, makeRecent: true)
+        let pending = try XCTUnwrap(task)
+        let shift = CGSize(width: 9, height: 7)
+        try await edit(.offset(.group(id), shift), shown)
+        try await edit(.title(.group(id), "改名"), shown)
+        try await reject(.title(.group(id), "不应覆盖改名"), shown)
+        let disk = try await library.finishOrganization(for: shown.book, origin: shown.archive.origin,
+            attempt: pending, result: .init(items: [], partial: true))
+        let latest = OrganizationReview(book: shown.book, archive: disk, pages: shown.pages)
+        XCTAssertEqual(latest.mapEdits.groups[id]?.title, "改名")
+        XCTAssertEqual(latest.mapEdits.offsets[.group(id)], shift)
+        XCTAssertEqual(latest.record?.previous, edition)
+        let (_, automatic) = try await library.beginOrganization(for: shown.book, origin: disk.origin,
+            materials: edition.materials, version: edition.version, automatic: true, send: true, makeRecent: false)
+        XCTAssertNil(automatic)
+    }
+
+    func testCorruptDecisionWithDifferentOriginalEvidenceCannotReplaceStoredFile() async throws {
+        let shown = try await sample()
+        var disk = shown.archive
+        var edits = shown.mapEdits
+        let id = try XCTUnwrap(map(shown).summaries.first?.id)
+        var item = try XCTUnwrap(shown.edition?.items.first)
+        item.cardIDs = [UUID()]
+        edits.summaries[id] = .init(original: item, decision: .rejected, version: "old")
+        try disk.setMapEdits(edits, for: shown.pages)
+        do {
+            try await library.saveOrganization(disk, for: shown.book)
+            XCTFail("修订不能引用另一组依据")
+        } catch LibraryError.damaged {}
+        let original = try await reload(shown)
+        XCTAssertEqual(original.archive.origin, shown.archive.origin)
+    }
+}

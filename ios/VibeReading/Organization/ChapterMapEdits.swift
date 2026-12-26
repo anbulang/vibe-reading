@@ -72,3 +72,67 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
     var summaries: [GroupID: SummaryEdit] = [:]
     var relations: [RelationEdit] = []
 }
+
+extension ChapterMapEdits.RelationEdit {
+    var key: OrganizationRelation.Key {
+        switch self {
+        case .accepted(let link), .removed(let link): return link.key
+        case .manual(let kind, let from, let to):
+            let reverse = kind == .contrast && from.uuidString > to.uuidString
+            return .init(kind: kind, from: reverse ? to : from, to: reverse ? from : to)
+        }
+    }
+}
+
+extension ChapterMapEdits {
+    static func validOffset(_ value: CGSize) -> Bool {
+        // 限制极端坐标，给画布合并节点边界、缩放及取整留出余量。
+        abs(value.width) <= 1_000_000 && abs(value.height) <= 1_000_000
+    }
+
+    // 删卡和重整不能抹掉人工决定。这里只校验章范围与建议自身，
+    // 仍能否找到对应的卡、附件和消息由投影再次核对。
+    func valid(in materials: ChapterMaterials) -> Bool {
+        func contains(_ anchor: TextAnchor) -> Bool {
+            anchor.valid && anchor.page.bookID == materials.bookID && materials.pages.contains(anchor.page.index)
+        }
+        func validSection(_ section: SectionKey) -> Bool {
+            let source = section.source
+            return !source.pages.isEmpty && materials.pages.contains(source.pages)
+                && source.heading.map(contains) != false
+        }
+        func validGroup(_ group: GroupID) -> Bool {
+            guard validSection(group.section) else { return false }
+            guard case .ai(let evidence) = group.kind else { return true }
+            return evidence.personalSources?.isEmpty != true && evidence.anchors.allSatisfy {
+                contains($0) && group.section.source.contains($0)
+            }
+        }
+        for (node, value) in offsets {
+            guard Self.validOffset(value) else { return false }
+            switch node {
+            case .section(let id): if !validSection(id) { return false }
+            case .group(let id): if !validGroup(id) { return false }
+            case .card: break
+            }
+        }
+        for (id, edit) in summaries {
+            let original = edit.original
+            guard validGroup(id), !edit.version.isEmpty, original.kind == .summary,
+                  id.section.source.id == original.sectionID, id.kind == .ai(Evidence(original)) else { return false }
+            if case .revised(let text) = edit.decision, text.libraryNameKey.isEmpty { return false }
+        }
+        var keys = Set<OrganizationRelation.Key>()
+        for relation in relations {
+            let key = relation.key
+            guard key.from != key.to, keys.insert(key).inserted else { return false }
+            switch relation {
+            case .manual: break
+            case .accepted(let link), .removed(let link):
+                guard contains(link.from.anchor), contains(link.to.anchor),
+                      link.from.sectionID != link.to.sectionID else { return false }
+            }
+        }
+        return groups.keys.allSatisfy(validGroup) && assignments.values.allSatisfy(validGroup)
+    }
+}

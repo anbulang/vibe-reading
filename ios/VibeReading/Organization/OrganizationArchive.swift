@@ -39,6 +39,8 @@ struct OrganizationArchive: Sendable, Equatable {
         var partial = false
         var enhanced = false
         var relations: [OrganizationRelation] = []
+        // 同一输入也能重新增强。请求身份只用于核对所见结果，不能参与材料版本。
+        var resultID: UUID?
 
         func matches(_ other: Edition) -> Bool {
             version == other.version && chapterRevision == other.chapterRevision && materials == other.materials
@@ -54,6 +56,8 @@ struct OrganizationArchive: Sendable, Equatable {
         var previous: Edition?
         var status: Status = .local
         var processed: Set<String> = []
+        // 跟随书目内的章范围，不随重整切换版次。旧档没有这一项。
+        var mapEdits: ChapterMapEdits?
 
         mutating func select(_ local: Edition) {
             guard !latest.matches(local) else { return }
@@ -155,6 +159,7 @@ struct OrganizationArchive: Sendable, Equatable {
               OrganizationRelation.valid(relations, in: record.latest.materials) else { return false }
         // 首次增强同一版本时不挤走早先版本。手动重整成功后可回看旧的增强结果。
         if record.latest.enhanced { record.previous = record.latest }
+        record.latest.resultID = task.requestID
         record.latest.items = items
         record.latest.relations = relations
         record.latest.partial = partial
@@ -168,6 +173,12 @@ struct OrganizationArchive: Sendable, Equatable {
         guard let index = records.firstIndex(where: { $0.status == .running(task) }) else { return false }
         contents.records[index].status = .retry
         return true
+    }
+
+    mutating func setMapEdits(_ edits: ChapterMapEdits, for pages: Range<Int>) throws {
+        guard let index = records.firstIndex(where: { $0.latest.materials.pages == pages })
+        else { throw OrganizationStoreError.outdated }
+        contents.records[index].mapEdits = edits
     }
 
     mutating func adjust(_ value: Adjustment, section: ChapterMaterials.Section, in materials: ChapterMaterials) {
@@ -191,6 +202,7 @@ extension OrganizationArchive.Edition {
         partial = try values.decode(Bool.self, forKey: .partial)
         enhanced = try values.decode(Bool.self, forKey: .enhanced)
         // 沿用原格式。旧版没有关系记录，不能从摘要推断。
+        resultID = try values.decodeIfPresent(UUID.self, forKey: .resultID)
         relations = try values.decodeIfPresent([OrganizationRelation].self, forKey: .relations) ?? []
     }
 }
@@ -215,7 +227,7 @@ extension OrganizationItem {
                   && !$0.needsReview && section.source.contains($0) }) else { return false }
         let cards = section.cards.filter { cardIDs.isEmpty || cardIDs.contains($0.id) }
         if let personalSources {
-            guard kind == .summary, !cardIDs.isEmpty, personalSources.allSatisfy({ source in
+            guard kind == .summary, !cardIDs.isEmpty, !personalSources.isEmpty, personalSources.allSatisfy({ source in
                 switch source {
                 case .note(let id): return cards.contains { $0.id == id }
                 case .ink(let id, let copy): return cards.contains { $0.id == id && $0.attachmentIDs.contains(copy) }
