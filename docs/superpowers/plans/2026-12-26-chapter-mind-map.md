@@ -87,7 +87,7 @@ XCTAssertEqual(map.cards.count, expectedIDs.count)
 
 **Interfaces:** `OrganizationReview.mapEdits: ChapterMapEdits` 读取本章调整。`BookLibrary.editMap(_ change: ChapterMapChange, in shown: OrganizationReview, cards: ChapterCards, sections: [ChapterMaterials.Section], current: Bool) throws` 在库队列完成核验及写回。`ChapterMapChange` 表示移位、恢复自动位置、改组、新主题、改名折叠、接受或移除关系、修订与拒绝提炼。
 
-- [ ] **Step 1**　先写 `testReorganizingPreservesManualDecisionsAndRejectsStaleWrites`。补齐同材料两次增强、结果更换随机 ID、删后重划、编辑原文后待核对、上一版只读、同名重导、坏坐标和写失败。
+- [x] **Step 1**　先写 `testReorganizingPreservesManualDecisionsAndRejectsStaleWrites`。补齐同材料两次增强、结果更换随机 ID、删后重划、编辑原文后待核对、上一版只读、同名重导、坏坐标和写失败。
 
 ```swift
 XCTAssertEqual(reopened.mapEdits, saved)
@@ -95,10 +95,10 @@ XCTAssertEqual(reopened.edition?.version, originalVersion)
 XCTAssertEqual(try originalRecord(), unchangedRecord)
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapStoreTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　沿用章节存档的原子更新，旧档没有调整时按空处理。落盘前核对本次导入、在看的章与结果、当前卡及目标。稳定来源匹配，保留已修订的内容和原建议，不在存档复制卡、手写和聊天。明示人工决定的来源，不把新回包自动套给旧建议。
-- [ ] **Step 4**　过滤 `ChapterMapStoreTests|ChapterMapTests|OrganizationStoreTests|OrganizationCoordinatorTests`，确认执行了新增用例且零失败。
-- [ ] **Step 5**　按本项路径提交「保存章节脑图调整并保护旧版本」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapStoreTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　沿用章节存档的原子更新，旧档没有调整时按空处理。落盘前核对本次导入、在看的章与结果、当前卡及目标。稳定来源匹配，保留已修订的内容和原建议，不在存档复制卡、手写和聊天。明示人工决定的来源，不把新回包自动套给旧建议。
+- [x] **Step 4**　过滤 `ChapterMapStoreTests|ChapterMapTests|OrganizationStoreTests|OrganizationCoordinatorTests`，确认执行了新增用例且零失败。
+- [x] **Step 5**　按本项路径提交「保存章节脑图调整并保护旧版本」，附测试证据和风险交接，由独立审查者核对。
 
 ### Task 4: 布局、连线和视口几何
 
