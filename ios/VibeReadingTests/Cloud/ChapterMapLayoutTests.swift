@@ -1,0 +1,329 @@
+import XCTest
+@testable import VibeReading
+
+@MainActor
+final class ChapterMapLayoutTests: CloudPDFTestCase {
+    func testFitDragAndCollapsedEdges() throws {
+        let sample = try chapter([0, 1, 0, 0, 2, 1, 0, 0])
+        let initial = sample.map()
+        let a = initial.cards[0].id, b = initial.cards[1].id
+        let group = initial.cards[1].groupID
+        var edits = ChapterMapEdits(relations: [.manual(.example, from: a, to: b)])
+        let layout = ChapterMapLayout(map: sample.map(edits))
+        XCTAssertEqual(layout.frames.count, 8 + 3 + 4)
+        checkGeometry(layout)
+        let left = try XCTUnwrap(layout.frames[.section(initial.sections[0].key)])
+        let right = try XCTUnwrap(layout.frames[.section(initial.sections[1].key)])
+        XCTAssertLessThan(left.maxX, layout.topic.midX)
+        XCTAssertGreaterThan(right.minX, layout.topic.midX)
+        XCTAssertEqual(left.minY, right.minY)
+        XCTAssertGreaterThan(left.minY, layout.topic.maxY)
+
+        let size = CGSize(width: 280, height: 640)
+        var view = ChapterMapViewport(bounds: layout.bounds, size: size)
+        checkFit(view, layout.bounds, size)
+        view.zoom(to: 2, at: CGPoint(x: 140, y: 320))
+        let drag = view.canvasDelta(CGSize(width: 50, height: -16))
+        XCTAssertEqual(drag.width, 25, accuracy: 0.01)
+        XCTAssertEqual(drag.height, -8, accuracy: 0.01)
+        edits.offsets[.group(group)] = drag
+        let moved = ChapterMapLayout(map: sample.map(edits))
+        for node: ChapterMap.Node in [.group(group), .card(b), .card(initial.cards[2].id)] {
+            let before = try XCTUnwrap(layout.frames[node])
+            XCTAssertEqual(moved.frames[node], before.offsetBy(dx: 25, dy: -8))
+        }
+        XCTAssertEqual(layout.frames[.card(a)], moved.frames[.card(a)])
+        XCTAssertNotEqual(try XCTUnwrap(layout.relations.first).points, try XCTUnwrap(moved.relations.first).points)
+        edits.groups[group] = .init(expanded: false)
+        let folded = ChapterMapLayout(map: sample.map(edits))
+        XCTAssertNotNil(folded.frames[.group(group)])
+        XCTAssertNil(folded.frames[.card(b)])
+        XCTAssertNil(folded.frames[.card(initial.cards[2].id)])
+        XCTAssertTrue(folded.relations.isEmpty)
+        checkGeometry(folded)
+        edits.groups[group]?.expanded = true
+        let reopened = ChapterMapLayout(map: sample.map(edits))
+        XCTAssertEqual(reopened.frames, moved.frames)
+        XCTAssertEqual(reopened.relations.first?.points, moved.relations.first?.points)
+    }
+
+    private struct Sample {
+        let book: Book
+        let archive: OrganizationArchive
+        let materials: ChapterMaterials
+        let cards: ChapterCards
+
+        func map(_ edits: ChapterMapEdits = .init(), collapse: Int? = nil) -> ChapterMap {
+            var copy = archive
+            if let collapse {
+                copy.adjust(.init(expanded: false), section: materials.sections[collapse], in: materials)
+            }
+            let review = OrganizationReview(book: book, archive: copy, pages: materials.pages)
+            return ChapterMap(review: review, sections: materials.sections, cards: cards,
+                              edits: edits, supplements: false, current: true)
+        }
+    }
+
+    private func chapter(_ counts: [Int], depths: [Int] = []) throws -> Sample {
+        func word(_ n: Int) -> String { String(format: "w%03d", n) }
+        let book = try makeBook(lines: counts.enumerated().map { i, count in
+            "2.\(i + 1) Topic \(i + 1)\n" + (0..<max(1, count)).map(word).joined(separator: " ")
+        })
+        var cards = ChapterCards()
+        for (page, count) in counts.enumerated() {
+            for n in 0..<count {
+                _ = try cards.upsert(text(word(n), in: book, page: page), action: .mark(.green))
+            }
+        }
+        let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
+        let raw = ChapterMaterials.make(outline: outline, cards: cards)
+        XCTAssertEqual(raw.sections.count, counts.count)
+        let sections = raw.sections.enumerated().map { index, section in
+            let s = section.source
+            return ChapterMaterials.Section(source: .init(title: s.title, pages: s.pages, startOffset: s.startOffset,
+                endOffset: s.endOffset, heading: s.heading, depth: depths.isEmpty ? 1 : depths[index],
+                needsReview: false), cards: section.cards)
+        }
+        let materials = ChapterMaterials(bookID: book.id, chapter: raw.chapter, pages: raw.pages,
+                                         chapterVerified: true, sections: sections)
+        let origin = try OrganizationArchive.Origin(entryID: UUID(), chapterLoadFailed: false,
+            chapterRevision: book.chapterRevision, source: XCTUnwrap(LibrarySourceVersion(book.url)),
+            revision: nil, session: UUID())
+        var archive = OrganizationArchive(origin: origin, contents: .init(bookID: book.id))
+        _ = archive.begin(materials, version: "layout", for: book, automatic: false, send: false)
+        return Sample(book: book, archive: archive, materials: materials, cards: cards)
+    }
+
+    private func checkGeometry(_ layout: ChapterMapLayout) {
+        let frames = [layout.topic] + Array(layout.frames.values) + layout.relations.map(\.label)
+        XCTAssertTrue(frames.allSatisfy { !$0.isEmpty && layout.bounds.contains($0) })
+        for (i, frame) in frames.enumerated() {
+            XCTAssertFalse(frames.dropFirst(i + 1).contains(where: frame.intersects), "重叠 \(frame)")
+        }
+        XCTAssertEqual(Set(layout.branches.map(\.to)), Set(layout.frames.keys))
+        for line in layout.branches {
+            let owner = line.from.map { layout.containers[$0] } ?? layout.bounds
+            let child = layout.containers[line.to] ?? layout.frames[line.to]
+            XCTAssertTrue(child.map { owner?.contains($0) == true } == true)
+            XCTAssertTrue(line.points.allSatisfy(layout.bounds.contains))
+        }
+    }
+
+    private func checkFit(_ view: ChapterMapViewport, _ bounds: CGRect, _ size: CGSize) {
+        let a = view.screenPoint(bounds.origin)
+        let b = view.screenPoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
+        XCTAssertGreaterThan(view.scale, 0)
+        XCTAssertGreaterThan(b.x, a.x)
+        XCTAssertGreaterThan(b.y, a.y)
+        XCTAssertGreaterThanOrEqual(min(a.x, a.y), -0.001)
+        XCTAssertLessThanOrEqual(b.x, size.width + 0.001)
+        XCTAssertLessThanOrEqual(b.y, size.height + 0.001)
+    }
+}
+
+extension ChapterMapLayoutTests {
+    func testEmptyParentsCarryDisplayedDescendantsAndHideEntireBranches() throws {
+        let sample = try chapter([0, 0, 1, 1], depths: [1, 3, 6, 1])
+        let map = sample.map()
+        let outer = ChapterMap.Node.section(map.sections[0].key)
+        let middle = ChapterMap.Node.section(map.sections[1].key)
+        let inner = ChapterMap.Node.section(map.sections[2].key)
+        let group = map.sections[2].defaultGroup
+        let a = map.cards[0].id, b = map.cards[1].id
+        var edits = ChapterMapEdits(assignments: [b: group], relations: [.manual(.support, from: a, to: b)])
+        let initial = ChapterMapLayout(map: sample.map(edits))
+        checkGeometry(initial)
+        XCTAssertEqual(initial.branches.first { $0.to == middle }?.from, outer)
+        XCTAssertEqual(initial.branches.first { $0.to == inner }?.from, middle)
+        XCTAssertEqual(initial.branches.first { $0.to == .card(b) }?.from, .group(group))
+        XCTAssertEqual(initial.relations.count, 1)
+        edits.offsets = [outer: CGSize(width: -8000, height: 7000), middle: CGSize(width: 30, height: 20),
+                         .group(group): CGSize(width: 0, height: 5), .card(b): CGSize(width: -15, height: 10)]
+        let moved = ChapterMapLayout(map: sample.map(edits))
+        let old = try XCTUnwrap(initial.frames[.card(b)])
+        XCTAssertEqual(moved.frames[.card(b)], old.offsetBy(dx: -7985, dy: 7035))
+        let descendant = try XCTUnwrap(moved.frames[.card(b)])
+        XCTAssertTrue(try XCTUnwrap(moved.containers[outer]).contains(descendant))
+        XCTAssertTrue(moved.bounds.contains(descendant))
+        let folded = ChapterMapLayout(map: sample.map(edits, collapse: 0))
+        XCTAssertEqual(Set(folded.frames.keys), [outer, .section(map.sections[3].key)])
+        XCTAssertTrue(folded.relations.isEmpty)
+        checkGeometry(folded)
+    }
+
+    func testParallelRelationsHaveDistinctLabelsAndReachTheCorrectCardEdges() throws {
+        let sample = try chapter([1, 1])
+        let map = sample.map()
+        let a = map.cards[0].id, b = map.cards[1].id
+        let edits = ChapterMapEdits(relations: [.manual(.contrast, from: a, to: b), .manual(.support, from: b, to: a),
+                                                 .manual(.example, from: a, to: b), .manual(.prerequisite, from: a, to: b)])
+        let layout = ChapterMapLayout(map: sample.map(edits))
+        checkGeometry(layout)
+        XCTAssertEqual(Set(layout.relations.map(\.name)), ["对比", "支持", "举例", "前提"])
+        for link in layout.relations {
+            XCTAssertEqual(link.from, link.kind == .support ? b : a)
+            XCTAssertEqual(link.to, link.kind == .support ? a : b)
+            XCTAssertEqual(link.directed, link.kind != .contrast)
+            XCTAssertEqual(link.origin, .manual)
+            XCTAssertTrue(link.points.contains(where: link.label.contains))
+            XCTAssertTrue(link.points.allSatisfy(layout.bounds.contains))
+            for (id, point) in [(link.from, link.points.first), (link.to, link.points.last)] {
+                let box = try XCTUnwrap(layout.frames[.card(id)])
+                let p = try XCTUnwrap(point)
+                XCTAssertTrue(box.insetBy(dx: -0.1, dy: -0.1).contains(p))
+                XCTAssertFalse(box.insetBy(dx: 0.1, dy: 0.1).contains(p))
+            }
+        }
+    }
+
+    func testEmptyAndLargeChaptersFitAndLastCardRemainsReachable() throws {
+        let empty = try chapter(Array(repeating: 0, count: 8)).map()
+        let outline = ChapterMapLayout(map: empty)
+        XCTAssertEqual(outline.frames.count, 8)
+        checkGeometry(outline)
+        let map = try chapter(Array(repeating: 20, count: 8)).map()
+        let layout = ChapterMapLayout(map: map)
+        XCTAssertEqual(layout.frames.count, 8 + 8 + 160)
+        checkGeometry(layout)
+        let size = CGSize(width: 320, height: 560)
+        var view = ChapterMapViewport(bounds: layout.bounds, size: size)
+        checkFit(view, layout.bounds, size)
+        let last = try XCTUnwrap(layout.frames[.card(XCTUnwrap(map.cards.last).id)])
+        view.focus(on: CGPoint(x: last.midX, y: last.midY))
+        XCTAssertEqual(view.scale, 1)
+        XCTAssertTrue(CGRect(origin: .zero, size: size).contains(view.screenPoint(last.origin)))
+        XCTAssertTrue(CGRect(origin: .zero, size: size).contains(view.screenPoint(CGPoint(x: last.maxX, y: last.maxY))))
+        view.fit()
+        checkFit(view, layout.bounds, size)
+    }
+
+    func testZoomPreservesTouchPanStopsAndResizePreservesCentre() {
+        let bounds = CGRect(x: -400, y: 70, width: 1200, height: 800)
+        var view = ChapterMapViewport(bounds: bounds, size: CGSize(width: 600, height: 400))
+        let touch = CGPoint(x: 210, y: 160)
+        let anchor = view.canvasPoint(touch)
+        view.zoom(to: 2, at: touch)
+        XCTAssertEqual(view.screenPoint(anchor), touch)
+        view.pan(by: CGSize(width: 16, height: 26))
+        XCTAssertEqual(view.screenPoint(anchor), CGPoint(x: 226, y: 186))
+        let centre = view.canvasPoint(CGPoint(x: 300, y: 200))
+        view.update(bounds: bounds.insetBy(dx: -50, dy: -50), size: CGSize(width: 320, height: 360))
+        XCTAssertEqual(view.scale, 2)
+        XCTAssertEqual(view.screenPoint(centre), CGPoint(x: 160, y: 180))
+        view.pan(by: CGSize(width: 1e9, height: 1e9))
+        let edge = view.screenPoint(CGPoint(x: -450, y: 20))
+        XCTAssertEqual(edge, .zero)
+        view.pan(by: CGSize(width: -1e9, height: -1e9))
+        XCTAssertEqual(view.screenPoint(CGPoint(x: 850, y: 920)), CGPoint(x: 320, y: 360))
+    }
+
+    func testDegenerateAndNonFiniteGesturesNeverPoisonCoordinates() {
+        for bounds: CGRect in [.zero, .null, .infinite, CGRect(x: -1e6, y: 40, width: 2e6, height: 800)] {
+            var view = ChapterMapViewport(bounds: bounds, size: .zero)
+            for factor: CGFloat in [0, -.infinity, .nan, .greatestFiniteMagnitude] {
+                view.zoom(to: factor, at: .init(x: factor, y: -factor))
+                view.pan(by: .init(width: factor, height: -factor))
+                let p = view.canvasPoint(.init(x: factor, y: -factor))
+                let s = view.screenPoint(p)
+                let d = view.canvasDelta(.init(width: factor, height: -factor))
+                XCTAssertTrue(view.scale > 0 && [view.scale, p.x, p.y, s.x, s.y, d.width, d.height].allSatisfy(\.isFinite))
+            }
+            let size = CGSize(width: 120, height: 300)
+            let valid = CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6)
+            view.update(bounds: valid, size: size)
+            view.fit()
+            checkFit(view, valid, size)
+        }
+    }
+}
+
+extension ChapterMapLayoutTests {
+    func testSiblingSubsectionsShareARowInsideSingleTopLevelBranch() throws {
+        let map = try chapter([0, 1, 1], depths: [1, 2, 2]).map()
+        let layout = ChapterMapLayout(map: map)
+        let first = try XCTUnwrap(layout.frames[.section(map.sections[1].key)])
+        let second = try XCTUnwrap(layout.frames[.section(map.sections[2].key)])
+        XCTAssertEqual(first.minY, second.minY)
+        XCTAssertLessThan(first.maxX, second.minX)
+        checkGeometry(layout)
+    }
+
+    func testDeepBranchDoesNotMultiplyEmptySiblingWidths() throws {
+        // 各层仅最后一个小节有后代。若用同层最宽分支撑开所有列，画布宽度会逐级翻倍。
+        let depths = [1] + (2...7).flatMap { Array(repeating: $0, count: 6) }
+        let map = try chapter(Array(repeating: 0, count: depths.count - 1) + [1], depths: depths).map()
+        let layout = ChapterMapLayout(map: map)
+        XCTAssertEqual(layout.frames.count, depths.count + 2)
+        checkGeometry(layout)
+        let leaf = try XCTUnwrap(layout.containers[.section(XCTUnwrap(map.sections.last).key)])
+        XCTAssertLessThan(layout.bounds.width, leaf.width * CGFloat(depths.count))
+    }
+}
+
+extension ChapterMapLayoutTests {
+    func testCrossSectionRoutesAvoidOtherNodesAndLabels() throws {
+        for count in [6, 20] {
+            let sample = try chapter(Array(repeating: count, count: 8))
+            let cards = sample.map().cards
+            var edits = ChapterMapEdits()
+            for index in 0..<8 {
+                let a = cards[index * count + 1]
+                let b = cards[((index + 5) % 8 + 1) * count - 2]
+                edits.relations.append(.manual(.contrast, from: a.id, to: b.id))
+            }
+            let layout = ChapterMapLayout(map: sample.map(edits))
+            XCTAssertEqual(layout.relations.count, 8)
+            checkRoutes(layout)
+        }
+    }
+
+    func testShorterRelationLabelDoesNotHideLongerLink() throws {
+        let sample = try chapter([0, 1, 0, 0, 2, 1, 0, 0])
+        let cards = sample.map().cards
+        let edits = ChapterMapEdits(relations: [.manual(.support, from: cards[0].id, to: cards[2].id),
+                                                 .manual(.contrast, from: cards[1].id, to: cards[3].id)])
+        let layout = ChapterMapLayout(map: sample.map(edits))
+        XCTAssertEqual(layout.relations.count, 2)
+        checkRoutes(layout)
+    }
+
+    private func checkRoutes(_ layout: ChapterMapLayout) {
+        for link in layout.relations {
+            let path = CGMutablePath()
+            path.addLines(between: link.points)
+            let stroke = path.copy(strokingWithWidth: 1, lineCap: .butt, lineJoin: .round, miterLimit: 1)
+            func crosses(_ rect: CGRect) -> Bool {
+                stroke.intersects(CGPath(rect: rect, transform: nil))
+            }
+            XCTAssertFalse(layout.frames.contains { node, frame in
+                node != .card(link.from) && node != .card(link.to) && crosses(frame)
+            }, "关系穿过无关节点")
+            XCTAssertFalse(layout.relations.contains { $0.id != link.id && crosses($0.label) }, "关系被其他标签遮挡")
+            XCTAssertTrue(link.points.allSatisfy(layout.bounds.contains))
+        }
+    }
+}
+
+extension ChapterMapLayoutTests {
+    func testDragPreviewAddsCanvasDeltaOnceAndMatchesSavedPosition() throws {
+        let sample = try chapter([1, 2])
+        let cards = sample.map().cards
+        let node = ChapterMap.Node.group(cards[1].groupID)
+        var edits = ChapterMapEdits(offsets: [node: CGSize(width: -5, height: 17)],
+                                   relations: [.manual(.example, from: cards[0].id, to: cards[1].id)])
+        let map = sample.map(edits)
+        let start = ChapterMapLayout(map: map)
+        let first = ChapterMapLayout(map: map, dragging: node, by: CGSize(width: 10, height: 10))
+        let last = ChapterMapLayout(map: map, dragging: node, by: CGSize(width: 25, height: -8))
+        let child = try XCTUnwrap(start.frames[.card(cards[1].id)])
+        XCTAssertEqual(first.frames[.card(cards[1].id)], child.offsetBy(dx: 10, dy: 10))
+        XCTAssertEqual(last.frames[.card(cards[1].id)], child.offsetBy(dx: 25, dy: -8))
+        XCTAssertEqual(last.relations.first?.to, cards[1].id)
+        XCTAssertNotEqual(last.relations.first?.points, first.relations.first?.points)
+        edits.offsets[node] = CGSize(width: 20, height: 9)
+        let saved = ChapterMapLayout(map: sample.map(edits))
+        XCTAssertEqual(last.frames, saved.frames)
+        XCTAssertEqual(last.containers, saved.containers)
+        XCTAssertEqual(start.frames, ChapterMapLayout(map: map).frames)
+    }
+}
