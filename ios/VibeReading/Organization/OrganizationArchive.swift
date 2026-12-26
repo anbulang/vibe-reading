@@ -76,6 +76,7 @@ struct OrganizationArchive: Sendable, Equatable {
 
     struct Origin: Equatable, Sendable {
         let entryID: UUID?
+        let chapterLoadFailed: Bool
         let chapterRevision: UUID?
         let source: LibrarySourceVersion
         let revision: UUID?
@@ -84,6 +85,7 @@ struct OrganizationArchive: Sendable, Equatable {
 
     let origin: Origin
     private(set) var contents: Contents
+    var isReadOnly: Bool { origin.chapterLoadFailed }
     var records: [Record] { contents.records }
     var ignoredInkIDs: Set<String> {
         get { contents.ignoredInkIDs }
@@ -95,7 +97,7 @@ struct OrganizationArchive: Sendable, Equatable {
         self.contents = contents
         for i in contents.records.indices {
             if case let .running(task) = contents.records[i].status,
-               task.session != origin.session || task.chapterRevision != origin.chapterRevision {
+               origin.chapterLoadFailed || task.session != origin.session || task.chapterRevision != origin.chapterRevision {
                 self.contents.records[i].status = .retry
             }
         }
@@ -112,7 +114,7 @@ struct OrganizationArchive: Sendable, Equatable {
     /// 未授权时也记为已处理，避免开权限或重启后自动补发。手动重试永远产生新请求。
     mutating func begin(_ materials: ChapterMaterials, version: String, for book: Book,
                         automatic: Bool, send: Bool) -> Attempt? {
-        guard materials.bookID == contents.bookID, book.id == contents.bookID, !version.isEmpty,
+        guard !isReadOnly, materials.bookID == contents.bookID, book.id == contents.bookID, !version.isEmpty,
               book.chapterRevision == origin.chapterRevision,
               let chapter = book.chapter(containing: materials.pages.lowerBound),
               chapter.pages == materials.pages, chapter.title == materials.chapter else { return nil }

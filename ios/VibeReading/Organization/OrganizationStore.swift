@@ -43,19 +43,22 @@ extension BookLibrary {
         let url = file.deletingLastPathComponent().appending(path: "organization.json")
         let saved = try AtomicFiles.read(url, in: root).map { try JSONDecoder().decode(OrganizationFile.self, from: $0) }
         try saved?.validate(bookID: bookID, pageCount: item.pageCount)
-        // 只读版本即可判断在途请求是否仍有效。提交时还要还原并比对完整目录。
-        struct ChapterStamp: Decodable { let revision: UUID }
-        let chapters = file.deletingLastPathComponent().appending(path: "chapters.json")
-        let stamp = try AtomicFiles.read(chapters, in: root).map { try JSONDecoder().decode(ChapterStamp.self, from: $0) }
-        let origin = OrganizationArchive.Origin(entryID: item.entryID, chapterRevision: stamp?.revision, source: source,
-                                                revision: saved?.revision, session: organizationSession)
+        // 只校验分章文件，不重读 PDF 书签。自动目录只参与标记待核对项，不影响分章文件校验。
+        let index = restoringChapters(in: Book(id: bookID, url: file, title: item.title,
+                                               chapters: [], pageCount: item.pageCount ?? 0))
+        // 目录修复后即使恢复原 revision，也不能接受损坏前的快照与请求。其他书仍可继续。
+        let session = index.chapterLoadFailed ? UUID() : organizationSessions[bookID] ?? UUID()
+        organizationSessions[bookID] = session
+        let origin = OrganizationArchive.Origin(entryID: item.entryID, chapterLoadFailed: index.chapterLoadFailed,
+                                                chapterRevision: index.chapterRevision, source: source,
+                                                revision: saved?.revision, session: session)
         return OrganizationArchive(origin: origin, contents: saved?.contents ?? .init(bookID: bookID))
     }
 
     /// 每次修改从最新快照出发。遇到冲突重新读取，只在新快照上合并仍匹配的请求或编辑。
     func saveOrganization(_ archive: OrganizationArchive, for book: Book) throws {
         let disk = try organizationArchive(for: book.id)
-        guard archive.contents.bookID == book.id, archive.origin == disk.origin,
+        guard !disk.isReadOnly, archive.contents.bookID == book.id, archive.origin == disk.origin,
               try localSource(for: book.id) == book.url else { throw OrganizationStoreError.outdated }
         let current = restoringChapters(in: book)
         guard !current.chapterLoadFailed, current.chapterRevision == book.chapterRevision,

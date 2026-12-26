@@ -219,7 +219,6 @@ final class OrganizationStoreTests: LibraryTestCase {
         XCTAssertNil(archive.adjustment(for: uncertain.sections[0], in: uncertain))
     }
 
-
     func testOutOfSpacePreservesPreviousBytesAndAllowsRetry() async throws {
         let normal = BookLibrary(root: root)
         let book = try await fixture(normal)
@@ -330,7 +329,6 @@ final class OrganizationStoreTests: LibraryTestCase {
         XCTAssertNil(recovered.begin(local, version: "A", for: restored, automatic: true, send: true))
     }
 
-
     func testFailedRefreshesKeepLastAIAndReturningToItsVersionUsesItWithoutSending() async throws {
         let library = BookLibrary(root: root)
         let book = try await fixture(library)
@@ -366,4 +364,79 @@ final class OrganizationStoreTests: LibraryTestCase {
         XCTAssertEqual(archive.record(for: local.pages)?.previous?.version, "B")
         XCTAssertEqual(archive.record(for: local.pages)?.status, .local)
     }
+
+    func testBrokenChaptersKeepReadOnlyHistoryAndInvalidateRepliesEvenWithSameRevision() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await fixture(library)
+        let chapterURL = book.url.deletingLastPathComponent().appending(path: "chapters.json")
+        let valid = try Data(contentsOf: chapterURL)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: valid) as? [String: Any])
+        let missingFields = try JSONSerialization.data(withJSONObject: ["revision": try XCTUnwrap(fields["revision"])])
+        let invalidEntries = try JSONSerialization.data(withJSONObject: fields.merging([
+            "entries": [["start": 1, "title": "缺少首页"]]
+        ]) { _, new in new })
+        let local = materials(book)
+        var initial = try await library.organizationArchive(for: book.id)
+        let first = try XCTUnwrap(initial.begin(local, version: "A", for: book, automatic: true, send: true))
+        let item = OrganizationItem(kind: .supplement, sectionID: local.sections[0].id,
+                                    title: "对照", summary: "等量", anchors: [anchor(book, page: 1)])
+        XCTAssertTrue(initial.finish(first, items: [item]))
+        initial.adjust(.init(title: "对照说明", expanded: false), section: local.sections[0], in: local)
+        try await library.saveOrganization(initial, for: book)
+
+        for damaged in [missingFields, invalidEntries, Data("{".utf8)] {
+            var active = try await library.organizationArchive(for: book.id)
+            let task = try XCTUnwrap(active.begin(local, version: "B", for: book, automatic: false, send: true))
+            try await library.saveOrganization(active, for: book)
+            let before = try Data(contentsOf: file(book))
+            var stale = try await library.organizationArchive(for: book.id)
+            XCTAssertTrue(stale.finish(task, items: []))
+            try damaged.write(to: chapterURL, options: .atomic)
+            var history = try await library.organizationArchive(for: book.id)
+            XCTAssertTrue(history.isReadOnly)
+            XCTAssertEqual(history.record(for: local.pages)?.previous?.items, [item])
+            XCTAssertEqual(history.adjustment(for: local.sections[0], in: local)?.title, "对照说明")
+            XCTAssertEqual(history.record(for: local.pages)?.status, .retry)
+            XCTAssertFalse(history.finish(task, items: []))
+            XCTAssertNil(history.begin(local, version: "C", for: book, automatic: false, send: true))
+            for blocked in [history, stale] {
+                do {
+                    try await library.saveOrganization(blocked, for: book)
+                    XCTFail("分章损坏不能写入")
+                } catch OrganizationStoreError.outdated { }
+            }
+            XCTAssertEqual(try Data(contentsOf: file(book)), before)
+            XCTAssertEqual(try Data(contentsOf: chapterURL), damaged)
+            try valid.write(to: chapterURL, options: .atomic)
+            var repaired = try await library.organizationArchive(for: book.id)
+            XCTAssertFalse(repaired.finish(task, items: []), "修复同一目录后旧回包也不能复活")
+            do {
+                try await library.saveOrganization(stale, for: book)
+                XCTFail("修复同一目录后旧快照也应失效")
+            } catch OrganizationStoreError.outdated { }
+        }
+    }
+
+    func testMissingChapterFileAllowsLocalSaveButDamagedAutomaticIndexIsReadOnly() async throws {
+        let library = BookLibrary(root: root)
+        let book = try await library.importPDF(from: sample("未手工调整目录", pages: 3))
+        let chapterURL = book.url.deletingLastPathComponent().appending(path: "chapters.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: chapterURL.path))
+        var automatic = try await library.organizationArchive(for: book.id)
+        XCTAssertFalse(automatic.isReadOnly)
+        automatic.ignoredInkIDs.insert("A")
+        try await library.saveOrganization(automatic, for: book)
+        let before = try Data(contentsOf: file(book))
+        try Data("{".utf8).write(to: chapterURL)
+        var history = try await library.organizationArchive(for: book.id)
+        XCTAssertTrue(history.isReadOnly)
+        XCTAssertEqual(history.ignoredInkIDs, ["A"])
+        history.ignoredInkIDs.insert("B")
+        do {
+            try await library.saveOrganization(history, for: book)
+            XCTFail("损坏的目录不能当作未创建")
+        } catch OrganizationStoreError.outdated { }
+        XCTAssertEqual(try Data(contentsOf: file(book)), before)
+    }
+
 }

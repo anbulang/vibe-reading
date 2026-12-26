@@ -105,7 +105,7 @@ actor BookLibrary {
     private let fm = FileManager.default
     let root: URL
     typealias Write = @Sendable (Data, URL) throws -> Void
-    let organizationSession = UUID()
+    var organizationSessions: [String: UUID] = [:]
     let writeOrganization: Write
     let writeChapters: Write
     let writeCurrent: Write
