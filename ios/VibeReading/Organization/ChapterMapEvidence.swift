@@ -9,14 +9,16 @@ extension ChapterMap {
         var seen = Set<GroupID>()
         for item in items where item.kind == .summary {
             guard let key = keys[item.sectionID] else { continue }
-            let verified = checkedCitations(item)
-            var source = verified ?? item
-            // 无文字摘要的旧决定只沿用到当时那条建议。新版按实际引用重新匹配。
-            if item.textDigests == nil, source.textDigests != nil,
-               let legacy = edits.summaries[.init(section: key, kind: .ai(.init(item)))],
-               legacy.original == item, legacy.version == edition.version {
-                source = item
-            }
+            // 旧回包未保存文字摘要。优先恢复当时做决定时已核实的依据，
+            // 不能从重整前刚改过的备注或手写反推旧建议。
+            let saved = item.textDigests == nil ? edits.summaries.first { id, edit in
+                guard id.section == key, edit.version == edition.version, edit.original.id == item.id else { return false }
+                var original = edit.original
+                original.textDigests = nil
+                return original == item
+            }?.value.original : nil
+            let verified = current ? checkedCitations(saved ?? item) : nil
+            let source = saved ?? verified ?? item
             let evidence = ChapterMapEdits.Evidence(source)
             let id = GroupID(section: key, kind: .ai(evidence))
             guard seen.insert(id).inserted else { continue }

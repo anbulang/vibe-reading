@@ -460,3 +460,36 @@ extension ChapterMapStoreTests {
         XCTAssertFalse(json.contains("临时绿色转写"))
     }
 }
+
+extension ChapterMapStoreTests {
+    func testChangedLiveNotesCannotReconstructOldRejectedOrRevisedSuggestionsBeforeReorganizing() async throws {
+        let initial = try await sample()
+        let first = try map(initial)
+        let items = first.cards.enumerated().map { i, card in
+            cards.update(card.id) { $0.note = "原备注\(i)" }
+            return OrganizationItem(kind: .summary, sectionID: card.sectionID, title: "备注\(i)",
+                                    summary: "旧提炼\(i)", cardIDs: [card.id],
+                                    personalSources: [.note(cardID: card.id)])
+        }
+        try await saveCards(initial.book)
+        let shown = try await enhance(initial, items: items)
+        let summaries = try map(shown).summaries
+        let rejected = try XCTUnwrap(summaries.first?.id)
+        let revised = try XCTUnwrap(summaries.last?.id)
+        try await edit(.decide(rejected, .rejected), shown)
+        try await edit(.decide(revised, .revised("我的保留意见")), shown)
+        for card in first.cards { cards.update(card.id) { $0.note = "稍后才改的备注" } }
+        try await saveCards(initial.book)
+        let reopened = try await reload(shown, in: BookLibrary(root: root))
+        let current = try await reopened.suggestionsAreCurrent(cards: cards)
+        XCTAssertFalse(current)
+        let stale = try map(reopened, current: current)
+        XCTAssertEqual(stale.summaries.count, 2)
+        XCTAssertEqual(stale.summaries.first { $0.id == rejected }?.decision, .rejected)
+        XCTAssertEqual(stale.summaries.first { $0.id == revised }?.text, "我的保留意见")
+        XCTAssertEqual(stale.summaries.compactMap(\.text), ["我的保留意见"])
+        XCTAssertTrue(stale.summaries.allSatisfy { !$0.canDecide && $0.needsReview })
+        let raw = try map(shown, current: false)
+        XCTAssertTrue(raw.summaries.allSatisfy { $0.original.textDigests == nil })
+    }
+}
