@@ -669,3 +669,63 @@ extension OrganizationCoordinatorTests {
         XCTAssertEqual(r.transport.requests.count, 2)
     }
 }
+
+extension OrganizationCoordinatorTests {
+    func testInvalidCrossingCannotTurnIntoArrivalAfterDirectionRecovers() async throws {
+        let r = try await reader()
+        var arrival = ChapterArrival()
+        XCTAssertNil(arrival.observe(book: r.book, page: 1, bottomVisible: false, scrolling: false))
+        XCTAssertNil(arrival.observe(book: r.book, page: 2, bottomVisible: false, scrolling: true, forward: false))
+        XCTAssertNil(arrival.observe(book: r.book, page: 2, bottomVisible: false, scrolling: true, forward: true))
+        XCTAssertNil(arrival.observe(book: r.book, page: 1, bottomVisible: false, scrolling: false))
+        XCTAssertEqual(arrival.observe(book: r.book, page: 2, bottomVisible: false, scrolling: true), r.first)
+    }
+}
+
+extension OrganizationCoordinatorTests {
+    func testZoomBounceAndStationaryCrossingsCannotSendWhenZoomEnds() async throws {
+        let r = try await reader()
+        var arrival = ChapterArrival()
+        func move(_ page: Int, from: CGFloat?, to y: CGFloat, zooming: Bool = false, bounce: Bool = false) async {
+            if let chapter = arrival.sample(book: r.book, page: page, bottomVisible: false,
+                                            previousY: from, currentY: y, zooming: zooming, zoomBouncing: bounce) {
+                await r.coordinator.organize(chapter, manual: false)?.value
+            }
+        }
+        for (zoom, bounce) in [(true, false), (false, true), (true, true), (false, false)] {
+            await move(1, from: nil, to: 100)
+            let y: CGFloat = zoom || bounce ? 140 : 100
+            await move(2, from: 100, to: y, zooming: zoom, bounce: bounce)
+            await move(2, from: y, to: y)
+            await move(2, from: y, to: y + 1)
+            XCTAssertNil(r.coordinator.latestChapter)
+        }
+        // 缩放结束后才收到跨页回调，不能将其归于同一次平移。
+        await move(1, from: nil, to: 100)
+        await move(1, from: 100, to: 120, zooming: true)
+        await move(1, from: 120, to: 140, bounce: true)
+        await move(2, from: 140, to: 160)
+        XCTAssertTrue(r.transport.requests.isEmpty)
+        // 后续重新起手仍然有效，同页重复采样也不丢失出发章。
+        await move(1, from: nil, to: 100)
+        await move(1, from: 100, to: 100)
+        await move(1, from: 100, to: 110)
+        await move(1, from: 110, to: 110)
+        await move(2, from: 110, to: 125)
+        XCTAssertEqual(r.transport.requests.count, 1)
+        XCTAssertEqual(r.coordinator.latestChapter, r.first)
+    }
+
+    func testSameOffsetAloneCannotExposeLastPageBottomAsReading() async throws {
+        let r = try await reader()
+        var arrival = ChapterArrival()
+        func move(_ old: CGFloat?, _ y: CGFloat, bottom: Bool) -> Chapter? {
+            arrival.sample(book: r.book, page: 1, bottomVisible: bottom, previousY: old, currentY: y,
+                           zooming: false, zoomBouncing: false)
+        }
+        XCTAssertNil(move(nil, 100, bottom: false))
+        XCTAssertNil(move(100, 100, bottom: true))
+        XCTAssertNil(move(100, 100, bottom: true))
+        XCTAssertEqual(move(100, 110, bottom: true), r.first)
+    }
+}
