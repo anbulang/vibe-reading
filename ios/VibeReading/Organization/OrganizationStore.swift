@@ -43,7 +43,8 @@ private struct OrganizationFile: Codable {
                       index.bookID == bookID, index.pages == pages,
                       !index.sections.isEmpty, unique(index.sections), unique(index.sections.flatMap(\.cards)),
                       unique(edition.items), index.sections.allSatisfy({ valid($0.source, in: index) }),
-                      edition.items.allSatisfy({ $0.references(index) }) else { throw LibraryError.damaged }
+                      edition.items.allSatisfy({ $0.references(index) }),
+                      OrganizationRelation.valid(edition.relations, in: index) else { throw LibraryError.damaged }
             }
         }
     }

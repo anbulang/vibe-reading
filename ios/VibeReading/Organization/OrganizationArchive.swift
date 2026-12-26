@@ -31,6 +31,7 @@ struct OrganizationArchive: Sendable, Equatable {
         var items: [OrganizationItem] = []
         var partial = false
         var enhanced = false
+        var relations: [OrganizationRelation] = []
 
         func matches(_ other: Edition) -> Bool {
             version == other.version && chapterRevision == other.chapterRevision && materials == other.materials
@@ -139,13 +140,16 @@ struct OrganizationArchive: Sendable, Equatable {
         return request
     }
 
-    mutating func finish(_ task: Attempt, items: [OrganizationItem], partial: Bool = false) -> Bool {
+    mutating func finish(_ task: Attempt, items: [OrganizationItem], partial: Bool = false,
+                         relations: [OrganizationRelation] = []) -> Bool {
         guard let index = records.firstIndex(where: { $0.status == .running(task) }) else { return false }
         var record = records[index]
-        guard items.allSatisfy({ $0.references(record.latest.materials) }) else { return false }
+        guard items.allSatisfy({ $0.references(record.latest.materials) }),
+              OrganizationRelation.valid(relations, in: record.latest.materials) else { return false }
         // 首次增强同一版本时不挤走早先版本。手动重整成功后可回看旧的增强结果。
         if record.latest.enhanced { record.previous = record.latest }
         record.latest.items = items
+        record.latest.relations = relations
         record.latest.partial = partial
         record.latest.enhanced = true
         record.status = .ready
@@ -167,6 +171,20 @@ struct OrganizationArchive: Sendable, Equatable {
     func adjustment(for section: ChapterMaterials.Section, in materials: ChapterMaterials) -> Adjustment? {
         guard materials.bookID == contents.bookID else { return nil }
         return contents.adjustments[section.adjustmentKey(in: materials)]
+    }
+}
+
+extension OrganizationArchive.Edition {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        materials = try values.decode(ChapterMaterials.self, forKey: .materials)
+        version = try values.decode(String.self, forKey: .version)
+        chapterRevision = try values.decodeIfPresent(UUID.self, forKey: .chapterRevision)
+        items = try values.decode([OrganizationItem].self, forKey: .items)
+        partial = try values.decode(Bool.self, forKey: .partial)
+        enhanced = try values.decode(Bool.self, forKey: .enhanced)
+        // 沿用原格式。旧版没有关系记录，不能从摘要推断。
+        relations = try values.decodeIfPresent([OrganizationRelation].self, forKey: .relations) ?? []
     }
 }
 
