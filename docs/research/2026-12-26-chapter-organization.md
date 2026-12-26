@@ -19,7 +19,7 @@ swift test --package-path ios --disable-swift-testing --scratch-path "$scratch/m
 
 ## 自制样章与核对方法
 
-下表是待执行的检查。使用自制 PDF 和临时目录。注入本机传输，检查实际编码后的 HTTP 请求与模拟回包，不读取个人配置。
+下表列出检查场景，结果与未验证项见[六项验收对照](#六项验收对照)。使用自制 PDF 和临时目录。注入本机传输，检查实际编码后的 HTTP 请求与模拟回包，不读取个人配置。
 
 | 场景 | 操作与观察 |
 |---|---|
@@ -80,6 +80,56 @@ swift test --package-path ios --disable-swift-testing --scratch-path "$scratch/m
 | 3,200 | 80 | 97、98、103 | 98 |
 
 首次临时程序缺少包标识，PencilKit 在初始化时退出。给测量程序单独设置测试包标识后重跑，保留所有断言，应用代码不变。以上仅是此 Mac 上规则分布样本的分组和副本生成耗时，未包括 Vision 文字识别、存档和界面。实际手写形态、准确率和 iPad 耗时待单独核对。
+
+## 八小节联合测试
+
+[ChapterOrganizationJourneyTests.testEightSectionRoundTrip](../../ios/VibeReadingTests/Cloud/ChapterOrganizationJourneyTests.swift) 在测试临时目录用 Core Text 生成九页可选文的 PDF，经书库导入后手动把第 9 页拆成第二章。这个自动化样本名为 Bookshop，与上面可导入的中文样书分别核对。使用实际的 PDFKit 定位、原卡会话、PencilKit 笔画与两份本机存档。文字识别结果和服务回包使用测试数据，章末事件由页码和滚动方向驱动。
+
+1. **空章与原卡。** 第一章八节全部折叠。第 2 节同一处换色、加备注，第 5 节经原卡发送流程写入两个问题、两条回答和一个未解追问。其中第二条回答明确更正上一条，另有未发送草稿。只开启原卡权限时，两次到达章末均未请求。开启章末权限并回到同一章末也未补发。
+2. **同页只收录一组。** 第 6 页的两笔相隔 170 点，识别出两组候选。只修正并收录其中一组为「绿色书签」，随后关闭原卡权限。新版默认展开第 2、5、6 节，回查到三张原卡、五条原消息和一份手写副本。重建书库、阅读存档、授权对象与调度器后，原页笔迹字节未变，仅未采纳组仍列为候选。
+3. **检查实际请求。** 解码四份 `URLRequest.httpBody` 的用户 JSON。每份均有正确书目、章名和九条个人材料来源，分别是两段选文、一条备注、三个问题、两个回答和一条已核对的手写文字。核对回答与问题、更正与旧答的编号关系。未检出另一章的原文和备注、未发送草稿、未采纳组、被修正的原识别文字、原墨迹和副本数据、保留正文、书库路径标记、内部标识或测试密钥。
+4. **检查回包和回看。** 开启补充时再提供八段本章原文，受控回包返回三条整理和一条补充。核对第 1 节补充对应的原句和 PDF 位置。关掉补充后隐藏该建议，之后三份请求只提供有材料的三节，不再提供未标记段落。恢复后核对上一版存档的八个标题、三张原卡和补充出处。关闭补充时，界面仍应隐藏未采纳建议。人工标题、阅读位置、草稿和外章备注均保留。
+
+| 操作 | 累计交给本机传输的章末请求 | 核对结果 |
+|---|---:|---|
+| 只允许原卡对话，之后单独授权章末并往返 | 0 | 空章与有原卡的章节均有本机版 |
+| 采纳手写后连续两次到达章末 | 1 | 同一版只发一次，返回有出处的结果 |
+| 关闭补充，随后再到章末并模拟离线 | 2 | 切换开关当下未发，新版失败后可重试 |
+| 手动重试期间撤销章末权限并重新开启 | 3 | 回包未写入，上一版仍可用 |
+| 重建后往返，再连续点两次重试，成功后再次重建并往返 | 4 | 自动补发为零，手动重试合并为一次，最新版保留三条整理 |
+
+## 六项验收对照
+
+下表按 [#12](https://github.com/anbulang/vibe-reading/issues/12) 原顺序记录本地证据，未改 GitHub 勾选状态。iOS 会话与界面列均只核对编译产物。二维脑图、讲解和反馈分别属于 #13、#14、#15。
+
+| 条件 | Mac 已运行 | iOS 仅编译 | 未验证 |
+|---|---|---|---|
+| 1. 全章个人材料与原卡 | 联合测试及[原卡投影](../../ios/VibeReadingTests/Cloud/ChapterMaterialsTests.swift)检查去重、原话、更正、未解问题与草稿排除 | [回原卡与保持会话](../../ios/VibeReadingTests/OrganizationReviewTests.swift) | 真机从材料返回原卡、继续追问 |
+| 2. 每节原文与不确定范围 | 联合测试核对八节入口和三节展开，原卡投影另测同页多节、重名、缺页和失效位置 | [定位与只读预览](../../ios/VibeReadingTests/OrganizationReviewTests.swift) | 实际 PDF 版式、页面滚动及定位提示 |
+| 3. 来源区分与可选补充 | [请求及回包](../../ios/VibeReadingTests/Cloud/OrganizationCloudTests.swift)和[采纳](../../ios/VibeReadingTests/Cloud/OrganizationAdoptionTests.swift)覆盖空章、开关、无效或重复依据、采纳后保留 | [开关、示例整理及原书依据](../../ios/VibeReadingUITests/OrganizationUITests.swift) | 界面区分是否清楚、真实模型选择的重点和表述是否准确 |
+| 4. 本机手写建议 | [合成笔迹](../../ios/VibeReadingTests/Chapters/ChapterInkTests.swift)与采纳测试核对生成、追加、忽略、擦除、重复和过期，未采纳文字未入请求 | [采纳、忽略与失效建议](../../ios/VibeReadingTests/OrganizationReviewTests.swift) | 实笔分组和 Vision 准确率，后续脑图及反馈的排除行为 |
+| 5. 进度、往返、保留与重试 | [调度](../../ios/VibeReadingTests/Cloud/OrganizationCoordinatorTests.swift)与[章节存档](../../ios/VibeReadingTests/Library/OrganizationStoreTests.swift)覆盖跨章、分章变更、切书、写入失败、旧版及重试。联合测试另查人工标题和阅读位置 | [恢复与跳页](../../ios/VibeReadingTests/OrganizationSessionTests.swift)、阅读页提示与主动进入输出 | 真机滚动和缩放、没有意外跳转、讲解记录共存 |
+| 6. 独立授权与有界发送 | [权限](../../ios/VibeReadingTests/Cloud/CloudSettingsTests.swift)、请求和调度测试覆盖旧授权、换服务、撤权、正文预算、超长不分批及识别失败后其余材料仍可整理 | 两项授权独立和受控回包的界面路径 | 真机钥匙串、真实服务的接收、响应和断网恢复 |
+
+## 本次验证命令与结果
+
+2026-12-26 在仓库根目录使用同一个临时构建目录。首次定向运行通过，补充检查书名、小节范围和授权前已有的个人材料后复跑也通过。以下命令可在新的临时目录复现。
+
+```sh
+scratch="$(mktemp -d)"
+swift test --package-path ios --disable-swift-testing --scratch-path "$scratch/mac" --filter ChapterOrganizationJourneyTests
+swift test --package-path ios --disable-swift-testing --scratch-path "$scratch/mac"
+swift test --package-path ios --disable-swift-testing --scratch-path "$scratch/mac" -c release
+xcodegen generate --spec ios/project.yml
+xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration Debug \
+  -destination 'generic/platform=iOS' -derivedDataPath "$scratch/ios" -jobs 2 \
+  CODE_SIGNING_ALLOWED=NO SDK_STAT_CACHE_ENABLE=NO build-for-testing
+xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath "$scratch/ios" -jobs 2 \
+  CODE_SIGNING_ALLOWED=NO SDK_STAT_CACHE_ENABLE=NO build
+```
+
+Mac Debug 和 Release 各通过 414 项，书库 170、云端逻辑 214、分章 30，均为 0 失败。通用 iOS 无签名 Debug 测试构建和 Release 构建成功，均提示因未依赖 AppIntents 而跳过元数据提取。用 `nm` 和 `swift-demangle` 在 Debug 产物中核对到 691 个单元与集成测试方法及 83 个界面测试方法，包含上述联合测试、11 个章末会话与预览方法及 3 个章末界面方法。iOS 方法未执行，不能与 Mac 通过数相加。
 
 ## 尚需单独验证
 
