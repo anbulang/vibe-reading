@@ -31,17 +31,18 @@ enum ChapterInk {
         }
 
         var pending: [Mark] = []
-        for (index, stroke) in drawing.strokes.enumerated() {
+        let strokes = drawing.strokes
+        for (index, stroke) in strokes.enumerated() {
             let ranges = stroke.maskedPathRanges
-            guard !ranges.isEmpty,
-                  StrokeSelection.contains(stroke, geometry: ink.geometry) else { continue }
+            guard let points = visiblePath(stroke, ranges: ranges, geometry: ink.geometry) else { continue }
             let id = identity(stroke, in: ink.geometry)
             guard !collected.contains(id) else { continue }
             let box = stroke.renderBounds.applying(ink.geometry.canvasToPage).intersection(ink.geometry.crop)
             guard !box.isEmpty else { continue }
             // 副本去重认原笔，预览及采纳还要核对当前可见范围。
             let visibleID = digest(id + ranges.map { "\($0.lowerBound)...\($0.upperBound)" }.joined(separator: ","))
-            pending.append(Mark(index: index, box: box, id: visibleID))
+            let samples = Dictionary(grouping: points) { CGPoint(x: floor($0.x / gap), y: floor($0.y / gap)) }
+            pending.append(Mark(index: index, samples: samples, id: visibleID))
         }
 
         return try groups(pending).compactMap { group in
@@ -49,38 +50,86 @@ enum ChapterInk {
             // 不使用整页版本作忽略键，别处增写时，同组仍保持忽略。
             let id = digest("\(page.bookID):\(page.index):" + ids.sorted().joined())
             guard !ignored.contains(id) else { return nil }
-            let copy = try InkAttachment.copy(from: drawing, indices: IndexSet(group.map(\.index)),
+            let copy = try InkAttachment.copy(validatedStrokes: group.map { strokes[$0.index] },
                                               page: page, geometry: ink.geometry)
             return InkCandidate(id: id, revision: ink.revision, strokeIDs: ids, copy: copy)
         }
     }
 
-    private struct Mark {
-        let index: Int
-        let box: CGRect
-        let id: String
+    // 只采样蒙版可见区间，包含每段端点。投影到原页的间隔至多 2 pt。
+    private static func visiblePath(_ stroke: PKStroke, ranges: [ClosedRange<CGFloat>],
+                                    geometry: PageGeometry) -> [CGPoint]? {
+        let projection = stroke.transform.concatenating(geometry.canvasToPage)
+        let scale = hypot(hypot(projection.a, projection.b), hypot(projection.c, projection.d))
+        guard scale.isFinite, scale > 0, !stroke.path.isEmpty, !ranges.isEmpty else { return nil }
+        var points: [CGPoint] = []
+        for range in ranges {
+            points.append(stroke.path.interpolatedLocation(at: range.lowerBound).applying(projection))
+            guard range.lowerBound != range.upperBound else { continue }
+            for point in stroke.path.interpolatedPoints(in: range, by: .distance(2 / scale)) {
+                points.append(point.location.applying(projection))
+            }
+            points.append(stroke.path.interpolatedLocation(at: range.upperBound).applying(projection))
+        }
+        return points.allSatisfy { geometry.crop.contains($0) } ? points : nil
     }
 
-    // 以 PDF 点为单位，允许同一行或字内最多约一个小字（12 pt）的间隔。
-    // 只比较笔画之间的距离，避免大组包围框把内部的独立笔记圈入。
-    private static func groups(_ marks: [Mark]) -> [[Mark]] {
-        var remaining = marks
-        var groups: [[Mark]] = []
-        while let start = remaining.popLast() {
-            var group = [start]
-            var next = 0
-            while next < group.count && !remaining.isEmpty {
-                let nearby = group[next].box.insetBy(dx: -12, dy: -12)
-                remaining.removeAll { mark in
-                    guard nearby.intersects(mark.box) else { return false }
-                    group.append(mark)
-                    return true
+    // 距离以 PDF 点为单位，允许同一字内或字间约一个小字的间隔。
+    private static let gap: CGFloat = 12
+    private typealias Grid = [CGPoint: [Int: [CGPoint]]]
+
+    private struct Mark {
+        let index: Int
+        let samples: [CGPoint: [CGPoint]]
+        let id: String
+
+        // 只比较本格及周围八格内的可见点，避免长斜线的外框误收远处的字。
+        func neighbors(in grid: Grid) -> Set<Int> {
+            var matches = Set<Int>()
+            for (cell, points) in samples {
+                for dx in -1...1 {
+                    for dy in -1...1 {
+                        let other = CGPoint(x: cell.x + CGFloat(dx), y: cell.y + CGFloat(dy))
+                        guard let nearby = grid[other] else { continue }
+                        for (i, candidates) in nearby where !matches.contains(i) {
+                            if points.contains(where: { a in
+                                candidates.contains { b in hypot(a.x - b.x, a.y - b.y) <= gap }
+                            }) { matches.insert(i) }
+                        }
+                    }
                 }
+            }
+            return matches
+        }
+    }
+
+    private static func groups(_ marks: [Mark]) -> [[Mark]] {
+        var grid = Grid()
+        for (i, mark) in marks.enumerated() {
+            for (cell, points) in mark.samples { grid[cell, default: [:]][i] = points }
+        }
+
+        // 入组即从索引移除，避免密集书写反复扫描已连通的笔画。
+        var visited = Set<Int>()
+        func take(_ i: Int) {
+            visited.insert(i)
+            for cell in marks[i].samples.keys { grid[cell]?[i] = nil }
+        }
+
+        var groups: [[Mark]] = []
+        for start in marks.indices where !visited.contains(start) {
+            take(start)
+            var queue = [start]
+            var next = 0
+            while next < queue.count {
+                let neighbors = marks[queue[next]].neighbors(in: grid)
+                neighbors.forEach(take)
+                queue.append(contentsOf: neighbors)
                 next += 1
             }
-            groups.append(group.sorted { $0.index < $1.index })
+            groups.append(queue.sorted().map { marks[$0] })
         }
-        return groups.reversed()
+        return groups
     }
 
     // iPadOS 18 没有 PKStroke.id。投影到原页并量化至 0.01 pt，兼容画布缩放和重新编码。

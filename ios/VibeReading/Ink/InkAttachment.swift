@@ -18,7 +18,13 @@ struct InkAttachment: Identifiable, Codable, Sendable, Equatable {
         guard !indices.isEmpty, indices.allSatisfy({ strokes.indices.contains($0) }) else { throw LibraryError.damaged }
         let selected = indices.map { strokes[$0] }
         guard selected.allSatisfy({ StrokeSelection.contains($0, geometry: geometry) }) else { throw LibraryError.damaged }
-        let copy = PKDrawing(strokes: selected)
+        return try copy(validatedStrokes: selected, page: page, geometry: geometry)
+    }
+
+    /// 圈选核对整笔，章节建议核对蒙版后的可见路径。两者都保留原笔和蒙版。
+    static func copy(validatedStrokes: [PKStroke], page: PageKey, geometry: PageGeometry) throws -> Self {
+        guard !validatedStrokes.isEmpty else { throw LibraryError.damaged }
+        let copy = PKDrawing(strokes: validatedStrokes)
         let region = copy.bounds.applying(geometry.canvasToPage).intersection(geometry.crop)
         let attachment = Self(page: page, region: region, geometry: geometry, drawingData: copy.dataRepresentation())
         guard attachment.valid else { throw LibraryError.damaged }

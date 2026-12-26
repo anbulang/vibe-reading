@@ -132,4 +132,36 @@ final class ChapterInkTests: XCTestCase {
         XCTAssertEqual(saved.recognizedText, "校对后的文字")
         XCTAssertEqual(saved.drawingData, decoded.drawingData)
     }
+
+    func testDistantNoteInsideDiagonalBoundsHasItsOwnCopy() throws {
+        var diagonal = line(40)
+        diagonal.transform = .init(a: 4, b: 4, c: 0, d: 1, tx: -120, ty: -160)
+        let current = ink([diagonal, line(190), line(60)])
+        let candidates = try ChapterInk.candidates(page: page, ink: current, cards: .init(), ignored: [])
+        XCTAssertEqual(candidates.count, 2)
+        // 斜线从 (40,40) 到 (200,200)，穿过 y=60 的字，与 y=190 的字相距甚远。
+        let note = try XCTUnwrap(candidates.first { $0.copy.region.width < 55 })
+        XCTAssertEqual(try lines(note), [190])
+        let kept = try ChapterInk.candidates(page: page, ink: current, cards: .init(), ignored: [note.id])
+        XCTAssertEqual(try kept.map(lines), [[40, 60]])
+    }
+
+    func testErasedOutsideTailAllowsVisiblePartButKeepsLassoRule() throws {
+        var crossing = line(80)
+        crossing.transform = .init(a: 1.75, b: 0, c: 0, d: 1, tx: -80, ty: 0)
+        XCTAssertTrue(try ChapterInk.candidates(page: page, ink: ink([crossing]), cards: .init(), ignored: []).isEmpty)
+        // 原始笔迹跨越页边 x=-10...60，只保留 x=20...60。
+        crossing.mask = .init(rect: CGRect(x: 57.25, y: 76, width: 24, height: 8))
+        let drawing = PKDrawing(strokes: [crossing])
+        XCTAssertThrowsError(try InkAttachment.copy(from: drawing, indices: [0], page: page, geometry: geometry))
+        let current = ink([crossing])
+        let result = try ChapterInk.candidates(page: page, ink: current, cards: .init(), ignored: [])
+        let candidate = try XCTUnwrap(result.first)
+        let copy = try XCTUnwrap(ChapterInk.revalidatedCopy(candidate, page: page, ink: current, cards: .init(), ignored: []))
+        XCTAssertTrue(copy.region.contains(CGPoint(x: 40, y: 80)))
+        XCTAssertGreaterThan(copy.region.minX, 16)
+        let saved = try XCTUnwrap(PKDrawing(data: copy.drawingData).strokes.first)
+        XCTAssertNotNil(saved.mask)
+        XCTAssertEqual(saved.path.first?.location.applying(saved.transform).x, -10)
+    }
 }
