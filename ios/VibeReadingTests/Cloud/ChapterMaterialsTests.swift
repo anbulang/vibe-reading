@@ -333,6 +333,18 @@ extension ChapterMaterialsTests {
         }
     }
 
+    func testDiscardedDuplicateNumbersCannotCorroborateOneRemainingQuantity() throws {
+        let book = try makeBook(lines: ["2.5 kg", "2.5 kg", "2.6 m\nHeight."])
+        var cards = ChapterCards()
+        let mark = try cards.upsert(text("Height", in: book, page: 2), action: .mark(.yellow))
+        let result = try project(book, cards)
+        XCTAssertEqual(result.sections.map { $0.source.pages }, [0..<3])
+        let branch = try XCTUnwrap(result.sections.first(where: \.expanded))
+        XCTAssertNil(branch.source.heading)
+        XCTAssertTrue(branch.source.needsReview)
+        XCTAssertEqual(branch.cards.map(\.id), [mark])
+    }
+
     func testOrderedChineseHeadingsCanBeLocatedAfterReadingSectionNumbers() throws {
         let book = try makeBook(lines: ["第九节 观察", "第十节 对照"])
         let result = try project(book)

@@ -171,8 +171,6 @@ private extension ChapterOutline {
             }
         }
         for (parent, items) in groups {
-            // 单个小数可能是正文中的数量，需同级编号佐证。「第…节」本身已有标题标记。
-            guard parent.isEmpty || items.count >= 2 else { continue }
             var highest = Int.min
             var increasing: Set<Int> = []
             for item in items {
@@ -181,9 +179,11 @@ private extension ChapterOutline {
             }
             var lowest = Int.max
             for item in items.reversed() {
-                if item.value < lowest, increasing.contains(item.position) { accepted.insert(item.position) }
+                if item.value >= lowest { increasing.remove(item.position) }
                 lowest = min(lowest, item.value)
             }
+            // 小数节号需另一个通过顺序核对的同级编号佐证。「第…节」已有标题标记。
+            if parent.isEmpty || increasing.count >= 2 { accepted.formUnion(increasing) }
         }
         var result: [Boundary] = []
         for (i, boundary) in boundaries.enumerated() {
