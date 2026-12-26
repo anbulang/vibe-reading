@@ -6,6 +6,7 @@ private extension OrganizationCoordinator.Status {
         case .running: "整理中"
         case .needsUpdate: "需更新"
         case .failed: "可重试"
+        case .authorizationRequired: "待授权重试"
         case .local: "本机材料"
         case .ready: "已整理"
         case .partial: "部分整理"
@@ -15,6 +16,7 @@ private extension OrganizationCoordinator.Status {
     var icon: String {
         switch self {
         case .running: "hourglass"
+        case .authorizationRequired: "lock.circle"
         case .needsUpdate, .failed: "arrow.clockwise.circle"
         case .ready, .local, .partial: "checkmark.circle"
         }
@@ -271,7 +273,11 @@ private struct OrganizationDetail: View {
             }
             if !previous {
                 if state == .running { ProgressView("整理中，可以继续阅读") }
-                if state == .failed || review.record?.status == .retry {
+                if state == .authorizationRequired {
+                    Text("本机材料已保留。请在设置中重新允许章末 AI 整理，再回到这里手动重试。")
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("organization.reauthorize")
+                } else if state == .failed || (state == nil && review.record?.status == .retry) {
                     Text(session.organization.errors[route.pages].flatMap { active ? $0 : nil }
                          ?? "上次整理未完成，已保留可用材料。").foregroundStyle(.orange)
                 }
@@ -293,7 +299,7 @@ private struct OrganizationDetail: View {
             if !active && !snapshot.readOnly {
                 Button("切换到本书以核对或重整") { perform { try await session.activateOutput(review) } }
                     .buttonStyle(.borderedProminent)
-            } else if active, !previous, !snapshot.readOnly, let chapter {
+            } else if active, !previous, !snapshot.readOnly, state != .authorizationRequired, let chapter {
                 let grant = session.cloudSettings.organizationAuthorization
                 let label = state == .failed ? "重试" : (materials == nil ? "整理本章" : "重新整理")
                 Button(grant != nil ? "\(label) · 联网发送文字" : "\(label) · 仅本机") {

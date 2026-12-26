@@ -73,6 +73,34 @@ final class OrganizationReviewTests: XCTestCase {
 }
 
 extension OrganizationReviewTests {
+    func testSourceAndPageJumpsOnlyDismissAnOverlaidSidebar() async throws {
+        let reader = try await testReader(in: root, pages: 5)
+        defer { reader.stop() }
+        let session = reader.session
+        let book = try XCTUnwrap(session.book)
+        let doc = try XCTUnwrap(reader.pdf.document)
+        let selection = try XCTUnwrap(doc.findString("The targets are shifted by one token.", withOptions: []).last)
+        let anchor = try XCTUnwrap(reader.selection.anchor(from: selection, in: doc, bookID: book.id))
+        for (width, keep) in [(1024.0, true), (820.0, false)] {
+            for markY: CGFloat? in [nil, 0.2, 0.9] {
+                let panel = CardPanelLayout(size: CGSize(width: width, height: 800), visible: true, markY: markY)
+                reader.sidebarInsets = panel.insets
+                reader.view.frame.size = CGSize(width: width - (panel.wide ? panel.width : 0), height: 800)
+                reader.view.layoutIfNeeded()
+                XCTAssertLessThan(reader.view.bounds.width, 960)
+                for target: OrganizationReview.Destination in [.source(.text(anchor)), .page(anchor.page)] {
+                    reader.go(toPage: 0)
+                    session.showsSidebar = true
+                    session.pendingOutputLocation = target
+                    reader.presentOutputLocation()
+                    XCTAssertNil(session.pendingOutputLocation)
+                    XCTAssertEqual(session.page, anchor.page.index)
+                    XCTAssertEqual(session.showsSidebar, keep)
+                }
+            }
+        }
+    }
+
     func testPromptKeepsPreviousChapterAndNavigationReopensTheExactCardWithoutSending() async throws {
         let reader = try await testReader(in: root, pages: 5)
         defer { reader.stop() }

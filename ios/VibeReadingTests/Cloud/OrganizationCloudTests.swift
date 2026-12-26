@@ -675,6 +675,34 @@ extension OrganizationCloudTests {
         }
     }
 
+    func testEnglishPassagesKeepTitlesAndNameInitialsWithoutJoiningOtherSentences() throws {
+        let settings = try configured()
+        let expected = [
+            "Dr.\nLin opened the book.", "It was signed by J. P. Smith.", "Ms. Ngo left.",
+            "The shelf is 3.14 metres long.", "The drawer was labelled A.",
+            "It was filed by J.\nBrown.", "Mr. Li labelled it \"dry.\"", "Dr. Tan waited."
+        ]
+        let pages = expected.enumerated().map { index, text in
+            "1.\(index + 1) 情景\n" + text + " We left at once.\n余下第\(index + 1)行。"
+        }
+        let book = try makeBook(lines: pages, lineStep: 17)
+        let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+        XCTAssertEqual(evidence.input.sources.map(\.text), expected)
+        let anchors = try expected.enumerated().map { try text($0.element, in: book, page: $0.offset) }
+        XCTAssertEqual(evidence.references.compactMap(\.anchor).map(\.key), anchors.map(\.key))
+    }
+
+    func testFilteredTitleLineCannotStartAnOrphanedNameOrJoinAcrossExcludedText() throws {
+        let settings = try configured()
+        let page = "第一节 Water capacity\nA calm day.\nSee Dr.\nLin for water capacity.\n"
+            + "第二节 记录\nMs.\nNgo read /Users/test/private.pdf\non Monday.\nAnother day. We left.\n保留行。"
+        let book = try makeBook(lines: [page], lineStep: 17)
+        var cards = ChapterCards()
+        _ = try cards.upsert(text("See Dr.", in: book), action: .mark(.green))
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        XCTAssertEqual(evidence.input.sources.filter { $0.kind == "passage" }.map(\.text), ["A calm day.", "Another day."])
+    }
+
     func testPassageContinuationRequiresUninterruptedUnmarkedRows() throws {
         let settings = try configured()
         for barrier in ["", "画线处", "path=/Users/test/SECRET.pdf", "实验手册", "Page 12", "重复页眉"] {

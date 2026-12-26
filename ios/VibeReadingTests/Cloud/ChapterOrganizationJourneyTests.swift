@@ -122,16 +122,20 @@ final class ChapterOrganizationJourneyTests: CloudPDFTestCase {
         XCTAssertEqual(record.cards[discussion]?.conversation.draft, "UNSENT-DRAFT")
         XCTAssertEqual(record.cards[outside]?.note, "OTHER-NOTE")
         XCTAssertEqual(record.cards[ink.id]?.attachments, [copy])
+        let persisted = try XCTUnwrap(record.cards[ink.id]?.attachments.first)
+        XCTAssertEqual(try PKDrawing(data: persisted.drawingData).strokes.map(\.randomSeed), [50])
         let page = try await store.loadInk(copy.page)
         XCTAssertEqual(page?.drawingData, original)
         let remaining = try await reopened.inkSuggestions(for: chapter)
         XCTAssertEqual(remaining.map(\.copy.recognizedText), ["UNACCEPTED-INK"])
+        let unaccepted = try XCTUnwrap(remaining.first?.copy)
+        XCTAssertEqual(try PKDrawing(data: unaccepted.drawingData).strokes.map(\.randomSeed), [220])
         let excluded = [book.id, copy.id.uuidString, copy.drawingData.base64EncodedString(),
                         original.base64EncodedString(), "UNSENT-DRAFT", "UNACCEPTED-INK", "RAW-OCR",
                         "OTHER-PAGE", "OTHER-NOTE", "PRIVATE-LIBRARY", "TEST-CREDENTIAL", "%PDF", "RESERVED"]
             + (ids + [outside] + history).map(\.uuidString)
         for (i, request) in service.requests.enumerated() {
-            try checkRequest(request, supplements: i == 0, excluded: excluded)
+            try checkRequest(request, book: book, supplements: i == 0, excluded: excluded)
         }
     }
 
@@ -159,7 +163,13 @@ final class ChapterOrganizationJourneyTests: CloudPDFTestCase {
     private func coordinator(for book: Book) -> OrganizationCoordinator {
         OrganizationCoordinator(library: library, store: store, settings: settings, recognize: { copy in
             let strokes = try PKDrawing(data: copy.drawingData).strokes
-            return strokes.map(\.randomSeed) == [50] ? "RAW-OCR" : "UNACCEPTED-INK"
+            switch strokes.map(\.randomSeed) {
+            case [50]: return "RAW-OCR"
+            case [220]: return "UNACCEPTED-INK"
+            default:
+                XCTFail("识别输入混入了另一组笔画或漏掉了目标笔画")
+                return nil
+            }
         }) { [weak self] in
             guard let self else { return nil }
             return .init(book: book, cards: record.cards, readOnly: false)
@@ -327,7 +337,7 @@ private extension ChapterOrganizationJourneyTests {
         }
     }
 
-    func checkRequest(_ request: URLRequest, supplements: Bool, excluded: [String]) throws {
+    func checkRequest(_ request: URLRequest, book: Book, supplements: Bool, excluded: [String]) throws {
         XCTAssertEqual(request.url?.host, "reader.invalid")
         let input = try Input(request: request)
         XCTAssertEqual(input.title, "Bookshop")
@@ -349,6 +359,17 @@ private extension ChapterOrganizationJourneyTests {
         let passages = input.sources.filter { $0.kind == "passage" }
         XCTAssertEqual(passages.map(\.section), supplements ? Array(1...8) : [])
         XCTAssertTrue(passages.allSatisfy { $0.card == nil })
+        let expected = [
+            "The light reveals the date.", "The two stamps overlap.", "The ink is dry.",
+            "The ledger lists two banks.", "Dates repeat each month.", "The ribbon is green.",
+            "The letter is sealed.", "Return the book before dusk."
+        ]
+        XCTAssertEqual(passages.map(\.text), supplements ? expected : [])
+        let pdf = try XCTUnwrap(PDFDocument(url: book.url))
+        for (page, passage) in passages.enumerated() {
+            let original = try text(passage.text, in: book, page: page)
+            XCTAssertTrue(original.canLocate(in: pdf, bookID: book.id), "第 \(page + 1) 节")
+        }
         let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
             .replacingOccurrences(of: "\\", with: "")
         for sentinel in excluded {

@@ -266,12 +266,15 @@ struct ReaderScreen: View {
                     Button("查看本章材料", systemImage: "rectangle.stack") { showOutput(chapter) }
                         .disabled(session.attachmentPreview != nil)
                         .accessibilityIdentifier("organization.current")
-                    Button(session.cloudSettings.organizationAuthorization == nil ? "在本机整理本章" : "用 AI 整理本章",
-                           systemImage: "sparkles") {
-                        session.organize(chapter, manual: true)
+                    let status = session.organization.status(for: chapter)
+                    if status != .authorizationRequired {
+                        Button(session.cloudSettings.organizationAuthorization == nil ? "在本机整理本章" : "用 AI 整理本章",
+                               systemImage: "sparkles") {
+                            session.organize(chapter, manual: true)
+                        }
+                        .accessibilityIdentifier("organization.manual")
+                        .disabled(!session.canManageChapters || status == .running)
                     }
-                    .accessibilityIdentifier("organization.manual")
-                    .disabled(!session.canManageChapters || session.organization.status(for: chapter) == .running)
                 }
                 Button("设置", systemImage: "gearshape", action: openSettings)
                     .accessibilityIdentifier("reader.settings")

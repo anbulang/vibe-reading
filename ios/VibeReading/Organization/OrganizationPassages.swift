@@ -22,6 +22,26 @@ struct OrganizationPassages {
     private var reserved: Line?
     private var candidates: [String: [Line]] = [:]
 
+    // 在同一原页上先找有姓名上下文的缩写，避免过滤一行后把下一行的姓氏当成新句。
+    // 单个首字母需要署名等线索；其他情况保留句号，例如 “labelled A. We left.”
+    private static func namePeriods(in page: String) -> Set<Int> {
+        guard page.contains(".") else { return [] }
+        let names = #/
+            \b(?:
+                (?:Dr|Mr|Mrs|Ms|Prof)\.\s+(?:[A-Z]\.\s+){0,3}
+              | (?:[A-Z]\.\s+){2,3}
+              | (?:[Bb]y|[Ff]rom|[Ww]ith)\s+[A-Z]\.\s+
+            )(?!(?:We|They|He|She|It|The)\b)[A-Z][a-z]+
+            /#
+        var periods = Set<Int>()
+        for name in page.matches(of: names) {
+            for index in name.0.indices where page[index] == "." {
+                periods.insert(index.utf16Offset(in: page))
+            }
+        }
+        return periods
+    }
+
     init(_ outline: ChapterOutline, cards: ChapterCards, supplements: Bool) throws {
         let book = outline.book
         bookID = book.id
@@ -45,19 +65,23 @@ struct OrganizationPassages {
         for index in outline.chapter.pages {
             try Task.checkCancellation()
             let lines = autoreleasepool { outline.document.page(at: index)?.string ?? "" }
+            let namePeriods = supplements ? Self.namePeriods(in: lines) : []
             for (ordinal, raw) in lines.split(whereSeparator: \.isNewline).enumerated() {
                 let text = String(raw).libraryNameKey
+                guard let range = raw.range(of: text) else { afterStop = false; continue }
+                let offset = range.lowerBound.utf16Offset(in: lines)
                 // 在剔除高亮、路径及页眉之前记下原始句界，避免把被跳过的半句话当作新句。
                 let canStart = afterStop
                 // 行尾与行内共用句界。闭引号或括号只随句末标点保留，小数点和词内句点不截句。
                 let stops = supplements ? text.matches(of: #/(?:[。！？!?]|\.(?=\s|$|[」』”’"）)]))[。！？!?」』”’"）)]*/#)
+                    .filter { !namePeriods.contains(offset + $0.range.lowerBound.utf16Offset(in: text)) }
                     .map { $0.range.upperBound } : []
                 afterStop = sectionTitles.contains(text) || stops.last == text.endIndex
                 let name = text.trimmingCharacters(in: PDFText.headingMargins)
                 guard name.contains(where: \.isLetter), !ChapterRetrieval.resemblesPageLabel(name),
                       Self.allowed(text, bookID: book.id),
-                      name.utf16.count > 240 || headings.isDisjoint(with: ChapterRetrieval.headingCandidates(name, bookID: book.id)),
-                      let range = raw.range(of: text) else { continue }
+                      name.utf16.count > 240 || headings.isDisjoint(with: ChapterRetrieval.headingCandidates(name, bookID: book.id))
+                else { continue }
                 // 反复出现的页眉、页脚不能充当保留正文，也不作为补充依据。
                 let key = PDFText.matchingText(text).replacing(/^\d+\s+|\s+\d+$/, with: "")
                 counts[key, default: 0] += 1
@@ -134,7 +158,14 @@ struct OrganizationPassages {
         let title = PDFText.matchingText(heading).replacing(/^第[零一二三四五六七八九十百〇\d]+节\s*/, with: "")
         let terms = ChapterRetrieval.terms(title).filter { $0.contains(where: \.isLetter) }
         let first = lines.firstIndex { $0.afterStop && $0.range.length <= Self.limit }
-        let fallback = first.map { Excerpt(rows: lines[$0...$0], range: lines[$0].range) }
+        // 如果下一行被过滤或行距不符，不能退回到以称谓或姓名首字母截断的一行。
+        let fallback = lines.firstIndex {
+            $0.afterStop && $0.range.length <= Self.limit && ($0.text.last != "." || $0.stops.last == $0.text.endIndex)
+        }.map { index in
+            let line = lines[index]
+            let length = line.stops.first?.utf16Offset(in: line.text) ?? line.range.length
+            return Excerpt(rows: lines[index...index], range: NSRange(location: line.range.location, length: length))
+        }
         var early: Excerpt?
         var topics: [Excerpt] = []
         var score = 0

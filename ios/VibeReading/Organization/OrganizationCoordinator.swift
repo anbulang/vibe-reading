@@ -9,7 +9,7 @@ final class OrganizationCoordinator {
         let readOnly: Bool
     }
 
-    enum Status: Equatable { case running, needsUpdate, local, ready, partial, failed }
+    enum Status: Equatable { case running, needsUpdate, local, ready, partial, failed, authorizationRequired }
     typealias Recognize = @Sendable (InkAttachment) async throws -> String?
     private typealias Attempt = OrganizationArchive.Attempt
 
@@ -59,7 +59,8 @@ final class OrganizationCoordinator {
         guard let current = input(for: chapter) else { return nil }
         if let job = jobs[pages] {
             guard matches(job.input, current) else { return .needsUpdate }
-            return job.task.isCancelled ? .failed : .running
+            if !job.task.isCancelled { return .running }
+            return job.attempt != nil && settings.organizationAuthorization == nil ? .authorizationRequired : .failed
         }
         guard let record = archive?.record(for: pages) else {
             if errors[pages] != nil { return .failed }
@@ -67,6 +68,8 @@ final class OrganizationCoordinator {
         }
         guard !current.book.chapterLoadFailed, record.latest.chapterRevision == current.book.chapterRevision,
               inputs[pages] == current.content else { return .needsUpdate }
+        // 只有已落盘、同一版的云端失败需要恢复授权。新材料和本机写入失败仍可在本机处理。
+        if record.status == .retry, settings.organizationAuthorization == nil { return .authorizationRequired }
         guard errors[pages] == nil else { return .failed }
         switch record.status {
         case .local: return .local
@@ -107,8 +110,9 @@ final class OrganizationCoordinator {
         }
         inputs = valid
         archive = disk
-        if latestChapter == nil, let last = disk.records.last {
-            latestChapter = current.book.chapter(containing: last.latest.materials.pages.lowerBound)
+        if latestChapter == nil, let pages = disk.contents.recentPages, disk.record(for: pages) != nil,
+           let chapter = current.book.chapter(containing: pages.lowerBound), chapter.pages == pages {
+            latestChapter = chapter
         }
     }
 
@@ -152,6 +156,7 @@ final class OrganizationCoordinator {
         guard let input = input(for: chapter), reading()?.readOnly == false, !input.book.chapterLoadFailed,
               archive?.isReadOnly != true else { return nil }
         let pages = chapter.pages
+        if manual, settings.organizationAuthorization == nil, status(for: chapter) == .authorizationRequired { return nil }
         if let existing = jobs[pages] {
             if !existing.task.isCancelled, matches(existing.input, input) {
                 // 等待自动去重的任务可能直接返回。显式重试只与同授权的手动任务或已发请求合并。
@@ -161,7 +166,11 @@ final class OrganizationCoordinator {
             }
             cancel(existing)
         }
-        latestChapter = chapter
+        // 自动往返命中同一版只做去重，不抢走另一章的进度或重试入口。
+        if manual || inputs[pages] == nil || archive?.record(for: pages)?.latest.chapterRevision != input.book.chapterRevision
+            || inputs[pages] != input.content {
+            latestChapter = chapter
+        }
         errors[pages] = nil
         let id = UUID()
         let task = Task { [weak self] in
@@ -209,7 +218,8 @@ final class OrganizationCoordinator {
             guard valid(job) else { throw OrganizationStoreError.outdated }
             let (saved, attempt) = try await library.beginOrganization(
                 for: book, origin: disk.origin, materials: prepared.materials, version: version,
-                automatic: !job.manual, send: prepared.evidence != nil && job.grant == settings.organizationAuthorization)
+                automatic: !job.manual, send: prepared.evidence != nil && job.grant == settings.organizationAuthorization,
+                makeRecent: latestChapter == input.chapter)
             if let attempt { pending = (disk.origin, attempt) }
             guard valid(job) else { throw OrganizationStoreError.outdated }
             inputs[pages] = content

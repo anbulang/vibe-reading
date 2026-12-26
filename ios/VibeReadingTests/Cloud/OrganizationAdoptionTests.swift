@@ -289,6 +289,41 @@ extension OrganizationAdoptionTests {
 }
 
 extension OrganizationAdoptionTests {
+    func testRenamedChapterReopensAdoptedSupplementAndNewInkWithoutPermittingOldWrites() async throws {
+        let review = try await sample()
+        let item = try XCTUnwrap(review.edition?.items.first)
+        let cards = try await review.accepting(item, cards: .init(), supplements: true)
+        let adopted = try await store.commitReview(review, original: .init(), change: .supplement(item), accepted: cards)
+        let candidate = try await sampleInk(review)
+        let saved = try await store.commitReview(review, original: adopted,
+                                                 change: .ink(candidate, text: "已核对", target: nil))
+        var draft = ChapterDraft(book: review.book)
+        try draft.apply(.update(title: "本章新标题", firstPage: 1), at: 0)
+        _ = try await library.saveChapters(draft, for: review.book)
+
+        let opened = BookLibrary(root: root)
+        let book = try await opened.open(id: review.book.id)
+        let archive = try await opened.organizationArchive(for: book.id)
+        let current = OrganizationReview(book: book, archive: archive, pages: review.pages)
+        let record = try await current.previewRecord(in: ReaderStore(root: root))
+        let latest = try XCTUnwrap(record?.cards)
+        XCTAssertEqual(latest.items.count, 2)
+        XCTAssertEqual(latest, saved.cards)
+        let projected = try await current.sections(cards: latest)
+        XCTAssertEqual(Set(projected.flatMap(\.cards).map(\.id)), Set(latest.items.map(\.id)))
+        XCTAssertTrue(current.visibleItems(cards: latest, supplements: false).isEmpty)
+        XCTAssertFalse(current.visibleItems(cards: latest, supplements: true).contains(item))
+        for card in latest.items {
+            let destination = try await current.destination(.card(card), cards: latest)
+            XCTAssertEqual(destination, .card(card.id, card.source))
+        }
+        XCTAssertFalse(current.canEdit)
+        do {
+            _ = try await opened.checkedReview(current)
+            XCTFail("仅改章名仍须重整后才能写入")
+        } catch OrganizationStoreError.outdated {}
+    }
+
     func testRenameOtherChapterRetainsAcceptedCardButRejectsStaleWrite() async throws {
         let review = try await sample()
         let item = try XCTUnwrap(review.edition?.items.first)

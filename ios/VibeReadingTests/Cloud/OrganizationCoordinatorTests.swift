@@ -189,6 +189,53 @@ final class OrganizationCoordinatorTests: CloudPDFTestCase {
         XCTAssertEqual(r.transport.requests.count, 1)
     }
 
+    func testRevokedCloudRetryWaitsForAuthorizationAndManualSendEvenAfterReopening() async throws {
+        let r = try await reader()
+        r.transport.duringRequest = { throw CloudError.offline }
+        await r.organize()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .failed)
+        try r.settings.disableOrganization()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .authorizationRequired, "不能提示同版仅本机重试")
+        XCTAssertNil(r.coordinator.organize(r.first, manual: true))
+        r.library = BookLibrary(root: r.root)
+        r.coordinator = r.makeCoordinator()
+        try await r.coordinator.reload()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .authorizationRequired)
+        let disk = try await r.disk(r.first)
+        XCTAssertEqual(disk?.status, .retry)
+        XCTAssertEqual(disk?.latest.materials.sections.flatMap(\.cards).map(\.id), [r.mark])
+        try r.settings.enableOrganization()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .failed)
+        r.transport.duringRequest = nil
+        await r.organize()
+        XCTAssertEqual(r.transport.requests.count, 1)
+        await r.organize(manual: true)
+        XCTAssertEqual(r.transport.requests.count, 2)
+        XCTAssertEqual(r.coordinator.status(for: r.first), .ready)
+    }
+
+    func testRevocationDoesNotBlockLocalUpdateOrRetryOfLocalSaveFailure() async throws {
+        let r = try await reader()
+        r.transport.duringRequest = { throw CloudError.offline }
+        await r.organize()
+        try r.settings.disableOrganization()
+        r.cards.update(r.mark) { $0.note = "本机修改" }
+        XCTAssertEqual(r.coordinator.status(for: r.first), .needsUpdate)
+        await r.organize(manual: true)
+        XCTAssertEqual(r.coordinator.status(for: r.first), .local)
+        XCTAssertEqual(r.transport.requests.count, 1)
+
+        let local = try await reader(authorized: false)
+        local.library = BookLibrary(root: local.root, writeOrganization: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        local.coordinator = local.makeCoordinator()
+        await local.organize()
+        XCTAssertEqual(local.coordinator.status(for: local.first), .failed)
+        let retry = try XCTUnwrap(local.coordinator.organize(local.first, manual: true))
+        await retry.value
+        XCTAssertEqual(local.coordinator.status(for: local.first), .failed)
+        XCTAssertTrue(local.transport.requests.isEmpty)
+    }
+
     func testReadOnlyAndFailedPersistencePreventTransmission() async throws {
         let r = try await reader()
         r.readOnly = true
@@ -303,6 +350,66 @@ extension OrganizationCoordinatorTests {
         }
         await r.organize()
         XCTAssertTrue(r.transport.requests.isEmpty)
+    }
+
+    func testReopenFindsChangedFirstChapterAndKeepsPerChapterDeduplication() async throws {
+        let r = try await reader()
+        let second = r.book.chapters[1]
+        await r.organize()
+        await r.coordinator.organize(second, manual: false)?.value
+        XCTAssertEqual(r.coordinator.latestChapter, second)
+        r.cards.update(r.mark) { $0.note = "回到第一章" }
+        r.transport.duringRequest = { throw CloudError.offline }
+        await r.organize()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .failed)
+        XCTAssertEqual(r.transport.requests.count, 2)
+
+        r.library = BookLibrary(root: r.root)
+        r.coordinator = r.makeCoordinator()
+        try await r.coordinator.reload()
+        XCTAssertEqual(r.coordinator.latestChapter, r.first)
+        XCTAssertEqual(r.coordinator.status(for: r.first), .failed)
+        XCTAssertEqual(r.coordinator.status(for: second), .local)
+        await r.coordinator.organize(second, manual: false)?.value
+        XCTAssertEqual(r.coordinator.latestChapter, r.first, "重复到达不改变最近实际处理章")
+        await r.organize()
+        XCTAssertEqual(r.transport.requests.count, 2)
+        XCTAssertEqual(r.coordinator.archive?.record(for: r.first.pages)?.processed.count, 2)
+        XCTAssertEqual(r.coordinator.archive?.record(for: second.pages)?.processed.count, 1)
+    }
+
+    func testSlowerLocalPreparationDoesNotOvertakeLaterChapterAfterRestart() async throws {
+        let r = try await reader(authorized: false)
+        let second = r.book.chapters[1]
+        _ = try await addInk(r)
+        r.recognize = { [unowned r] _ in
+            await r.coordinator.organize(second, manual: false)?.value
+            return "收录手写"
+        }
+        await r.organize()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .local)
+        XCTAssertEqual(r.coordinator.latestChapter, second)
+        r.library = BookLibrary(root: r.root)
+        r.coordinator = r.makeCoordinator()
+        try await r.coordinator.reload()
+        XCTAssertEqual(r.coordinator.latestChapter, second)
+        XCTAssertTrue(r.transport.requests.isEmpty)
+    }
+
+    func testLateFirstChapterResponseDoesNotMovePromptBackAfterRestart() async throws {
+        let r = try await reader()
+        let second = r.book.chapters[1]
+        r.transport.duringRequest = { [unowned r] in
+            await r.coordinator.organize(second, manual: false)?.value
+        }
+        await r.organize()
+        XCTAssertEqual(r.coordinator.status(for: r.first), .ready)
+        XCTAssertEqual(r.coordinator.latestChapter, second)
+        r.library = BookLibrary(root: r.root)
+        r.coordinator = r.makeCoordinator()
+        try await r.coordinator.reload()
+        XCTAssertEqual(r.coordinator.latestChapter, second)
+        XCTAssertEqual(r.transport.requests.count, 1)
     }
 
     func testProcessingAnotherChapterDoesNotLoseFirstOrManualEdits() async throws {

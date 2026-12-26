@@ -162,6 +162,8 @@ final class ReaderController: UIViewController {
             key.bookID == bookID && document.page(at: key.index) != nil
         }
         let error = "来源已变化，请回到输出重新核对。"
+        // 并排时已扣除侧栏宽度。只有实际遮挡正文的浮层才有非零边距。
+        let overlaid = sidebarInsets != .zero
         switch target {
         case .card(let id, let source):
             guard session.record.cards[id]?.source == source, valid(source.page) else { session.notice(error); return }
@@ -179,11 +181,11 @@ final class ReaderController: UIViewController {
         case .source(let source):
             guard valid(source.page), source.text?.canLocate(in: document, bookID: bookID) != false
             else { session.notice(error); return }
-            if view.bounds.width < 960 { session.showsSidebar = false }
+            if overlaid { session.showsSidebar = false }
             if !go(to: source) { session.notice(error) }
         case .page(let key):
             guard valid(key) else { session.notice(error); return }
-            if view.bounds.width < 960 { session.showsSidebar = false }
+            if overlaid { session.showsSidebar = false }
             go(toPage: key.index)
         }
     }

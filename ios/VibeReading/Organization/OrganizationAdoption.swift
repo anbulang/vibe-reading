@@ -14,15 +14,14 @@ struct OrganizationReview: Sendable {
         return current
     }
 
-    // 其他章修改也会刷新全书 revision。本章范围和名称未动时，仍从原书与现有卡片投影。
+    // 改名不改变页段。最新预览会再核对原书小节，写入仍要求同版分章和章名。
     var usesLiveCards: Bool {
-        guard !previous, archive.contents.bookID == book.id, !archive.isReadOnly, !book.chapterLoadFailed,
-              let chapter, let edition else { return false }
-        return edition.materials.chapter == chapter.title && archive.origin.chapterRevision == book.chapterRevision
+        !previous && archive.contents.bookID == book.id && !archive.isReadOnly && !book.chapterLoadFailed
+            && chapter != nil && edition != nil && archive.origin.chapterRevision == book.chapterRevision
     }
 
     var canEdit: Bool {
-        usesLiveCards && edition?.chapterRevision == book.chapterRevision
+        usesLiveCards && edition?.chapterRevision == book.chapterRevision && edition?.materials.chapter == chapter?.title
     }
 
     enum Change: Sendable {

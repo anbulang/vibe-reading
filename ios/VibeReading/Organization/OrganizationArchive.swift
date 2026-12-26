@@ -70,6 +70,8 @@ struct OrganizationArchive: Sendable, Equatable {
     struct Contents: Codable, Equatable, Sendable {
         let bookID: String
         var records: [Record] = []
+        // 老存档没有可靠的开始顺序，缺失时阅读页沿用当前章。
+        var recentPages: Range<Int>?
         var ignoredInkIDs: Set<String> = []
         var adjustments: [String: Adjustment] = [:]
     }
@@ -113,14 +115,15 @@ struct OrganizationArchive: Sendable, Equatable {
     /// 先提交本地版和已处理标记，保存成功后才能发送。版本由调用方据材料及相关设置计算。
     /// 未授权时也记为已处理，避免开权限或重启后自动补发。手动重试永远产生新请求。
     mutating func begin(_ materials: ChapterMaterials, version: String, for book: Book,
-                        automatic: Bool, send: Bool) -> Attempt? {
+                        automatic: Bool, send: Bool, makeRecent: Bool = true) -> Attempt? {
         guard !isReadOnly, materials.bookID == contents.bookID, book.id == contents.bookID, !version.isEmpty,
               book.chapterRevision == origin.chapterRevision,
               let chapter = book.chapter(containing: materials.pages.lowerBound),
               chapter.pages == materials.pages, chapter.title == materials.chapter else { return nil }
         let local = Edition(materials: materials, version: version, chapterRevision: book.chapterRevision)
         let index = records.firstIndex { $0.latest.materials.pages == materials.pages }
-        var record = index.map { records[$0] } ?? Record(latest: local)
+        let existing = index.map { records[$0] }
+        var record = existing ?? Record(latest: local)
         record.select(local)
         let first = record.processed.insert(version).inserted
         var request: Attempt?
@@ -130,6 +133,7 @@ struct OrganizationArchive: Sendable, Equatable {
             record.status = .running(task)
             request = task
         }
+        if makeRecent && (!automatic || existing != record) { contents.recentPages = materials.pages }
         if let index { contents.records[index] = record }
         else { contents.records.append(record) }
         return request

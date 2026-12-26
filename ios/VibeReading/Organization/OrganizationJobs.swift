@@ -25,11 +25,12 @@ extension BookLibrary {
 
     func beginOrganization(for book: Book, origin: OrganizationArchive.Origin,
                            materials: ChapterMaterials, version: String, automatic: Bool,
-                           send: Bool) throws -> (OrganizationArchive, OrganizationArchive.Attempt?) {
+                           send: Bool, makeRecent: Bool) throws -> (OrganizationArchive, OrganizationArchive.Attempt?) {
         var disk = try checkedOrganization(for: book, origin: origin)
-        let previous = disk.record(for: materials.pages)
-        let attempt = disk.begin(materials, version: version, for: book, automatic: automatic, send: send)
-        guard disk.record(for: materials.pages) != previous else { return (disk, nil) }
+        let previous = disk
+        let attempt = disk.begin(materials, version: version, for: book, automatic: automatic,
+                                 send: send, makeRecent: makeRecent)
+        guard disk != previous else { return (disk, nil) }
         try saveOrganization(disk, for: book)
         return (try checkedOrganization(for: book, origin: origin), attempt)
     }
