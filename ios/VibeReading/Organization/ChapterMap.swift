@@ -161,6 +161,28 @@ struct ChapterMap: Sendable {
         }
     }
 
+    // 按原卡位置和实际引用排列主题。同卡依次核对选段、备注、各份手写和各条消息。
+    // 只排序自动归组的候选，不改变读者查看提炼的顺序，也不生成手动归属。
+    private func citationOrder(_ item: OrganizationItem) -> [(Int, Int, Int)] {
+        var order: [(Int, Int, Int)] = []
+        let messages = Set(item.messageIDs)
+        for i in item.cardIDs.compactMap({ index[$0] }).sorted() {
+            let card = cards[i]
+            if let anchor = card.source.text, item.anchors.contains(anchor) { order.append((i, 0, 0)) }
+            if let sources = item.personalSources {
+                if sources.contains(.note(cardID: card.id)) { order.append((i, 1, 0)) }
+                for (j, id) in card.entry.attachmentIDs.enumerated()
+                where sources.contains(.ink(cardID: card.id, attachmentID: id)) {
+                    order.append((i, 2, j))
+                }
+            }
+            for (j, message) in card.entry.messages.enumerated() where messages.contains(message.id) {
+                order.append((i, 3, j))
+            }
+        }
+        return order
+    }
+
     private mutating func arrange(_ edits: ChapterMapEdits, positions: [String: Int]) {
         var titles: [GroupID: String] = [:]
         var order: [GroupID] = []
@@ -169,7 +191,10 @@ struct ChapterMap: Sendable {
             order.append(section.defaultGroup)
             titles[section.defaultGroup] = section.title
         }
-        for summary in summaries where !summary.needsReview && summary.text != nil {
+        let topics = summaries.filter { !$0.needsReview && $0.text != nil }
+            .map { ($0, citationOrder($0.original)) }
+            .sorted { $0.1.lexicographicallyPrecedes($1.1, by: <) }
+        for (summary, _) in topics {
             order.append(summary.id)
             titles[summary.id] = summary.original.title
             for id in summary.original.cardIDs where automatic[id] == nil { automatic[id] = summary.id }

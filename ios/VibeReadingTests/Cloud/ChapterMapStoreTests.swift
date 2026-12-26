@@ -561,3 +561,60 @@ extension ChapterMapStoreTests {
         try await reject(.decide(note.id, .revised("过期")), next)
     }
 }
+
+extension ChapterMapStoreTests {
+    func testReorderingFourSummariesKeepsMovedCollapsedGroupAndOtherCardInPlace() async throws {
+        let base = try await sample()
+        let mark = try XCTUnwrap(cards.items.first?.id)
+        let first = ink(10, in: base.book), second = ink(50, in: base.book)
+        let id = UUID()
+        cards.insert(.init(id: id, source: .ink(first.page, first.region), note: "单卡三份材料",
+                           inkCopies: [first, second]))
+        try await saveCards(base.book)
+        func refresh(_ review: OrganizationReview, _ order: [Int]) async throws -> OrganizationReview {
+            let parsed = try await response(review, order: order)
+            let saved = try await enhance(review, items: parsed.items)
+            library = BookLibrary(root: root)
+            return try await reload(saved)
+        }
+        let shown = try await refresh(base, [1, 2, 3, 4])
+        let graph = try map(shown)
+        let topic = try XCTUnwrap(graph[id]?.groupID)
+        let group = ChapterMap.Node.group(topic)
+        XCTAssertEqual(graph.summaries.first { $0.id == topic }?.original.personalSources, [.note(cardID: id)])
+        try await edit(.offset(group, CGSize(width: -35, height: 55)), shown)
+        try await edit(.expanded(group, false), shown)
+        try await edit(.title(group, "我的分组名称"), shown)
+        var disk = try await reload(shown)
+        let expected = try ChapterMapLayout(map: map(disk))
+        XCTAssertNil(expected.frames[.card(id)])
+        XCTAssertNotNil(expected.frames[group])
+        XCTAssertNotNil(expected.frames[.card(mark)])
+        func permutations(_ ids: [Int]) -> [[Int]] {
+            if ids.isEmpty { return [[]] }
+            return ids.flatMap { n in permutations(ids.filter { $0 != n }).map { [n] + $0 } }
+        }
+        for order in permutations([1, 2, 3, 4]) {
+            disk = try await refresh(disk, order)
+            let next = try map(disk)
+            XCTAssertEqual(next.summaries.map(\.original.summary), order.map { "第\($0)项的解释。" })
+            XCTAssertTrue(next[id]?.groupID == topic, "\(order) 改变了主题")
+            XCTAssertEqual(next.groups.first { $0.id == topic }?.title, "我的分组名称")
+            let layout = ChapterMapLayout(map: next)
+            XCTAssertNil(layout.frames[.card(id)])
+            XCTAssertEqual(layout.frames[group], expected.frames[group])
+            XCTAssertEqual(layout.frames[.card(mark)], expected.frames[.card(mark)])
+        }
+        try await edit(.decide(topic, .rejected), disk)
+        let rejected = try await reload(disk)
+        let next = try map(rejected)
+        let newTopic = try XCTUnwrap(next[id]?.groupID)
+        XCTAssertTrue(newTopic != topic)
+        XCTAssertEqual(next.summaries.first { $0.id == newTopic }?.original.personalSources,
+                       [.ink(cardID: id, attachmentID: first.id)])
+        let reduced = try await refresh(rejected, [1])
+        let restored = try map(reduced)
+        XCTAssertEqual(restored[id]?.groupID, restored.sections[0].defaultGroup)
+        XCTAssertTrue(reduced.mapEdits.assignments.isEmpty)
+    }
+}
