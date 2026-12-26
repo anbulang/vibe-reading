@@ -26,12 +26,14 @@ final class OrganizationUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["输出"].exists)
         tap("reader.output", in: app)
         assertPage("输出", in: app)
+        tap("map.outline", in: app)
         tap("organization.card", in: app)
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
         tap("library.open", in: app)
         tap("library.output", in: app)
         assertPage("输出", in: app)
+        tap("map.outline", in: app)
         tap("organization.original", in: app)
         XCTAssertTrue(app.buttons["book.chapters"].waitForExistence(timeout: 5))
     }
@@ -89,6 +91,7 @@ extension OrganizationUITests {
         XCTAssertFalse(app.buttons["organization.manual"].exists)
         tap("organization.current", in: app)
         assertPage("输出", in: app)
+        tap("map.outline", in: app)
         let message = app.staticTexts["organization.reauthorize"]
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         XCTAssertTrue(message.label.contains("本机材料已保留"))
@@ -112,6 +115,7 @@ extension OrganizationUITests {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: button)], timeout: 12), .completed)
         tap("reader.output", in: app)
         assertPage("输出", in: app)
+        tap("map.outline", in: app)
         let title = app.staticTexts["示例整理 · 本章标记"].firstMatch
         for _ in 0..<4 where !title.exists { app.swipeUp() }
         XCTAssertTrue(title.waitForExistence(timeout: 5))

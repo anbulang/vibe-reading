@@ -20,7 +20,7 @@ struct ChapterMap: Sendable {
     struct Group: Identifiable, Sendable {
         let id: GroupID
         let title: String
-        let expanded: Bool
+        var expanded: Bool
         let cardIDs: [UUID]
         let retained: Bool
     }
@@ -70,6 +70,10 @@ struct ChapterMap: Sendable {
     private(set) var summaries: [Summary] = []
     private(set) var relations: [Relation] = []
     private(set) var offsets: [Node: CGSize] = [:]
+    private var savedSections = Set<SectionKey>()
+
+    func canAdjustSection(_ key: SectionKey) -> Bool { canEdit && savedSections.contains(key) }
+
     private var index: [UUID: Int] = [:]
 
     subscript(id: UUID) -> Card? { index[id].map { cards[$0] } }
@@ -87,6 +91,7 @@ struct ChapterMap: Sendable {
               edition.materials.bookID == review.book.id, review.pages == edition.materials.pages else { return }
 
         let saved = edition.materials
+        savedSections = Set(saved.sections.map { SectionKey(source: $0.source) })
         let live = review.usesLiveCards
         let active = live ? edits : .init()
         let byID = Dictionary(originals.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -235,5 +240,21 @@ private extension ChapterMap.Card {
         let filtered = ChapterMaterials.Card(id: entry.id, needsReview: historical || entry.needsReview || branch.source.needsReview,
                                              attachmentIDs: original.attachments.map(\.id), messages: verified)
         self.init(section: branch.key, entry: filtered, original: original, groupID: branch.defaultGroup)
+    }
+}
+
+extension ChapterMap {
+    /// 只读或尚未纳入存档的小节仅在预览中开合。
+    func previewing(_ expansion: [Node: Bool]) -> Self {
+        guard !expansion.isEmpty else { return self }
+        var copy = self
+        for i in sections.indices where !canAdjustSection(sections[i].key) {
+            if let expanded = expansion[.section(sections[i].key)] { copy.sections[i].expanded = expanded }
+        }
+        guard !canEdit else { return copy }
+        for i in groups.indices {
+            if let expanded = expansion[.group(groups[i].id)] { copy.groups[i].expanded = expanded }
+        }
+        return copy
     }
 }

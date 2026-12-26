@@ -143,6 +143,8 @@ private struct OrganizationDetail: View {
     let showReader: () -> Void
     @State private var previous = false
     @State private var snapshot: OrganizationSnapshot?
+    @State private var generation = UUID()
+    @State private var showingOutline = false
     @State private var failed = false
     @State private var warning: String?
     @State private var activity = false
@@ -182,11 +184,22 @@ private struct OrganizationDetail: View {
         .task(id: load) {
             failed = false
             do {
-                snapshot = try await session.outputSnapshot(route, previous: previous)
+                let latest = try await session.outputSnapshot(route, previous: previous)
+                try Task.checkCancellation()
+                snapshot = latest
+                generation = UUID()
             } catch is CancellationError {}
-            catch { if !Task.isCancelled { failed = true } }
+            catch {
+                guard !Task.isCancelled else { return }
+                if snapshot?.review.previous == previous {
+                    warning = "未能刷新，仍显示上次读取的材料。请重新读取后再操作。"
+                } else {
+                    failed = true
+                }
+            }
         }
         .alert("请核对材料", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
+            Button("重新读取") { refresh += 1 }
             Button("知道了", role: .cancel) {}
         } message: { Text(warning ?? "") }
     }
@@ -205,9 +218,9 @@ private struct OrganizationDetail: View {
         }
     }
 
-    private func detail(_ snapshot: OrganizationSnapshot) -> some View {
+    @ViewBuilder private func detail(_ snapshot: OrganizationSnapshot) -> some View {
         let review = snapshot.review
-        let editable = active && !snapshot.readOnly && review.canEdit
+        let editable = active && snapshot.active && !snapshot.readOnly && review.canEdit
         let actions = OrganizationActions(editable: editable, locate: { location in
             perform {
                 try await session.openSource(location, from: snapshot)
@@ -224,6 +237,23 @@ private struct OrganizationDetail: View {
                 refresh += 1
             }
         })
+        if review.edition != nil {
+            ChapterMapWorkspace(snapshot: snapshot, generation: generation, session: session, actions: actions,
+                                showingOutline: $showingOutline, activity: $activity,
+                                save: { change in
+                try await session.editMap(change, from: snapshot)
+                refresh += 1
+            }, reload: { refresh += 1 }) {
+                outline(snapshot, actions: actions)
+            }
+            .id(review.archive.origin.entryID)
+        } else {
+            outline(snapshot, actions: actions)
+        }
+    }
+
+    private func outline(_ snapshot: OrganizationSnapshot, actions: OrganizationActions) -> some View {
+        let review = snapshot.review
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 header(snapshot)
@@ -235,7 +265,7 @@ private struct OrganizationDetail: View {
                         OrganizationSection(session: session, snapshot: snapshot, section: section,
                                             items: items.filter { $0.sectionID == section.id }, actions: actions)
                     }
-                    if editable, let chapter = review.chapter {
+                    if actions.editable, let chapter = review.chapter {
                         OrganizationHandwriting(session: session, chapter: chapter, cards: snapshot.cards,
                                                 ignored: review.archive.ignoredInkIDs, actions: actions)
                     }
