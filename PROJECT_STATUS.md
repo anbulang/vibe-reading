@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-26 23:48（Asia/Shanghai）
+最后更新：2026-12-27 00:03（Asia/Shanghai）
 更新者：Codex
 交接基线：[`a0438c5`](https://github.com/anbulang/vibe-reading/commit/a0438c5667d11d10804df5054c3ac2928cff3457)（每次接手时重新核对当前分支）
 
@@ -23,6 +23,8 @@
 **[#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** [PR #22](https://github.com/anbulang/vibe-reading/pull/22) 已合入主线。已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。真机与真实服务待验收。
 
 ## 已完成
+
+- 2026-12-27 00:03　#13 [阅读会话](ios/VibeReading/App/ReaderSession+ChapterMap.swift)接入脑图，标题只更新对应原卡，手写回跳核实当前卡和副本。通过独立审查。
 
 - 2026-12-26 23:48　#13 [全章二维布局](ios/VibeReading/Organization/ChapterMapLayout.swift)和[视口换算](ios/VibeReading/Organization/ChapterMapViewport.swift)已通过独立审查。分支可折叠、移动，连线在可见原卡间绕开节点，拖动预览与松手后的布局分开计算。修复移动卡片后层级线穿卡和标签盖住主干。极端重叠或超出计算预算时可能直接连接。
 
@@ -273,7 +275,7 @@
 
 ## 下一步
 
-**#13 二维卡片脑图。** 第 5 项接入阅读会话、原卡编辑和出处定位。已用第二份彩色手写副本复现旧入口在删掉、换卡和换副本后仍能跳转，需要复核所属原卡与附件。
+**#13 二维卡片脑图。** 第 6 项在「输出」接入可缩放、拖动、折叠的脑图，保留原有大纲入口。
 
 **#12 章末整理。** [#12](https://github.com/anbulang/vibe-reading/issues/12) 继续跟踪设备和服务验收。真机安排恢复后，用独立验证版和[自制样书](output/pdf/等雨书店.pdf)核对实际滚动、分屏、回到原文及原卡、实笔和识别准确率。按[六项验收对照](docs/research/2026-12-26-chapter-organization.md#六项验收对照)另行验证真实服务，之后再更新 GitHub 验收状态。
 
@@ -418,6 +420,8 @@
 **后置：** 摄像头录像、完整复杂脑图编辑器、扫描件 OCR、多端同步、间隔重复等，不在首次手写技术验证中一并展开。
 
 ## 验证与限制
+
+- 2026-12-27 00:03　#13 第 5 项 Mac Debug 495 项全过。通用 iPad 测试包编译成功，含 779 个单元测试和 84 个界面测试，未在设备运行。[同词、跨页手写与失败写入](docs/research/2026-12-26-chapter-mind-map.md#同页两处东岸和两份彩色手写)另用样书实测储存与定位逻辑。真机跳转未验证。
 
 - 2026-12-26 23:48　#13 第 4 项 Mac Debug 488/488，通用 iPad 测试包编译成功。[12 个场景、5 种可用尺寸](docs/research/2026-12-26-chapter-mind-map.md#八节样章的画布与定位)复核定位与关系，另记录老版穿卡对照、连续保存和耗时。均未测试真机。
 

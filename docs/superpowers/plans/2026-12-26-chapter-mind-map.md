@@ -125,17 +125,17 @@ XCTAssertTrue(visibleEdgesHaveVisibleEnds)
 
 **Interfaces:** `OrganizationSnapshot.chapterMap(supplements: Bool) -> ChapterMap`，`ReaderSession.editMap(_ change: ChapterMapChange, from snapshot: OrganizationSnapshot) async throws`。沿用 `ReaderSession.openSource(_:from:)`、`OrganizationReview.destination(_:cards:)`、`ReaderSession.editCard(_:title:note:)`。
 
-- [ ] **Step 1**　先写 `testReplacedInkCannotOpenFromOldSnapshot`。检查旧手写副本被移除或同位置替换、同页同词两卡、外章注记、失效快照、换书只读、写失败、标题修改保留备注和草稿。
+- [x] **Step 1**　先写 `testReplacedInkCannotOpenFromOldSnapshot`。检查旧手写副本被移除或同位置替换、同页同词两卡、外章注记、失效快照、换书只读、写失败、标题修改保留备注和草稿。
 
 ```swift
 XCTAssertEqual(current, .source(.ink(replacement.page, replacement.region)))
 XCTAssertEqual(record.cards[cardID]?.attachments, [replacement])
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `OrganizationAdoptionTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　在现有会话锁内复查可写条件与最新材料。前后两次定位核实同一原卡的当前副本和锚点。成功再刷新，失败保留原卡与可恢复入口。只读预览不切书、不写入。
-- [ ] **Step 4**　过滤 `OrganizationAdoptionTests|ChapterMapStoreTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
-- [ ] **Step 5**　按本项路径提交「接入脑图编辑会话并复核原卡与手写来源」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `OrganizationAdoptionTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　在现有会话锁内复查可写条件与最新材料。前后两次定位核实同一原卡的当前副本和锚点。成功再刷新，失败保留原卡与可恢复入口。只读预览不切书、不写入。
+- [x] **Step 4**　过滤 `OrganizationAdoptionTests|ChapterMapStoreTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
+- [x] **Step 5**　按本项路径提交「接入脑图编辑会话并复核原卡与手写来源」，附测试证据和风险交接，由独立审查者核对。
 
 ### Task 6: 在输出中呈现可操作的二维画布
 
