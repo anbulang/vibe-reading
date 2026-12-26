@@ -161,7 +161,7 @@ XCTAssertNil(unexpectedSelection)
 
 **Interfaces:** 用同一 `ChapterMap` 和当前 ID 驱动卡、组、提炼、关系详情，复用 `OrganizationCard`、`InkPreview`、`OrganizationActions`、任务 5 的保存和定位。可独立提取共享展示逻辑。
 
-- [ ] **Step 1**　先写 `testRevisionAndRejectionAreSharedByBothViews`。覆盖重开后修订与拒绝、归组改名、关系双方依据、未答与更正、卡片原题和来源区分、过期操作。
+- [x] **Step 1**　先写 `testRevisionAndRejectionAreSharedByBothViews`。覆盖重开后修订与拒绝、归组改名、关系双方依据、未答与更正、卡片原题和来源区分、过期操作。
 
 ```swift
 XCTAssertEqual(edited.displayText, revision)
@@ -169,10 +169,10 @@ XCTAssertEqual(edited.original.summary, original.summary)
 XCTAssertFalse(visible.contains(rejectedID))
 ```
 
-- [ ] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapReviewTests`。确认新增断言失败或预期接口缺失。
-- [ ] **Step 3**　点选打开可滚动的完整内容，允许编辑原卡短标题、显式改组、新建和改名主题、恢复自动位置。将 AI 推断与作者原文分开，显示有方向的两端证据和理由，可接受或移除。查看原建议、修订、拒绝摘要并同步大纲。提供本地手动关系，用两张当前原卡和固定语义创建，另标为「我的关系」。只读不露写操作。
-- [ ] **Step 4**　过滤 `ChapterMapReviewTests|ChapterMapStoreTests|ChapterMapTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
-- [ ] **Step 5**　按本项路径提交「支持原卡展开、主题归组和逐条核对建议」，附测试证据和风险交接，由独立审查者核对。
+- [x] **Step 2**　用上面的 Swift 命令过滤 `ChapterMapReviewTests`。确认新增断言失败或预期接口缺失。
+- [x] **Step 3**　点选打开可滚动的完整内容，允许编辑原卡短标题、显式改组、新建和改名主题、恢复自动位置。将 AI 推断与作者原文分开，显示有方向的两端证据和理由，可接受或移除。查看原建议、修订、拒绝摘要并同步大纲。提供本地手动关系，用两张当前原卡和固定语义创建，另标为「我的关系」。只读不露写操作。
+- [x] **Step 4**　过滤 `ChapterMapReviewTests|ChapterMapStoreTests|ChapterMapTests`，确认执行了新增用例且零失败。同时编译无签名 Debug 测试包，确认 TEST BUILD SUCCEEDED。
+- [x] **Step 5**　按本项路径提交「支持原卡展开、主题归组和逐条核对建议」，附测试证据和风险交接，由独立审查者核对。
 
 ### Task 8: 自制样章的端到端复验
 
