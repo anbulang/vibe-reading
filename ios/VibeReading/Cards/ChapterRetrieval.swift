@@ -353,7 +353,7 @@ enum ChapterRetrieval {
         "讲讲", "举例", "例子", "理解", "介绍", "能否", "原文", "作者", "本章", "书中", "文中", "这段"
     ]
 
-    private static func terms(_ text: String) -> Set<String> {
+    static func terms(_ text: String) -> Set<String> {
         var words = Set<String>()
         // 用本机分词，避免把「阈值是」里的「值是」当成第二个共同词。
         text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byWords) { term, _, _, stop in

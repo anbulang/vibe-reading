@@ -729,3 +729,89 @@ extension OrganizationCloudTests {
         XCTAssertEqual(evidence.input.sources.map(\.text), [rows[0]])
     }
 }
+
+extension OrganizationCloudTests {
+    func testTopicMatchesChineseAndEnglishSectionTermsInsteadOfIntroductions() throws {
+        let settings = try configured()
+        let expected = [
+            "夜间温度阈值的作用是防止幼苗遭遇冻害。",
+            "蒸腾作用让水分从叶片表面的气孔散失。",
+            "A tank's water capacity is determined by its internal volume."
+        ]
+        let book = try makeBook(lines: [
+            "1.1 夜间温度阈值\n傍晚，观察者走进了温室。\n当气温降低时暖风机启动。\n" + expected[0],
+            "1.2 叶片蒸腾\n窗边摆着几盆花。\n" + expected[1] + "\n这是一项长期观察。",
+            "1.3 Water capacity\nIt started on a Tuesday.\n" + expected[2] + "\nThis line stays here."
+        ])
+        for _ in 0..<2 {
+            let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+            XCTAssertEqual(evidence.input.sources.map(\.text), expected)
+            XCTAssertEqual(evidence.input.sources.map(\.section), [1, 2, 3])
+            let anchors = try expected.enumerated().map { try text($0.element, in: book, page: $0.offset) }
+            XCTAssertEqual(evidence.references.compactMap(\.anchor).map(\.key), anchors.map(\.key))
+        }
+        try settings.setSupplementsEnabled(false)
+        XCTAssertNil(try prepare(book, ChapterCards(), settings))
+    }
+
+    func testTopicFollowsVerifiedHeadingAndStaysWithinCurrentSection() throws {
+        let settings = try configured()
+        let definitions = ["水箱容量由内部尺寸决定。", "水泵流量由叶轮转速决定。"]
+        for (index, title) in ["水箱容量", "水泵流量"].enumerated() {
+            let book = try makeBook(lines: [
+                "1.1 \(title)\n开场白。\n" + definitions.joined(separator: "\n")
+                    + "\n1.2 校验\n保留早期句子。\n\(title)的另一种说法在旁边。\n保留尾行。"
+            ])
+            let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+            XCTAssertEqual(evidence.input.sources.map(\.text), [definitions[index], "保留早期句子。"])
+        }
+    }
+
+    func testTopicReachesLaterPagesWithoutStartingAtTheTailOfAWrappedSentence() throws {
+        let settings = try configured()
+        let full = "根据记录，水箱的\n容量由内部体积决定。"
+        let pages = ["1.1 水箱容量\n先记录日期。"]
+            + (2...6).map { "这是当天第\($0)次观察。" }
+            + ["上午多云。" + full + "其他说明。\n1.2 说明\n测试结束。\n尾行保留。"]
+        let book = try makeBook(lines: pages, lineStep: 17)
+        let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+        XCTAssertEqual(evidence.input.sources.map(\.text), [full, "测试结束。"])
+        XCTAssertEqual(evidence.references.first?.anchor?.key, try text(full, in: book, page: 6).key)
+    }
+
+    func testTopicSkipsReservedMarkedAndUnrelatedSingleWords() throws {
+        let settings = try configured()
+        let marked = "Water capacity is marked."
+        let pages = ["第一节 Water capacity\nFirst usable sentence.\nWater is clear.\n\(marked)\nWater capacity remains private."]
+        let book = try makeBook(lines: pages)
+        var cards = ChapterCards()
+        _ = try cards.upsert(text(marked, in: book), action: .mark(.green))
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        XCTAssertEqual(evidence.input.sources.map(\.text), [marked, "First usable sentence."])
+    }
+}
+
+extension OrganizationCloudTests {
+    func testTopicCannotUseAnOrphanedContinuationAfterAFilteredLine() throws {
+        let settings = try configured()
+        let pages = ["第一节 水箱容量\n原先的观察记录。\n在较低水位时需要\n/Users/test/SECRET.pdf\n水箱容量也应增加。\n下一条记录。\n尾行保留。"]
+        let book = try makeBook(lines: pages, lineStep: 17)
+        let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+        XCTAssertEqual(evidence.input.sources.map(\.text), ["原先的观察记录。"])
+    }
+}
+
+extension OrganizationCloudTests {
+    func testTopicCandidateAfterAnExcludedRowMustHaveARealSentenceStart() throws {
+        let settings = try configured()
+        let full = "水箱容量是内部可容纳的水量。"
+        for prefix in ["", "开头记录。\n"] {
+            let page = "第一节 水箱容量\n" + prefix + "考虑到未标记的\n水箱容量未达标。\n" + full + "\n保留正文。"
+            let book = try makeBook(lines: [page], lineStep: 17)
+            var cards = ChapterCards()
+            _ = try cards.upsert(text("考虑到", in: book), action: .mark(.pink))
+            let evidence = try XCTUnwrap(prepare(book, cards, settings))
+            XCTAssertEqual(evidence.input.sources.filter { $0.kind == "passage" }.map(\.text), [full])
+        }
+    }
+}

@@ -10,6 +10,8 @@ struct OrganizationPassages {
         let range: NSRange
         let text: String
         let key: String
+        let ordinal: Int
+        let afterStop: Bool
     }
 
     let title: String
@@ -32,16 +34,21 @@ struct OrganizationPassages {
         title = metadata(printed) ?? "未命名书籍"
         author = metadata(attributes?[PDFDocumentAttribute.authorAttribute] as? String)
         chapter = metadata(outline.chapter.title)
-        let names = [title, author, chapter, original].compactMap { $0 } + outline.sources.compactMap { $0.heading?.quote }
+        let sectionTitles = Set(outline.sources.compactMap { $0.heading?.quote })
+        let names = [title, author, chapter, original].compactMap { $0 } + sectionTitles
         var headings = Set(names.map { PDFText.titleDigest($0, bookID: book.id) })
         if let digest = book.originalTitleDigest { headings.insert(digest) }
         var rows: [Line] = []
         var counts: [String: Int] = [:]
+        var afterStop = true
         for index in outline.chapter.pages {
             try Task.checkCancellation()
             let lines = autoreleasepool { outline.document.page(at: index)?.string ?? "" }
-            for raw in lines.split(whereSeparator: \.isNewline) {
+            for (ordinal, raw) in lines.split(whereSeparator: \.isNewline).enumerated() {
                 let text = String(raw).libraryNameKey
+                // 在剔除高亮、路径及页眉之前记下原始句界，避免把被跳过的半句话当作新句。
+                let canStart = afterStop
+                afterStop = sectionTitles.contains(text) || text.last.map { "。！？!?.」』”’\"）)".contains($0) } == true
                 let name = text.trimmingCharacters(in: PDFText.headingMargins)
                 guard name.contains(where: \.isLetter), !ChapterRetrieval.resemblesPageLabel(name),
                       Self.allowed(text, bookID: book.id),
@@ -50,7 +57,8 @@ struct OrganizationPassages {
                 // 反复出现的页眉、页脚不能充当保留正文，也不作为补充依据。
                 let key = PDFText.matchingText(text).replacing(/^\d+\s+|\s+\d+$/, with: "")
                 counts[key, default: 0] += 1
-                rows.append(Line(page: index, range: NSRange(range, in: lines), text: text, key: key))
+                rows.append(Line(page: index, range: NSRange(range, in: lines), text: text, key: key,
+                                 ordinal: ordinal, afterStop: canStart))
             }
         }
         rows.removeAll { counts[$0.key] != 1 }
@@ -59,7 +67,8 @@ struct OrganizationPassages {
         if rows.count == 1, let line = reserved {
             let suffix = String(line.text.suffix(max(1, line.text.count / 2)))
             let range = NSRange(location: NSMaxRange(line.range) - suffix.utf16.count, length: suffix.utf16.count)
-            reserved = Line(page: line.page, range: range, text: suffix, key: line.key)
+            reserved = Line(page: line.page, range: range, text: suffix, key: line.key,
+                            ordinal: line.ordinal, afterStop: line.afterStop)
         }
 
         guard supplements else { return }
@@ -75,14 +84,7 @@ struct OrganizationPassages {
                     && (line.page != section.pages.lowerBound || line.range.location >= section.startOffset)
                     && (line.page != section.pages.upperBound - 1 || NSMaxRange(line.range) <= (section.endOffset ?? Int.max))
             }) else { continue }
-            // 记下有未标记正文的小节，只有超限长行时也能说明没有覆盖此节。
-            if let first = candidates[source.id]?.first, first.range.length <= Self.limit {
-                // 末行可能还包含下一句，预算按实际选区核对。
-                guard line.page == first.page, line.range.location - first.range.location < Self.limit else { continue }
-                candidates[source.id, default: []].append(line)
-            } else {
-                candidates[source.id] = [line]
-            }
+            candidates[source.id, default: []].append(line)
         }
     }
 
@@ -117,26 +119,77 @@ struct OrganizationPassages {
             && before.minX < after.maxX && after.minX < before.maxX
     }
 
-    private func sentence(_ lines: [Line], on page: PDFPage, text: NSString) -> NSRange? {
-        guard let first = lines.first else { return nil }
+    private struct Excerpt {
+        let rows: ArraySlice<Line>
+        let range: NSRange
+    }
+
+    /// 先在已过滤的本节文字里找完整句。只比较标题实词的覆盖量，平分时保留靠前的原句。
+    /// 句子可以跨行，遇到断开的行仍要在最终核对时拒绝，不能从折行中间另起一句。
+    private func choices(_ lines: [Line], heading: String) -> [Excerpt] {
+        let title = PDFText.matchingText(heading).replacing(/^第[零一二三四五六七八九十百〇\d]+节\s*/, with: "")
+        let terms = ChapterRetrieval.terms(title).filter { $0.contains(where: \.isLetter) }
+        let first = lines.firstIndex { $0.afterStop && $0.range.length <= Self.limit }
+        let fallback = first.map { Excerpt(rows: lines[$0...$0], range: lines[$0].range) }
+        var early: Excerpt?
+        var best: Excerpt?
+        var score = 0
+        var start: (row: Int, offset: Int)?
+        var words = ""
         for (index, line) in lines.enumerated() {
-            if index > 0, !continues(lines[index - 1], into: line, on: page, text: text) { break }
-            // 保留句号和紧随的引号。小数点和词内句点不截句。
-            if let stop = line.text.firstMatch(of: #/(?:[。！？!?]|\.(?=\s|$|[」』”’"）)]))[。！？!?」』”’"）)]*/#) {
-                let end = line.range.location + line.text[..<stop.range.upperBound].utf16.count
-                return NSRange(location: first.range.location, length: end - first.range.location)
+            if Task.isCancelled { return [] }
+            if index > 0, lines[index - 1].page != line.page || lines[index - 1].ordinal + 1 != line.ordinal {
+                start = nil
+                words = ""
+            }
+            var lower = line.text.startIndex
+            // 连同句号后面的闭引号一起保留，小数点和词内句点不截句。
+            let stops = line.text.matches(of: #/(?:[。！？!?]|\.(?=\s|$|[」』”’"）)]))[。！？!?」』”’"）)]*/#)
+            for i in 0...stops.count {
+                let complete = i < stops.count
+                let end = complete ? stops[i].range.upperBound : line.text.endIndex
+                defer {
+                    lower = end
+                    if complete { start = nil; words = "" }
+                }
+                guard let begin = line.text[lower..<end].firstIndex(where: { !$0.isWhitespace }) else { continue }
+                let piece = NSRange(begin..<end, in: line.text)
+                if start == nil {
+                    guard i > 0 || line.afterStop else { continue }
+                    start = (index, line.range.location + piece.location)
+                }
+                guard let start else { continue }
+                let length = line.range.location + NSMaxRange(piece) - start.offset
+                guard length <= Self.limit else { continue }
+                words += String(line.text[begin..<end])
+                guard complete else { words += " "; continue }
+                let range = NSRange(location: start.offset, length: length)
+                let item = Excerpt(rows: lines[start.row...index], range: range)
+                if let first, start.row == first, start.offset == lines[first].range.location { early = item }
+                guard !terms.isEmpty, score < terms.count else { continue }
+                if let reserved, reserved.page == line.page, NSIntersectionRange(reserved.range, range).length > 0 { continue }
+                let normalized = PDFText.matchingText(words).lowercased()
+                guard terms.contains(where: normalized.contains) else { continue }
+                let overlap = terms.intersection(ChapterRetrieval.terms(normalized)).count
+                // 多词标题只共享一个词时仍取早期原句，避免只因一个常见词改选。
+                if overlap >= min(2, terms.count), overlap > score {
+                    score = overlap
+                    best = item
+                }
             }
         }
-        return nil
+        return [best, early, fallback].compactMap { $0 }
     }
 
     func passage(for section: ChapterOutline.Source, in outline: ChapterOutline) -> Passage {
-        guard let lines = candidates[section.id], let first = lines.first else { return .none }
-        guard let page = outline.document.page(at: first.page), let text = page.string as NSString?
-        else { return .unavailable }
-        // 只采信 PDF 真实连续选区。不能完整取到一句时，保留既有的单行原文入口。
-        for range in [sentence(lines, on: page, text: text), first.range].compactMap({ $0 }) {
-            guard range.length <= Self.limit, NSMaxRange(range) <= min(text.length, page.numberOfCharacters),
+        guard let lines = candidates[section.id], !lines.isEmpty else { return .none }
+        // 只给主题句及早期备选核对 PDFKit 行框和选区，不逐行创建选区。
+        for choice in choices(lines, heading: section.title) {
+            let range = choice.range
+            guard let first = choice.rows.first, let page = outline.document.page(at: first.page),
+                  let text = page.string as NSString?, range.length <= Self.limit,
+                  NSMaxRange(range) <= min(text.length, page.numberOfCharacters),
+                  zip(choice.rows, choice.rows.dropFirst()).allSatisfy({ continues($0, into: $1, on: page, text: text) }),
                   let selection = page.selection(for: range),
                   let anchor = TextAnchor.make(page: .init(bookID: bookID, index: first.page), ranges: [range],
                                                rects: selection.selectionsByLine().map { $0.bounds(for: page) },
