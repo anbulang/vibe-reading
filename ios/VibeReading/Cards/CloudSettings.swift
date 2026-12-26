@@ -80,6 +80,9 @@ final class CloudSettings {
         var credentialID: UUID?
         var enabled = false
         var localOnly = false
+        // #11 存档无章末授权，AI 补充偏好默认开启。
+        var organizationID: UUID?
+        var supplements: Bool?
 
         var service: CloudService? { credentialID.map { CloudService(root: root, credentialID: $0) } }
     }
@@ -88,16 +91,23 @@ final class CloudSettings {
     private struct Credential: Codable {
         let service: CloudService
         let key: String
+        var revokedOrganizationID: UUID?
     }
 
     private let storage: any CloudStorage
     private let transport: CloudTransport
     private var preferences = Preferences()
+    // 与最后一次读写成功的原值比较。一次撤权写入失败不影响另一项仍有效的授权。
+    private var savedPreferences: Data?
     // 保存中断后只记住可确认清除的身份，不能据此授权或恢复历史。
     private var unpairedCredential: CloudService?
     private(set) var authorization: CloudAuthorization?
     private(set) var needsDisableRetry = false
-    @ObservationIgnored private var pending: [UUID: Task<CloudAnswer, Error>] = [:]
+    private(set) var organizationAuthorization: CloudAuthorization?
+    private(set) var needsOrganizationDisableRetry = false
+    @ObservationIgnored var onOrganizationRevoke: (() -> Void)?
+    var supplementsEnabled: Bool { preferences.supplements ?? true }
+    @ObservationIgnored private var pending: [UUID: (organization: Bool, cancel: () -> Void)] = [:]
     @ObservationIgnored var onRevoke: (() -> Void)?
 
     var root: String { preferences.root }
@@ -135,13 +145,18 @@ final class CloudSettings {
         self.storage = storage
         self.transport = transport
         // 偏好丢失或损坏时也要找出残留密钥。默认配置没有配对身份，不能据此恢复授权。
+        savedPreferences = storage.preferences
         preferences = storedPreferences() ?? Preferences()
         let stored = try? storedCredential()
         guard let service, stored?.service == service else {
             unpairedCredential = stored?.service
             preferences.credentialID = nil
             preferences.enabled = false
+            preferences.organizationID = nil
             return
+        }
+        if let id = preferences.organizationID, id != stored?.revokedOrganizationID {
+            organizationAuthorization = CloudAuthorization(service: service, model: preferences.model)
         }
         if preferences.enabled && !preferences.localOnly {
             authorization = CloudAuthorization(service: service, model: preferences.model)
@@ -163,7 +178,7 @@ final class CloudSettings {
         if let newKey, !CloudChat.validKey(newKey) { throw CloudError.invalidKey }
         let changedAddress = root != self.root
         guard changedAddress || model != self.model || newKey != nil else { return }
-        try revoke(localOnly: localOnly)
+        try revoke(chat: true, organization: true)
         var updated = preferences
         updated.root = root
         updated.model = model
@@ -201,7 +216,7 @@ final class CloudSettings {
             return
         }
         guard hasKey else { throw CloudError.invalidKey }
-        try revoke(localOnly: localOnly)
+        try revoke(chat: true, organization: true)
         try storage.writeCredential(nil)
         preferences.credentialID = nil
         try persist(preferences)
@@ -221,30 +236,77 @@ final class CloudSettings {
         return grant
     }
 
-    /// 即使本机写入失败也立即停止收发。调用方应提示读者重试保存关闭状态。
-    func disable() throws { try revoke(localOnly: true) }
+    @discardableResult
+    func enableOrganization() throws -> CloudAuthorization {
+        guard let service else { throw CloudError.invalidKey }
+        _ = try key(for: service)
+        if let organizationAuthorization { return organizationAuthorization }
+        var updated = preferences
+        updated.organizationID = UUID()
+        try persist(updated)
+        let grant = CloudAuthorization(service: service, model: model)
+        organizationAuthorization = grant
+        return grant
+    }
 
-    private func revoke(localOnly: Bool) throws {
+    func setSupplementsEnabled(_ enabled: Bool) throws {
+        guard enabled != supplementsEnabled else { return }
+        var updated = preferences
+        updated.supplements = enabled
+        try persist(updated)
+        for task in pending.values where task.organization { task.cancel() }
+    }
+
+    /// 即使本机写入失败也立即停止收发。调用方应提示读者重试保存关闭状态。
+    func disable() throws {
+        preferences.localOnly = true
+        try revoke(chat: true, organization: false)
+    }
+
+    func disableOrganization() throws { try revoke(chat: false, organization: true) }
+
+    private func revoke(chat: Bool, organization: Bool) throws {
         let wasEnabled = authorization != nil
-        authorization = nil
-        preferences.enabled = false
-        preferences.localOnly = localOnly
-        for task in pending.values { task.cancel() }
-        if wasEnabled { onRevoke?() }
+        let organizationID = preferences.organizationID
+        if chat {
+            authorization = nil
+            preferences.enabled = false
+            for task in pending.values where !task.organization { task.cancel() }
+            if wasEnabled { onRevoke?() }
+        }
+        if organization {
+            let active = organizationAuthorization != nil
+            organizationAuthorization = nil
+            preferences.organizationID = nil
+            for task in pending.values where task.organization { task.cancel() }
+            if active { onOrganizationRevoke?() }
+        }
         do { try persist(preferences) }
         catch {
-            // 离开设置页后仍须保留重试入口。改配置或删密钥也会先撤销旧授权。
-            if wasEnabled || localOnly { needsDisableRetry = true }
+            if chat && (wasEnabled || localOnly) { needsDisableRetry = true }
+            if organization, let organizationID {
+                needsOrganizationDisableRetry = true
+                // 偏好写不进去时，给同一把密钥记下本次撤销，防止重启后自动恢复旧授权。
+                if storage.preferences == savedPreferences,
+                   var credential = try? storedCredential(), credential.service == service {
+                    credential.revokedOrganizationID = organizationID
+                    try storage.writeCredential(JSONEncoder().encode(credential))
+                }
+            }
             throw error
         }
     }
 
     private func persist(_ updated: Preferences) throws {
+        // 旧设置页不得在修改补充偏好时顺带恢复已被其他会话撤销的权限。
+        guard storage.preferences == savedPreferences else { throw CloudError.storage }
         let data = try JSONEncoder().encode(updated)
         storage.preferences = data
         guard storage.preferences == data else { throw CloudError.storage }
+        savedPreferences = data
         preferences = updated
         needsDisableRetry = false
+        needsOrganizationDisableRetry = false
     }
 
     private func storedCredential() throws -> Credential {
@@ -265,25 +327,43 @@ final class CloudSettings {
     func send(context: ChapterContext, question: String?, history: [CloudTurn],
               authorization grant: CloudAuthorization,
               beforeSend: @escaping @MainActor @Sendable () async -> Bool = { true }) async throws -> CloudAnswer {
+        let input = CloudChat.Input(root: grant.service.root, model: grant.model, context: context,
+                                    question: question, history: history)
+        return try await perform(grant, organization: false, beforeSend: beforeSend) {
+            try CloudChat.request(for: input, key: $0)
+        } decode: {
+            try CloudChat.answer(data: $0, status: $1, context: context)
+        }
+    }
+
+    func sendOrganization(_ evidence: OrganizationEvidence, authorization grant: CloudAuthorization,
+                          beforeSend: @escaping @MainActor @Sendable () async -> Bool) async throws -> OrganizationCloud.Result {
+        guard evidence.service == grant.service, evidence.supplements == supplementsEnabled else { throw CloudError.disabled }
+        return try await perform(grant, organization: true, beforeSend: beforeSend) {
+            try OrganizationCloud.request(evidence, model: grant.model, key: $0)
+        } decode: {
+            try OrganizationCloud.answer(data: $0, status: $1, evidence: evidence)
+        }
+    }
+
+    private func perform<Output: Sendable>(_ grant: CloudAuthorization, organization: Bool,
+                                           beforeSend: @escaping @MainActor @Sendable () async -> Bool,
+                                           build: @escaping (String) throws -> URLRequest,
+                                           decode: @escaping (Data, Int) throws -> Output) async throws -> Output {
         try Task.checkCancellation()
-        guard authorization == grant else { throw CloudError.disabled }
+        guard (organization ? organizationAuthorization : authorization) == grant else { throw CloudError.disabled }
         let id = UUID()
         let task = Task {
             try Task.checkCancellation()
             guard await beforeSend() else { throw CloudError.invalidInput }
             try Task.checkCancellation()
-            guard authorization == grant, let data = storage.preferences,
-                  (try? JSONDecoder().decode(Preferences.self, from: data)) == preferences
-            else { throw CloudError.disabled }
-            let input = CloudChat.Input(root: grant.service.root, model: grant.model, context: context,
-                                        question: question, history: history)
-            let request = try CloudChat.request(for: input, key: key(for: grant.service))
+            let request = try build(currentKey(grant, organization: organization))
             try Task.checkCancellation()
             let (body, status) = try await transport(request)
             try Task.checkCancellation()
-            return try CloudChat.answer(data: body, status: status, context: context)
+            return try decode(body, status)
         }
-        pending[id] = task
+        pending[id] = (organization, task.cancel)
         defer { pending[id] = nil }
         do {
             let answer = try await withTaskCancellationHandler {
@@ -292,7 +372,8 @@ final class CloudSettings {
                 task.cancel()
             }
             try Task.checkCancellation()
-            guard authorization == grant else { throw CloudError.disabled }
+            guard !task.isCancelled else { throw CancellationError() }
+            _ = try currentKey(grant, organization: organization)
             return answer
         } catch where Task.isCancelled || task.isCancelled || error is CancellationError {
             throw CancellationError()
@@ -307,5 +388,15 @@ final class CloudSettings {
         } catch {
             throw CloudError.service
         }
+    }
+
+    private func currentKey(_ grant: CloudAuthorization, organization: Bool) throws -> String {
+        guard (organization ? organizationAuthorization : authorization) == grant,
+              storage.preferences == savedPreferences
+        else { throw CloudError.disabled }
+        let credential = try storedCredential()
+        guard credential.service == grant.service else { throw CloudError.invalidKey }
+        if organization, credential.revokedOrganizationID == preferences.organizationID { throw CloudError.disabled }
+        return credential.key
     }
 }

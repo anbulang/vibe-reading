@@ -1,0 +1,541 @@
+import XCTest
+@testable import VibeReading
+
+@MainActor
+final class OrganizationCloudTests: CloudPDFTestCase {
+    private let storage = OrganizationStorage()
+    private let root = "https://books.invalid/v2"
+
+    private func configured(_ transport: @escaping CloudTransport = { _ in
+        XCTFail("未明确发送不应联网")
+        throw CloudError.offline
+    }) throws -> CloudSettings {
+        let settings = CloudSettings(storage: storage, transport: transport)
+        try settings.save(root: root, model: "one", key: "synthetic-A")
+        return settings
+    }
+
+    func testChatConsentNeverEnablesOrganization() throws {
+        let settings = try configured()
+        let chat = try settings.enable()
+        XCTAssertNil(settings.organizationAuthorization)
+        // #11 的偏好只包含这五项。升级不能影响原卡权限。
+        storage.preferences = try JSONSerialization.data(withJSONObject: [
+            "root": root, "credentialID": chat.service.credentialID.uuidString, "model": "one",
+            "enabled": true, "localOnly": false
+        ])
+        let restored = CloudSettings(storage: storage)
+        XCTAssertEqual(restored.authorization?.service, chat.service)
+        XCTAssertNil(restored.organizationAuthorization)
+        XCTAssertTrue(restored.supplementsEnabled)
+    }
+
+    func testOrganizationAndSupplementsPersistIndependentlyOfChat() throws {
+        let settings = try configured()
+        try settings.disable()
+        let first = try settings.enableOrganization()
+        try settings.setSupplementsEnabled(false)
+        let restored = CloudSettings(storage: storage)
+        XCTAssertNil(restored.authorization)
+        XCTAssertTrue(restored.localOnly)
+        XCTAssertEqual(restored.organizationAuthorization?.service, first.service)
+        XCTAssertNotEqual(restored.organizationAuthorization, first)
+        XCTAssertFalse(restored.supplementsEnabled)
+        let current = try XCTUnwrap(restored.organizationAuthorization)
+        try restored.enable()
+        try restored.disable()
+        XCTAssertEqual(restored.organizationAuthorization, current)
+        let chat = try restored.enable()
+        try restored.disableOrganization()
+        XCTAssertEqual(restored.authorization, chat)
+        XCTAssertNil(CloudSettings(storage: storage).organizationAuthorization)
+        try restored.setSupplementsEnabled(true)
+        XCTAssertNil(restored.organizationAuthorization)
+    }
+
+    func testChangingModelKeyOrAddressAndDeletingKeyRevokeBothGrants() throws {
+        let settings = try configured()
+        var cancelled = 0
+        settings.onOrganizationRevoke = { cancelled += 1 }
+        for step in 0...3 {
+            _ = try settings.enableOrganization()
+            _ = try settings.enable()
+            switch step {
+            case 0: try settings.save(root: root, model: "two")
+            case 1: try settings.save(root: root, model: "two", key: "synthetic-B")
+            case 2: try settings.save(root: root + "/other", model: "two", key: "synthetic-C")
+            default: try settings.deleteKey()
+            }
+            for state in [settings, CloudSettings(storage: storage)] {
+                XCTAssertNil(state.organizationAuthorization)
+                XCTAssertNil(state.authorization)
+            }
+            XCTAssertEqual(cancelled, step + 1)
+        }
+        XCTAssertThrowsError(try settings.enableOrganization())
+    }
+
+    func testPreferenceFailureCannotEnableOrSilentlyRestoreRevokedOrganization() throws {
+        let settings = try configured()
+        let chat = try settings.enable()
+        storage.canSave = false
+        XCTAssertThrowsError(try settings.enableOrganization())
+        XCTAssertNil(settings.organizationAuthorization)
+        XCTAssertThrowsError(try settings.setSupplementsEnabled(false))
+        XCTAssertTrue(settings.supplementsEnabled)
+        storage.canSave = true
+        _ = try settings.enableOrganization()
+        storage.canSave = false
+        XCTAssertThrowsError(try settings.disableOrganization())
+        XCTAssertNil(settings.organizationAuthorization)
+        XCTAssertEqual(settings.authorization, chat)
+        XCTAssertTrue(settings.needsOrganizationDisableRetry)
+        XCTAssertFalse(settings.needsDisableRetry)
+        let restored = CloudSettings(storage: storage)
+        XCTAssertNil(restored.organizationAuthorization)
+        XCTAssertEqual(restored.authorization?.service, chat.service)
+        storage.canSave = true
+        try settings.disableOrganization()
+        XCTAssertFalse(settings.needsOrganizationDisableRetry)
+        try settings.enableOrganization()
+        XCTAssertNotNil(CloudSettings(storage: storage).organizationAuthorization)
+    }
+}
+
+@MainActor
+private final class OrganizationStorage: CloudStorage {
+    var canSave = true
+    private var data: Data?
+    var preferences: Data? {
+        get { data }
+        set { if canSave { data = newValue } }
+    }
+    var secret: Data?
+    func readCredential() throws -> Data? { secret }
+    func writeCredential(_ data: Data?) throws { secret = data }
+}
+
+extension OrganizationCloudTests {
+    private static func response(_ content: String, finish: String = "stop") throws -> (Data, Int) {
+        let message = ["role": "assistant", "content": content]
+        return (try JSONSerialization.data(withJSONObject: [
+            "choices": [["finish_reason": finish, "message": message]]
+        ]), 200)
+    }
+
+    private static let summary = #"{"items":[{"kind":"summary","title":"测量","summary":"读者关注测量值。","sources":[1]}]}"#
+
+    private func prepare(_ book: Book, _ cards: ChapterCards, _ settings: CloudSettings) throws -> OrganizationEvidence? {
+        let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
+        return try OrganizationEvidence.make(outline: outline, materials: .make(outline: outline, cards: cards),
+                                             cards: cards, supplements: settings.supplementsEnabled,
+                                             service: XCTUnwrap(settings.service))
+    }
+
+    private func sample(_ settings: CloudSettings) throws -> OrganizationEvidence {
+        let book = try makeBook(lines: ["Measuring temperature.\nLeave this definition here."])
+        var cards = ChapterCards()
+        _ = try cards.upsert(text("Measuring", in: book), action: .mark(.green))
+        return try XCTUnwrap(prepare(book, cards, settings))
+    }
+
+    private func copy(in book: Book, page: Int, recognition: String) -> InkAttachment {
+        let box = CGRect(x: 0, y: 0, width: 700, height: 800)
+        return InkAttachment(page: PageKey(bookID: book.id, index: page),
+                             region: CGRect(x: 100, y: 600, width: 80, height: 40),
+                             geometry: .init(canvasToPage: .identity, crop: box, rotation: 0),
+                             drawingData: Data("binary-ink".utf8), recognizedText: recognition)
+    }
+
+    private func ask(_ question: String, answer: String, in book: Book, cards: inout ChapterCards,
+                     id: UUID, service: CloudService) throws {
+        var chat = try XCTUnwrap(cards[id]?.conversation)
+        let anchor = try XCTUnwrap(cards[id]?.source.text)
+        let origin = CloudOrigin(source: .init(book: book, anchor: anchor), service: service)
+        chat.draft = question
+        let request = try XCTUnwrap(chat.startCloud(cardID: id, origin: origin, action: .draft))
+        cards.update(id) { $0.conversation = chat }
+        let reply = CloudAnswer.explanation(text: answer, sources: [anchor])
+        XCTAssertTrue(cards.receive(.init(request: request, result: .answer(reply))))
+    }
+
+    func testActualRequestIncludesOnlyVerifiedTextFromCurrentCardsAndReceiver() async throws {
+        var requests = [URLRequest]()
+        let settings = try configured { request in
+            requests.append(request)
+            return try Self.response(Self.summary)
+        }
+        var book = try makeBook(lines: [
+            "2.1 First\nSelection of values.\nMore lines.",
+            "2.2 Second\nSecond conclusion.\nKeep this paragraph.",
+            "OUTSIDE"
+        ], header: "/Users/test/PRIVATE-PATH.pdf")
+        let first = try text("Selection", in: book)
+        var cards = ChapterCards()
+        let id = cards.upsert(first, action: .mark(.yellow))
+        let service = try XCTUnwrap(settings.service)
+        try ask("BEFORE-SPLIT", answer: "OLD-ANSWER", in: book, cards: &cards, id: id, service: service)
+        book.chapters = [.init(title: "Temperature", pages: 0..<2), .init(title: "Elsewhere", pages: 2..<3)]
+        try ask("OTHER-KEY", answer: "WRONG-KEY", in: book, cards: &cards, id: id,
+                service: .init(root: root, credentialID: UUID()))
+        try ask("OTHER-HOST", answer: "WRONG-HOST", in: book, cards: &cards, id: id,
+                service: .init(root: "https://other.invalid", credentialID: service.credentialID))
+        try ask("CURRENT-QUESTION", answer: "CURRENT-ANSWER", in: book, cards: &cards, id: id, service: service)
+        let accepted = copy(in: book, page: 0, recognition: "ACCEPTED")
+        let other = copy(in: book, page: 2, recognition: "REMOTE-INK")
+        let candidate = copy(in: book, page: 0, recognition: "CANDIDATE")
+        cards.update(id) {
+            $0.conversation.append(.assistant, text: "EXAMPLE", quote: first.quote)
+            $0.conversation.draft = "UNSENT"
+            $0.note = "VERIFIED-NOTE"
+            $0.attachments = [accepted, other]
+        }
+        let external = try cards.upsert(text("OUTSIDE", in: book, page: 2), action: .mark(.yellow))
+        cards.update(external) { $0.note = "FOREIGN-NOTE" }
+        try settings.save(root: root, model: "two")
+        let grant = try settings.enableOrganization()
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+        XCTAssertEqual(requests.count, 1)
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.url?.absoluteString, root + "/chat/completions")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-A")
+        let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+        for token in ["实验手册", "Lin", "Temperature", "First", "Selection", "VERIFIED-NOTE", "ACCEPTED",
+                      "CURRENT-QUESTION", "CURRENT-ANSWER", "json_object"] {
+            XCTAssertTrue(body.contains(token), token)
+        }
+        for secret in [book.id, book.url.lastPathComponent, id.uuidString, accepted.id.uuidString,
+                       service.credentialID.uuidString, "PRIVATE-PATH", "EXAMPLE", "UNSENT", "OUTSIDE",
+                       "REMOTE-INK", "FOREIGN-NOTE", "BEFORE-SPLIT", "OLD-ANSWER", "OTHER-KEY", "WRONG-KEY",
+                       "OTHER-HOST", "WRONG-HOST", accepted.drawingData.base64EncodedString(),
+                       try XCTUnwrap(candidate.recognizedText)] {
+            XCTAssertFalse(body.contains(secret), secret)
+        }
+        XCTAssertEqual(result.items.first?.cardIDs, [id])
+        XCTAssertEqual(result.items.first?.anchors, [first])
+    }
+
+    func testUnverifiedChapterStaleIndexAndUnlocatableCardStayLocal() throws {
+        let settings = try configured()
+        var book = try makeBook(lines: ["Alpha.\nBeta."])
+        try settings.setSupplementsEnabled(false)
+        var cards = ChapterCards()
+        let mark = try cards.upsert(text("Alpha", in: book), action: .mark(.green))
+        let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
+        let original = ChapterMaterials.make(outline: outline, cards: cards)
+        cards.update(mark) { $0.source = .text(TextAnchor(page: $0.source.page, ranges: [], rects: [],
+                                                        quote: "Alpha", needsReview: true)) }
+        XCTAssertNil(try prepare(book, cards, settings))
+        XCTAssertNil(try OrganizationEvidence.make(outline: outline, materials: original, cards: cards,
+                                                  supplements: false, service: XCTUnwrap(settings.service)))
+        book.chapterLoadFailed = true
+        try settings.setSupplementsEnabled(true)
+        XCTAssertNil(try prepare(book, cards, settings))
+    }
+
+    func testShortChapterRetainsBodyEvenAcrossMarksCopiesAndManualRetry() async throws {
+        var bodies = [String]()
+        let settings = try configured { request in
+            bodies.append(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self))
+            return try Self.response(Self.summary)
+        }
+        let grant = try settings.enableOrganization()
+        var book = try makeBook(lines: ["Alpha signal.\nReserve sentence."], author: "/tmp/SENSITIVE")
+        book.title = "本地 PDF · \(book.id.prefix(6).uppercased())"
+        var cards = ChapterCards()
+        let id = try cards.upsert(text("Alpha signal.", in: book), action: .mark(.green))
+        let end = try text("Reserve sentence.", in: book)
+        _ = cards.upsert(end, action: .mark(.yellow))
+        cards.update(id) { $0.note = end.quote }
+        for _ in 0..<2 {
+            let evidence = try XCTUnwrap(prepare(book, cards, settings))
+            let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+            XCTAssertTrue(result.partial)
+        }
+        XCTAssertEqual(bodies.count, 2)
+        let body = bodies.joined()
+        XCTAssertTrue(body.contains("Alpha signal."))
+        for secret in ["Reserve sentence.", "SENSITIVE", String(book.id.prefix(6).uppercased())] {
+            XCTAssertFalse(body.contains(secret))
+        }
+    }
+
+    func testTextBudgetDoesNotPageOrRetryLargePersonalMaterials() async throws {
+        var bodies = [Data]()
+        let settings = try configured { request in
+            bodies.append(try XCTUnwrap(request.httpBody))
+            return try Self.response(Self.summary)
+        }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: (1...30).map { "Reading \($0).\nMore lines \($0)." })
+        var cards = ChapterCards()
+        for i in 0..<30 {
+            let id = try cards.upsert(text("Reading", in: book, page: i), action: .mark(.yellow))
+            cards.update(id) { $0.note = String(repeating: "论", count: 600) + "END-\(i)" }
+        }
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+        XCTAssertTrue(result.partial)
+        XCTAssertEqual(bodies.count, 1)
+        let body = String(decoding: try XCTUnwrap(bodies.first), as: UTF8.self)
+        XCTAssertTrue(body.contains("END-0"))
+        XCTAssertFalse(body.contains("END-29"))
+        XCTAssertLessThanOrEqual(body.filter { $0 == "论" }.count, 8_000)
+    }
+}
+
+extension OrganizationCloudTests {
+    func testOnlySentIDsCanSupportAnItemAndRootedSupplementInUnmarkedSection() async throws {
+        let settings = try configured { _ in
+            try Self.response(#"""
+            {"items":[
+              {"kind":"summary","title":"读者问题","summary":"关注温控。","sources":[1,2],"page":99},
+              {"kind":"supplement","title":"对照组","summary":"核对对照组。","sources":[4],"page":99},
+              {"kind":"supplement","title":"重复","summary":"重复补充。","sources":[4]},
+              {"kind":"supplement","title":"已标记","summary":"属于个人材料。","sources":[1]},
+              {"kind":"summary","title":"跨节","summary":"不能挂靠。","sources":[1,4]},
+              {"kind":"summary","title":"捏造","summary":"不能引用。","sources":[1,999]},
+              {"kind":"summary","title":"空引用","summary":"没有来源。","sources":[]}
+            ]}
+            """#)
+        }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: ["2.1 First\nAlpha.\n2.2 Second\nBeta.\nFinal statement."])
+        let first = try text("Alpha.", in: book)
+        let second = try text("Beta.", in: book)
+        var cards = ChapterCards()
+        let mark = cards.upsert(first, action: .mark(.green))
+        try ask("温控如何？", answer: "低于十二度。", in: book, cards: &cards, id: mark, service: grant.service)
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+        XCTAssertTrue(result.partial)
+        XCTAssertEqual(result.items.map(\.title), ["读者问题", "对照组"])
+        XCTAssertEqual(result.items.map(\.anchors), [[first], [second]])
+        XCTAssertEqual(result.items.first?.messageIDs, [try XCTUnwrap(cards[mark]?.conversation.messages.first?.id)])
+        XCTAssertNotEqual(result.items.first?.sectionID, result.items.last?.sectionID)
+    }
+
+    func testNoCardsCanUseGroundedSupplementOnlyWhenEnabled() async throws {
+        let settings = try configured { _ in
+            try Self.response(#"{"items":[{"kind":"supplement","title":"对照","summary":"比较数据。","sources":[1]}]}"#)
+        }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: ["2.1 First\nAlpha.\n2.2 Second\nBeta.\nAdditional context."])
+        let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+        let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+        XCTAssertEqual(result.items.first?.anchors, [try text("Alpha.", in: book)])
+        try settings.setSupplementsEnabled(false)
+        XCTAssertNil(try prepare(book, ChapterCards(), settings))
+    }
+
+    func testSupplementsOffOmitsUnmarkedSectionsAndRejectsInventedSupplement() async throws {
+        let settings = try configured { request in
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertTrue(body.contains("Alpha"))
+            XCTAssertFalse(body.contains("UNMARKED"))
+            return try Self.response(#"""
+            {"items":[{"kind":"summary","title":"读者","summary":"标记了一句。","sources":[1]},
+                      {"kind":"supplement","title":"补充","summary":"继续思考。","sources":[1]}]}
+            """#)
+        }
+        let grant = try settings.enableOrganization()
+        try settings.setSupplementsEnabled(false)
+        let book = try makeBook(lines: ["2.1 First\nAlpha.\n2.2 UNMARKED\nUNMARKED BODY.\nFinal statement."])
+        var cards = ChapterCards()
+        _ = try cards.upsert(text("Alpha", in: book), action: .mark(.green))
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+        XCTAssertEqual(result.items.map(\.kind), [.summary])
+    }
+
+    func testMalformedTruncatedOrUnsupportedAnswersFailWithoutAutomaticRetries() async throws {
+        var count = 0
+        for (content, finish) in [
+            ("  ", "stop"), ("not json", "stop"), (Self.summary, "length"),
+            (#"{"items":[{"kind":"summary","title":"有名","summary":"  ","sources":[1]}]}"#, "stop"),
+            (#"{"items":[{"kind":"summary","title":"过界","summary":"无依据。","sources":[42]}]}"#, "stop")
+        ] {
+            let settings = try configured { _ in
+                count += 1
+                return try Self.response(content, finish: finish)
+            }
+            let grant = try settings.enableOrganization()
+            do {
+                _ = try await settings.sendOrganization(sample(settings), authorization: grant) { true }
+                XCTFail("不能接受该回复")
+            } catch { XCTAssertEqual(error as? CloudError, .invalidResponse) }
+        }
+        XCTAssertEqual(count, 5)
+    }
+
+    func testChecksSourceReceiverKeyAndGrantAfterSuspendingBeforeSend() async throws {
+        let settings = try configured()
+        let chat = try settings.enable()
+        let first = try settings.enableOrganization()
+        let evidence = try sample(settings)
+        func reject(_ grant: CloudAuthorization, _ errorExpected: CloudError,
+                    _ check: @escaping @MainActor @Sendable () async -> Bool) async {
+            do {
+                _ = try await settings.sendOrganization(evidence, authorization: grant, beforeSend: check)
+                XCTFail("发送前应拦截")
+            } catch { XCTAssertEqual(error as? CloudError, errorExpected) }
+        }
+        await reject(chat, .disabled) { true }
+        await reject(first, .invalidInput) { false }
+        try settings.disableOrganization()
+        let current = try settings.enableOrganization()
+        await reject(first, .disabled) { true }
+        let secret = storage.secret
+        await reject(current, .invalidKey) { [storage] in
+            storage.secret = nil
+            return true
+        }
+        storage.secret = secret
+        try settings.save(root: root, model: "one", key: "synthetic-B")
+        let replacement = try settings.enableOrganization()
+        await reject(replacement, .disabled) { true }
+        let new = try sample(settings)
+        storage.preferences = nil
+        do {
+            _ = try await settings.sendOrganization(new, authorization: replacement) { true }
+            XCTFail("偏好已丢失")
+        } catch { XCTAssertEqual(error as? CloudError, .disabled) }
+    }
+
+    func testLateReplyAfterRevokeAndReenableIsCancelled() async throws {
+        let started = expectation(description: "受控传输开始")
+        let finish = AsyncStream<Void>.makeStream()
+        var cancelled = false
+        let settings = try configured { _ in
+            started.fulfill()
+            for await _ in finish.stream { break }
+            cancelled = Task.isCancelled
+            return try Self.response(Self.summary)
+        }
+        let grant = try settings.enableOrganization()
+        let evidence = try sample(settings)
+        let task = Task { try await settings.sendOrganization(evidence, authorization: grant) { true } }
+        await fulfillment(of: [started], timeout: 3)
+        try settings.disableOrganization()
+        try settings.enableOrganization()
+        finish.continuation.finish()
+        do {
+            _ = try await task.value
+            XCTFail("撤销后不能接受旧回复")
+        } catch is CancellationError {}
+        XCTAssertTrue(cancelled)
+    }
+}
+
+extension OrganizationCloudTests {
+    func testStalePreferenceEditCannotReenableAnOldGrant() throws {
+        let settings = try configured()
+        try settings.enableOrganization()
+        let stale = CloudSettings(storage: storage)
+        try settings.disableOrganization()
+        XCTAssertThrowsError(try stale.setSupplementsEnabled(false))
+        XCTAssertNil(CloudSettings(storage: storage).organizationAuthorization)
+    }
+
+    func testFailedRevocationDoesNotBlockTheOtherGrant() async throws {
+        let settings = try configured { _ in try Self.response(Self.summary) }
+        try settings.enable()
+        let grant = try settings.enableOrganization()
+        storage.canSave = false
+        XCTAssertThrowsError(try settings.disable())
+        let result = try await settings.sendOrganization(sample(settings), authorization: grant) { true }
+        XCTAssertEqual(result.items.map(\.title), ["测量"])
+    }
+
+    func testRepeatingFooterCannotServeAsUnsentBodyOrAValidSupplement() async throws {
+        let settings = try configured { request in
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertFalse(body.contains("RUNNING"))
+            XCTAssertFalse(body.contains("First sentence.") && body.contains("Second sentence."))
+            return try Self.response(Self.summary)
+        }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: ["2.1 One\nFirst sentence.\nRUNNING", "2.2 Two\nSecond sentence.\nRUNNING"])
+        var cards = ChapterCards()
+        for (i, quote) in ["First sentence.", "Second sentence."].enumerated() {
+            _ = try cards.upsert(text(quote, in: book, page: i), action: .mark(.green))
+        }
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        _ = try await settings.sendOrganization(evidence, authorization: grant) { true }
+    }
+
+    func testRepeatedMarkedTextDoesNotProduceSupplementInAnotherSection() async throws {
+        let settings = try configured { request in
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertEqual(body.components(separatedBy: "Already marked.").count, 2)
+            return try Self.response(Self.summary)
+        }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: ["2.1 One\nAlready marked.\n2.2 Two\nAlready marked.\nMore content."])
+        var cards = ChapterCards()
+        _ = try cards.upsert(text("Already marked.", in: book), action: .mark(.pink))
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        _ = try await settings.sendOrganization(evidence, authorization: grant) { true }
+    }
+
+    func testMixedInvalidShapesCannotDiscardAnIndependentValidItem() async throws {
+        let settings = try configured { _ in
+            try Self.response(#"""
+            {"items":[{"kind":"summary","title":"测量","summary":"标记了阈值。","sources":[1]},
+                      {"kind":"supplement","title":"捏造","summary":"无效来源。","page":37}]}
+            """#)
+        }
+        let grant = try settings.enableOrganization()
+        let result = try await settings.sendOrganization(sample(settings), authorization: grant) { true }
+        XCTAssertEqual(result.items.map(\.title), ["测量"])
+        XCTAssertTrue(result.partial)
+    }
+}
+
+extension OrganizationCloudTests {
+    func testCrossSectionSummaryCannotUseTwoCorrectButUnrelatedIDs() async throws {
+        let settings = try configured { _ in
+            try Self.response(#"{"items":[{"kind":"summary","title":"错配","summary":"本条混用了两节。","sources":[1,2]}]}"#)
+        }
+        let grant = try settings.enableOrganization()
+        try settings.setSupplementsEnabled(false)
+        let book = try makeBook(lines: ["2.1 One\nFirst.\n2.2 Two\nSecond.\nOther statement."])
+        var cards = ChapterCards()
+        for quote in ["First.", "Second."] {
+            _ = try cards.upsert(text(quote, in: book), action: .mark(.yellow))
+        }
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        do {
+            _ = try await settings.sendOrganization(evidence, authorization: grant) { true }
+            XCTFail("不能把不同小节的来源合并挂到第一节")
+        } catch { XCTAssertEqual(error as? CloudError, .invalidResponse) }
+    }
+
+    func testUncoveredCardMakesOtherwiseValidSummaryPartial() async throws {
+        let settings = try configured { _ in try Self.response(Self.summary) }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: ["First.\nSecond.\nOther statement."])
+        var cards = ChapterCards()
+        for quote in ["First.", "Second."] {
+            _ = try cards.upsert(text(quote, in: book), action: .mark(.yellow))
+        }
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        let result = try await settings.sendOrganization(evidence, authorization: grant) { true }
+        XCTAssertTrue(result.partial)
+    }
+
+    func testPrintingPathWithinHeadingNeverSendsTheLocalPath() async throws {
+        let settings = try configured { request in
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertFalse(body.contains("PRIVATE-NAME"))
+            return try Self.response(Self.summary)
+        }
+        let grant = try settings.enableOrganization()
+        let book = try makeBook(lines: ["2.1 One\nFirst.\n2.2 来源：/Users/test/PRIVATE-NAME.pdf\nSecond.\nOther statement."])
+        var cards = ChapterCards()
+        _ = try cards.upsert(text("First.", in: book), action: .mark(.yellow))
+        let evidence = try XCTUnwrap(prepare(book, cards, settings))
+        _ = try await settings.sendOrganization(evidence, authorization: grant) { true }
+    }
+}

@@ -85,7 +85,7 @@ enum ChapterRetrieval {
         return chapter
     }
 
-    private static func metadata(_ raw: String?) -> (path: String?, outbound: String?) {
+    static func metadata(_ raw: String?) -> (path: String?, outbound: String?) {
         guard let value = raw?.libraryNameKey, !value.isEmpty else { return (nil, nil) }
         let line = value.split(whereSeparator: \.isNewline).joined(separator: " ")
         // 仅在开头识别文件 URL、盘符、主目录和相对路径，保留「TCP/IP」等书名。
@@ -246,14 +246,14 @@ enum ChapterRetrieval {
         return PDFText.matchingText(String(scalars[start...max(separator, last)]))
     }
 
-    private static func resemblesPageLabel(_ line: String) -> Bool {
+    static func resemblesPageLabel(_ line: String) -> Bool {
         let pattern = #/(?:page\s*|第\s*)?\d+(?:\s*页)?(?:\s*(?:/|of|共)\s*\d+(?:\s*页)?)?/#.ignoresCase()
         return line.wholeMatch(of: pattern) != nil
     }
 
     // 分隔符两侧分别尝试完整页码，避免把「年鉴 2026 / 1」的年份当成页码的一部分。
     // 只比对另一侧，不拆开 m2 等连续正文，也不改动选段。
-    private static func headingCandidates(_ text: String, bookID: String) -> Set<Data> {
+    static func headingCandidates(_ text: String, bookID: String) -> Set<Data> {
         var candidates: Set<Data> = [PDFText.titleDigest(text, bookID: bookID)]
         guard text.contains(where: \.isNumber) else { return candidates }
         let line = text.trimmingCharacters(in: headingMargins)
