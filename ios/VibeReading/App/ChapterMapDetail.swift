@@ -30,7 +30,7 @@ struct ChapterMapEndpoint: View {
             if let item = card.original.acceptedSupplement {
                 Text("AI 补充 · 已采纳 · \(item.title)").font(.callout).foregroundStyle(.purple)
             }
-            if card.entry.needsReview { Text("归属待核对").foregroundStyle(.orange) }
+            if card.groupingNeedsReview { Text("归属待核对").foregroundStyle(.orange) }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .multilineTextAlignment(.leading)

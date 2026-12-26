@@ -33,6 +33,7 @@ struct ChapterMap: Sendable {
     struct Card: Identifiable, Sendable {
         let section: SectionKey
         var sectionID: String { section.source.id }
+        var groupingNeedsReview: Bool { entry.needsReview || section.source.needsReview }
         let entry: ChapterMaterials.Card
         let original: ReadingCard
         var groupID: GroupID
@@ -250,7 +251,7 @@ private extension ChapterMap.Card {
             return true
         }
         original.chat = messages.isEmpty ? nil : CardConversation(messages: messages)
-        let filtered = ChapterMaterials.Card(id: entry.id, needsReview: historical || entry.needsReview || branch.source.needsReview,
+        let filtered = ChapterMaterials.Card(id: entry.id, needsReview: historical || entry.needsReview,
                                              attachmentIDs: original.attachments.map(\.id), messages: verified)
         self.init(section: branch.key, entry: filtered, original: original, groupID: branch.defaultGroup)
     }

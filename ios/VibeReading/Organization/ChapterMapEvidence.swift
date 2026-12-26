@@ -25,15 +25,16 @@ extension ChapterMap {
             let edit = edits.summaries[id]
             let original = edit?.original ?? source
             let grounded = current && verified != nil && evidence.legacyID == nil && !item.needsReview
-                && !original.needsReview && !key.source.needsReview
+                && !original.needsReview
                 && materials.chapterVerified && materials.sections.contains { $0.source == key.source }
-            // 追问的出处可以核实，但没有回答。允许读者纠正提炼，不能用它自动归组。
+            // 归属不明或尚未回答，仍可核对实际引用并纠正提炼，但不能自动归组。
             let cited = Set(item.messageIDs)
             let unanswered = item.cardIDs.contains { id in
                 !cited.isDisjoint(with: self[id]?.entry.unansweredIDs ?? [])
             }
             result.append(Summary(id: id, original: original, decision: edit?.decision,
-                                  needsReview: !grounded || unanswered, canDecide: canEdit && grounded))
+                                  needsReview: !grounded || key.source.needsReview || unanswered,
+                                  canDecide: canEdit && grounded))
         }
         // 不再有相同依据时，保留读者修订供核对，不能拿旧决定覆盖新建议。
         var retained: [Summary] = []
@@ -96,7 +97,7 @@ extension ChapterMap {
                   card.source.text == endpoint.anchor,
                   let saved = edition.materials.sections.first(where: { $0.id == endpoint.sectionID }),
                   saved.source == card.section.source else { return false }
-            return !card.entry.needsReview || !editableEdition
+            return !card.groupingNeedsReview || !editableEdition
         }
 
         func append(_ relation: OrganizationRelation, origin: Relation.Origin) {

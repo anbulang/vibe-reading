@@ -493,3 +493,71 @@ extension ChapterMapStoreTests {
         XCTAssertTrue(raw.summaries.allSatisfy { $0.original.textDigests == nil })
     }
 }
+
+extension ChapterMapStoreTests {
+    private func response(_ review: OrganizationReview, order: [Int],
+                          links: [[String: Any]] = []) async throws -> OrganizationCloud.Result {
+        let input = try OrganizationInput(book: review.book, chapter: XCTUnwrap(review.chapter),
+                                          cards: cards, supplements: true)
+        let prepared = try await input.prepare(service: .init(root: "https://example.invalid", credentialID: UUID()),
+                                               recognize: { _ in nil })
+        let evidence = try XCTUnwrap(prepared.evidence)
+        let items = order.enumerated().map { position, number -> [String: Any] in
+            ["kind": "summary", "title": "提炼\(position)", "summary": "第\(number)项的解释。", "sources": [number]]
+        }
+        let content = try JSONSerialization.data(withJSONObject: ["items": items, "relations": links])
+        let message = ["role": "assistant", "content": String(decoding: content, as: UTF8.self)]
+        let reply = try JSONSerialization.data(withJSONObject: [
+            "choices": [["finish_reason": "stop", "message": message]]
+        ])
+        return try OrganizationCloud.answer(data: reply, status: 200, evidence: evidence)
+    }
+
+    func testVerifiedMarkAndNoteBeforeFirstHeadingAllowReviewWithoutGrouping() async throws {
+        try await checkDecisions(lines: ["Alpha.\n2.1 Water\nBeta.", "2.2 Air\nGamma."])
+    }
+
+    func testVerifiedMarkAndNoteWithoutHeadingsAllowReviewWithoutGrouping() async throws {
+        try await checkDecisions(lines: ["Alpha and Beta."])
+    }
+
+    private func checkDecisions(lines: [String]) async throws {
+        let pdf = try makeBook(lines: lines)
+        let original = try await library.importPDF(from: pdf.url)
+        var draft = ChapterDraft(book: original)
+        try draft.apply(.update(title: "确认章", firstPage: 1), at: 0)
+        let book = try await library.saveChapters(draft, for: original)
+        let anchor = try text("Alpha", in: book)
+        let id = cards.upsert(anchor, action: .mark(.yellow))
+        cards.update(id) { $0.note = "这是一条备注。" }
+        try await saveCards(book)
+        let archive = try await library.organizationArchive(for: book.id)
+        let review = OrganizationReview(book: book, archive: archive, pages: book.chapters[0].pages)
+        let parsed = try await response(review, order: [1, 2])
+        let shown = try await enhance(review, items: parsed.items)
+        let graph = try map(shown)
+        let section = try XCTUnwrap(graph.sections.first)
+        XCTAssertTrue(section.source.needsReview)
+        XCTAssertEqual(graph.sections.count, lines.count == 1 ? 1 : 3)
+        let mark = try XCTUnwrap(graph.summaries.first)
+        let note = try XCTUnwrap(graph.summaries.last)
+        XCTAssertEqual(mark.original.anchors, [anchor])
+        XCTAssertEqual(note.original.personalSources, [.note(cardID: id)])
+        XCTAssertTrue(graph.summaries.allSatisfy { $0.canDecide && $0.needsReview })
+        XCTAssertEqual(graph[id]?.groupID, section.defaultGroup)
+        try await reject(.decide(note.id, .rejected), shown, current: false)
+        try await edit(.decide(mark.id, .revised("我的理解")), shown)
+        try await edit(.decide(note.id, .rejected), shown)
+        library = BookLibrary(root: root)
+        let saved = try await reload(shown)
+        let next = try await enhance(saved, items: response(saved, order: [2, 1]).items)
+        let restored = try map(next)
+        XCTAssertEqual(ChapterMapReview(restored).summaries.map(\.text), ["我的理解"])
+        XCTAssertEqual(restored.summaries.first?.decision, .rejected)
+        XCTAssertTrue(restored.summaries.allSatisfy(\.needsReview))
+        XCTAssertEqual(restored[id]?.groupID, section.defaultGroup)
+        cards.update(id) { $0.note = "改写后不沿用旧依据。" }
+        try await saveCards(book)
+        try await reject(.decide(note.id, .revised("过期")), next)
+    }
+}

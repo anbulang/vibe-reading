@@ -113,7 +113,7 @@ struct OrganizationCard: View {
                 Label((detail ? "回原文" : "查看原卡") + " · " + position, systemImage: "book")
                     .frame(minHeight: 44).multilineTextAlignment(.leading)
             }.accessibilityIdentifier(detail ? "map.source" : "organization.card")
-            if card.entry.needsReview { Text("原卡归属待核对").foregroundStyle(.orange).font(.footnote) }
+            if card.groupingNeedsReview { Text("原卡归属待核对").foregroundStyle(.orange).font(.footnote) }
             if let anchor = original.source.text {
                 Text("原书摘录").font(.caption.bold()).foregroundStyle(.secondary)
                 Text(anchor.quote).padding(.leading, 12)

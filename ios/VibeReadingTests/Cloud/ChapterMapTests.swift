@@ -596,3 +596,38 @@ extension ChapterMapTests {
         XCTAssertTrue(uncertain.relations.isEmpty)
     }
 }
+
+extension ChapterMapTests {
+    func testUnheadedSectionDoesNotOverrideUnverifiedCardOrAttachment() throws {
+        let book = try makeBook(lines: ["Alpha and Alpha."])
+        let first = try text("Alpha", in: book)
+        let second = try text("Alpha", in: book, options: .backwards)
+        var cards = ChapterCards()
+        let id = cards.upsert(first, action: .mark(.yellow))
+        let copy = InkAttachment(page: first.page, region: first.rects[0],
+            geometry: .init(canvasToPage: .identity, crop: first.rects[0], rotation: 0),
+            drawingData: Data([1]), recognizedText: "确认的手写")
+        cards.update(id) { $0.attachments = [copy] }
+        var review = try sample(book, cards: cards)
+        let section = try XCTUnwrap(review.edition?.materials.sections.first)
+        let mark = OrganizationItem(kind: .summary, sectionID: section.id, title: "同词",
+                                    summary: "原文提炼。", cardIDs: [id], anchors: [first])
+        let ink = OrganizationItem(kind: .summary, sectionID: section.id, title: "手写",
+                                   summary: "手写提炼。", cardIDs: [id],
+                                   personalSources: [.ink(cardID: id, attachmentID: copy.id)])
+        try enhance(&review, items: [mark, ink])
+        let verified = try project(review, cards: cards)
+        XCTAssertEqual(verified.summaries.map(\.canDecide), [true, true])
+        XCTAssertTrue(verified.groups.allSatisfy { !$0.isAITopic })
+        var unplaced = section
+        unplaced.cards = [.init(id: id, needsReview: true, attachmentIDs: [copy.id], messages: [])]
+        let suspect = ChapterMap(review: review, sections: [unplaced], cards: cards, edits: .init(),
+                                 supplements: false, current: true)
+        XCTAssertEqual(suspect.summaries.map(\.canDecide), [false, false])
+        cards.update(id) {
+            $0.source = .text(second)
+            $0.attachments[0].id = UUID()
+        }
+        XCTAssertEqual(try project(review, cards: cards).summaries.map(\.canDecide), [false, false])
+    }
+}

@@ -322,7 +322,7 @@ private struct MapCardFace: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    if card.entry.needsReview { Text("待核对").foregroundStyle(.orange) }
+                    if card.groupingNeedsReview { Text("待核对").foregroundStyle(.orange) }
                     if !card.entry.attachmentIDs.isEmpty {
                         Label("\(card.entry.attachmentIDs.count)", systemImage: "pencil.tip")
                     }
