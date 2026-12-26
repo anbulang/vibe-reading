@@ -67,6 +67,20 @@ final class OrganizationRelationTests: CloudPDFTestCase {
         XCTAssertThrowsError(try answer(evidence, items: mixed))
     }
 
+    func testReasonUsesUTF16LimitAndRejectedReverseDoesNotMaskValidContrast() throws {
+        let (evidence, first, second) = try sample(in: makeBook(lines: lines))
+        let reason = String(repeating: "甲", count: 238) + "🌊"
+        let result = try answer(evidence, relations: """
+        [{"from":2,"to":1,"kind":"contrast","reason":"\(reason)乙"},
+         {"from":1,"to":2,"kind":"contrast","reason":"\(reason)"},
+         {"from":2,"to":1,"kind":"contrast","reason":"相反顺序仍是同一条关系。"}]
+        """)
+        XCTAssertEqual(result.relations.map(\.reason), [reason])
+        XCTAssertEqual(result.relations.first?.from.cardID, first)
+        XCTAssertEqual(result.relations.first?.to.cardID, second)
+        XCTAssertTrue(result.partial)
+    }
+
     func testOnlyContrastIgnoresDirectionWhenDeduplicating() throws {
         let (evidence, first, second) = try sample(in: makeBook(lines: lines))
         let result = try answer(evidence, relations: """

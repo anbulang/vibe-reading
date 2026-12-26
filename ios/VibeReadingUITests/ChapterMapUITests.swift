@@ -80,3 +80,52 @@ extension ChapterMapUITests {
         XCTAssertTrue(app.buttons["card.sample"].wait(for: \.isSelected, toEqual: true, timeout: 8))
     }
 }
+
+extension ChapterMapUITests {
+    func testSameQuotationKeepsPersonalContrastAndAISupportAcrossLaunches() {
+        func button(_ app: XCUIApplication, _ id: String, containing text: String) -> XCUIElement {
+            let predicate = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", id, text)
+            return app.buttons.matching(predicate).firstMatch
+        }
+        func tap(_ element: XCUIElement, scrolling app: XCUIApplication? = nil) {
+            if let app {
+                for _ in 0..<5 where !element.wait(for: \.isHittable, toEqual: true, timeout: 1) {
+                    app.swipeUp()
+                }
+            }
+            XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 8), element.description)
+            element.tap()
+        }
+        func index(_ mode: String) -> XCUIApplication {
+            let app = launch(mode, extra: ["-vr-map"])
+            let output = app.buttons["reader.output"]
+            let ready = NSPredicate(format: "value CONTAINS %@ OR value CONTAINS %@", "已整理", "部分整理")
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: output)], timeout: 12), .completed)
+            tap(output)
+            tap(app.buttons["map.index"].firstMatch)
+            XCTAssertTrue(button(app, "map.link", containing: "AI 建议 · 支持").waitForExistence(timeout: 8))
+            return app
+        }
+
+        let app = index("fresh")
+        tap(button(app, "map.endpoint", containing: "第 1 页"), scrolling: app)
+        tap(app.buttons["map.connect"])
+        tap(app.segmentedControls.buttons["对比"])
+        tap(button(app, "map.destination", containing: "第 2 页"), scrolling: app)
+        let save = app.buttons["map.save"]
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        tap(save)
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(button(app, "map.link", containing: "我的关系 · 对比").waitForExistence(timeout: 8))
+        app.terminate()
+
+        let reopened = index("resume")
+        let contrast = button(reopened, "map.link", containing: "我的关系 · 对比")
+        XCTAssertTrue(contrast.waitForExistence(timeout: 8))
+        XCTAssertTrue(contrast.label.contains("甲 · 第 1 页"))
+        XCTAssertTrue(contrast.label.contains("乙 · 第 2 页"))
+        tap(contrast)
+        tap(reopened.buttons["map.source"].firstMatch, scrolling: reopened)
+        XCTAssertTrue(reopened.buttons["card.sample"].wait(for: \.isSelected, toEqual: true, timeout: 8))
+    }
+}

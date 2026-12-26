@@ -47,6 +47,15 @@ final class ChapterMapSessionTests: XCTestCase {
         let renamed = try await session.outputSnapshot(route, previous: false)
         XCTAssertFalse(renamed.chapterMap(supplements: false).current)
         XCTAssertEqual(renamed.chapterMap(supplements: false).offsets[.card(id)], offset)
+
+        await session.flush()
+        let reopened = ReaderSession(root: root.appending(path: "Books"))
+        await reopened.restore()
+        XCTAssertEqual(reopened.book?.id, route.bookID)
+        let restored = try await reopened.outputSnapshot(route, previous: false).chapterMap(supplements: false)
+        XCTAssertEqual(restored.offsets[.card(id)], offset)
+        XCTAssertEqual(restored[id]?.original.customTitle, "新标题")
+        XCTAssertEqual(reopened.record.cards[id]?.conversation.draft, "更新后的草稿")
     }
 
     func testStaleEditionReadOnlyAndOtherBookCannotEditOrSilentlySwitch() async throws {
@@ -174,5 +183,52 @@ extension ChapterMapSessionTests {
             XCTFail("旧会话不可发布定位")
         } catch OrganizationStoreError.outdated {}
         XCTAssertNil(reopened.pendingOutputLocation)
+    }
+}
+
+extension ChapterMapSessionTests {
+    func testMapFixtureIsolatesResumeAndBuildsTheTwoRealSelections() async throws {
+        let suite = "vr.map.tests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func open(_ mode: String, _ extra: [String]) throws -> DebugFixture {
+            try XCTUnwrap(DebugFixture.open(arguments: ["-vr-fixture", mode] + extra, defaults: defaults))
+        }
+        let ordinary = try open("fresh", [])
+        let sample = try open("fresh", ["-vr-map"])
+        let automation = try open("fresh", ["-vr-map", "-vr-automation"])
+        XCTAssertNotEqual(ordinary.root, sample.root)
+        XCTAssertNotEqual(automation.root, sample.root)
+        XCTAssertEqual(try open("resume", []).root, ordinary.root)
+        XCTAssertEqual(try open("resume", ["-vr-map", "-vr-automation"]).root, automation.root)
+        XCTAssertEqual(try open("resume", ["-vr-map", "-vr-cloud"]).root, sample.root)
+        let invalid = try XCTUnwrap(DebugFixture.open(arguments: ["-vr-map"], defaults: defaults))
+        XCTAssertFalse(invalid.fresh)
+        XCTAssertTrue(invalid.root.path.hasPrefix(URL.temporaryDirectory.path))
+        XCTAssertFalse(invalid.makeSession().cloudSettings.hasKey)
+
+        let reader = sample.makeSession()
+        await sample.prepare(reader)
+        let book = try XCTUnwrap(reader.book)
+        let route = OrganizationRoute(bookID: book.id, pages: 0..<2)
+        let snapshot = try await reader.outputSnapshot(route, previous: false)
+        let map = snapshot.chapterMap(supplements: reader.cloudSettings.supplementsEnabled)
+        XCTAssertEqual(map.cards.map(\.source.page.index), [0, 1])
+        let link = try XCTUnwrap(map.relations.first?.suggestion)
+        XCTAssertEqual(link.kind, .support)
+        XCTAssertEqual(link.from.anchor.page.index, 0)
+        XCTAssertEqual(link.to.anchor.page.index, 1)
+        XCTAssertEqual(link.from.anchor.quote, link.to.anchor.quote)
+        XCTAssertEqual(map[link.from.cardID]?.dialogue().last?.unanswered, true)
+        XCTAssertEqual(map[link.from.cardID]?.original.attachments.first?.page.index, 1)
+        XCTAssertFalse(try XCTUnwrap(reader.record.cards[link.from.cardID]).conversation.draft.isEmpty)
+        try await reader.editMap(.connect(.contrast, from: link.from.cardID, to: link.to.cardID), from: snapshot)
+        let resume = try open("resume", ["-vr-map"])
+        let reopened = resume.makeSession()
+        await resume.prepare(reopened)
+        let read = try await reopened.outputSnapshot(route, previous: false)
+        let relations = read.chapterMap(supplements: reopened.cloudSettings.supplementsEnabled).relations
+        XCTAssertEqual(relations.filter { $0.origin == .manual }.map(\.kind), [.contrast])
+        XCTAssertEqual(relations.filter { $0.origin == .suggested }.map(\.kind), [.support])
     }
 }
