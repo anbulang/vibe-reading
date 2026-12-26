@@ -20,12 +20,21 @@ struct OrganizationRelation: Codable, Equatable, Sendable {
     struct Key: Hashable, Sendable {
         let kind: Kind
         let from, to: UUID
+
+        init(kind: Kind, from: UUID, to: UUID) {
+            let reverse = kind == .contrast && from.uuidString > to.uuidString
+            self.kind = kind
+            self.from = reverse ? to : from
+            self.to = reverse ? from : to
+        }
     }
 
-    var key: Key {
-        let a = from.cardID, b = to.cardID
-        if kind == .contrast && a.uuidString > b.uuidString { return Key(kind: kind, from: b, to: a) }
-        return Key(kind: kind, from: a, to: b)
+    var key: Key { .init(kind: kind, from: from.cardID, to: to.cardID) }
+
+    // 核对采纳依据时，只有无方向的对比允许完整互换两端。存档相等仍保留原顺序。
+    func matchesEvidence(_ other: Self) -> Bool {
+        self == other || (kind == .contrast && other.kind == .contrast && reason == other.reason
+                          && from == other.to && to == other.from)
     }
 
     let kind: Kind

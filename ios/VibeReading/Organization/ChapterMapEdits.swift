@@ -64,7 +64,7 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
     }
 
     enum RelationEdit: Codable, Equatable, Sendable {
-        case manual(OrganizationRelation.Kind, from: UUID, to: UUID)
+        case manual(OrganizationRelation.Kind, from: UUID, to: UUID, removed: OrganizationRelation? = nil)
         case accepted(OrganizationRelation)
         case removed(OrganizationRelation)
     }
@@ -77,12 +77,20 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
 }
 
 extension ChapterMapEdits.RelationEdit {
+    // 一条个人线只遮住同义的移除决定。跨版暂缺建议时仍能找回它的准确依据。
+    var removedSuggestion: OrganizationRelation? {
+        switch self {
+        case .manual(_, _, _, let removed): removed
+        case .removed(let link): link
+        case .accepted: nil
+        }
+    }
+
     var key: OrganizationRelation.Key {
         switch self {
         case .accepted(let link), .removed(let link): return link.key
-        case .manual(let kind, let from, let to):
-            let reverse = kind == .contrast && from.uuidString > to.uuidString
-            return .init(kind: kind, from: reverse ? to : from, to: reverse ? from : to)
+        case .manual(let kind, let from, let to, _):
+            return .init(kind: kind, from: from, to: to)
         }
     }
 }
@@ -129,10 +137,11 @@ extension ChapterMapEdits {
         for relation in relations {
             let key = relation.key
             guard key.from != key.to, keys.insert(key).inserted else { return false }
-            switch relation {
-            case .manual: break
-            case .accepted(let link), .removed(let link):
-                guard contains(link.from.anchor), contains(link.to.anchor),
+            let evidence: OrganizationRelation?
+            if case .accepted(let link) = relation { evidence = link }
+            else { evidence = relation.removedSuggestion }
+            if let link = evidence {
+                guard link.key == key, contains(link.from.anchor), contains(link.to.anchor),
                       link.from.sectionID != link.to.sectionID else { return false }
             }
         }

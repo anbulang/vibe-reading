@@ -54,7 +54,7 @@ struct ChapterMapReview: Sendable {
     }
 
     func canConnect(_ kind: OrganizationRelation.Kind, from: UUID, to: UUID) -> Bool {
-        let key = ChapterMapEdits.RelationEdit.manual(kind, from: from, to: to).key
+        let key = OrganizationRelation.Key(kind: kind, from: from, to: to)
         return map.canEdit && from != to && map[from] != nil && map[to] != nil
             && !map.relations.contains { $0.id == key }
     }

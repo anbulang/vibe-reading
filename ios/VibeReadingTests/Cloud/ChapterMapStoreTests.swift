@@ -41,7 +41,7 @@ final class ChapterMapStoreTests: CloudPDFTestCase {
     }
 
     private func sample() async throws -> OrganizationReview {
-        let pdf = try makeBook(lines: ["2.1 Water\nAlpha.", "2.2 Air\nBeta."])
+        let pdf = try makeBook(lines: ["2.1 Water\nAlpha.", "2.2 Air\nBeta.\nReserved passage."])
         let original = try await library.importPDF(from: pdf.url)
         var draft = ChapterDraft(book: original)
         try draft.apply(.update(title: "样章", firstPage: 1), at: 0)
@@ -502,6 +502,10 @@ extension ChapterMapStoreTests {
         let prepared = try await input.prepare(service: .init(root: "https://example.invalid", credentialID: UUID()),
                                                recognize: { _ in nil })
         let evidence = try XCTUnwrap(prepared.evidence)
+        if !links.isEmpty {
+            XCTAssertEqual(evidence.input.sources.prefix(2).map(\.kind), ["mark", "mark"])
+            XCTAssertEqual(evidence.input.sources.prefix(2).map(\.section), [1, 2])
+        }
         let items = order.enumerated().map { position, number -> [String: Any] in
             ["kind": "summary", "title": "提炼\(position)", "summary": "第\(number)项的解释。", "sources": [number]]
         }
@@ -510,7 +514,9 @@ extension ChapterMapStoreTests {
         let reply = try JSONSerialization.data(withJSONObject: [
             "choices": [["finish_reason": "stop", "message": message]]
         ])
-        return try OrganizationCloud.answer(data: reply, status: 200, evidence: evidence)
+        let result = try OrganizationCloud.answer(data: reply, status: 200, evidence: evidence)
+        XCTAssertEqual(result.relations.count, links.count)
+        return result
     }
 
     func testVerifiedMarkAndNoteBeforeFirstHeadingAllowReviewWithoutGrouping() async throws {
@@ -616,5 +622,67 @@ extension ChapterMapStoreTests {
         let restored = try map(reduced)
         XCTAssertEqual(restored[id]?.groupID, restored.sections[0].defaultGroup)
         XCTAssertTrue(reduced.mapEdits.assignments.isEmpty)
+    }
+}
+
+extension ChapterMapStoreTests {
+    func testManualLineRemovalDuringAIGapPreservesRemovalButDoesNotHideRedrawnCard() async throws {
+        let initial = try await sample()
+        let links: [[String: Any]] = [
+            ["from": 1, "to": 2, "kind": "contrast", "reason": "把两处选段放在一起对比。"],
+            ["from": 1, "to": 2, "kind": "support", "reason": "前者说明后者的依据。"]
+        ]
+        func refreshed(_ review: OrganizationReview, includeLinks: Bool) async throws -> OrganizationReview {
+            let parsed = try await response(review, order: [1, 2], links: includeLinks ? links : [])
+            return try await enhance(review, items: parsed.items, relations: parsed.relations)
+        }
+        let shown = try await refreshed(initial, includeLinks: true)
+        let first = try map(shown)
+        let a = first.cards[0], b = first.cards[1]
+        XCTAssertEqual(first.relations.count, 2)
+        for relation in first.relations { try await edit(.remove(relation.id), shown) }
+        let saved = try await reload(shown)
+        try await edit(.connect(.contrast, from: b.id, to: a.id), saved)
+        try await edit(.connect(.support, from: a.id, to: b.id), saved)
+        let missing = try await refreshed(reload(saved), includeLinks: false)
+        XCTAssertEqual(missing.edition?.relations, [])
+        library = BookLibrary(root: root)
+        let reopened = try await reload(missing)
+        let manual = try map(reopened).relations
+        XCTAssertEqual(manual.map(\.origin), [.manual, .manual])
+        for relation in manual { try await edit(.remove(relation.id), reopened) }
+        library = BookLibrary(root: root)
+        let returned = try await refreshed(reload(reopened), includeLinks: true)
+        XCTAssertEqual(returned.edition?.relations.count, 2)
+        XCTAssertTrue(try map(returned).relations.isEmpty)
+        cards.remove(b.id)
+        let newID = cards.upsert(try XCTUnwrap(b.source.text), action: .mark(.yellow))
+        try await saveCards(initial.book)
+        let redrawn = try await refreshed(returned, includeLinks: true)
+        XCTAssertEqual(try map(redrawn).relations.map(\.to), [newID, newID])
+    }
+
+    func testAcceptedContrastUsesBothCompleteEndpointsAndSameReasonRegardlessOfOrder() async throws {
+        let base = try await sample()
+        func refresh(_ review: OrganizationReview, reversed: Bool, reason: String) async throws -> OrganizationReview {
+            let links: [[String: Any]] = ["contrast", "support"].map {
+                ["from": reversed ? 2 : 1, "to": reversed ? 1 : 2, "kind": $0, "reason": reason]
+            }
+            let parsed = try await response(review, order: [1, 2], links: links)
+            return try await enhance(review, items: parsed.items, relations: parsed.relations)
+        }
+        let reason = "两处材料可以合看。"
+        let shown = try await refresh(base, reversed: false, reason: reason)
+        for link in try map(shown).relations { try await edit(.accept(link.id), shown) }
+        library = BookLibrary(root: root)
+        let reversed = try await refresh(reload(shown), reversed: true, reason: reason)
+        let graph = try map(reversed)
+        XCTAssertNotEqual(shown.edition?.relations, reversed.edition?.relations)
+        XCTAssertEqual(graph.relations.filter { $0.kind == .contrast }.map(\.needsReview), [false])
+        XCTAssertEqual(graph.relations.filter { $0.kind == .support }.map(\.needsReview), [true, false])
+        let changed = try await refresh(reversed, reversed: true, reason: "现在给出不同理由。")
+        let next = try map(changed)
+        XCTAssertEqual(next.relations.filter { $0.kind == .contrast }.map(\.needsReview), [true])
+        XCTAssertEqual(next.relations.first { $0.kind == .contrast }?.suggestion?.reason, reason)
     }
 }

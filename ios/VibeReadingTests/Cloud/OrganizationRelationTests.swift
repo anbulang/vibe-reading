@@ -258,3 +258,18 @@ final class OrganizationRelationTests: CloudPDFTestCase {
         }
     }
 }
+
+extension OrganizationRelationTests {
+    func testContrastKeyNormalizesBothManualOrdersAndReadsLegacyManualEntry() throws {
+        let a = UUID(), b = UUID()
+        typealias Key = OrganizationRelation.Key
+        XCTAssertEqual(Key(kind: .contrast, from: a, to: b), Key(kind: .contrast, from: b, to: a))
+        XCTAssertNotEqual(Key(kind: .support, from: a, to: b), Key(kind: .support, from: b, to: a))
+        let data = try JSONSerialization.data(withJSONObject: [
+            "manual": ["_0": "contrast", "from": b.uuidString, "to": a.uuidString]
+        ])
+        let previous = try JSONDecoder().decode(ChapterMapEdits.RelationEdit.self, from: data)
+        XCTAssertEqual(previous, .manual(.contrast, from: b, to: a))
+        XCTAssertEqual(previous.key, Key(kind: .contrast, from: a, to: b))
+    }
+}

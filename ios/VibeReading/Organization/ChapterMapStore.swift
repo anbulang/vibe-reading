@@ -120,19 +120,21 @@ private extension ChapterMapEdits {
         case .title, .expanded:
             throw conflict
         case .connect(let kind, let from, let to):
-            let link = RelationEdit.manual(kind, from: from, to: to)
+            let key = OrganizationRelation.Key(kind: kind, from: from, to: to)
             guard from != to, map[from] != nil, map[to] != nil,
-                  !map.relations.contains(where: { $0.id == link.key }) else { throw conflict }
-            try setRelation(link, for: link.key, shown: shown)
+                  !map.relations.contains(where: { $0.id == key }) else { throw conflict }
+            let removed = relations.first { $0.key == key }?.removedSuggestion
+            try setRelation(.manual(kind, from: from, to: to, removed: removed), for: key, shown: shown)
         case .accept(let key), .remove(let key):
             guard let link = map.relations.first(where: { $0.id == key }) else { throw conflict }
             if case .accept = change {
                 guard link.origin == .suggested, !link.needsReview, let suggestion = link.suggestion else { throw conflict }
                 try setRelation(.accepted(suggestion), for: key, shown: shown)
             } else {
-                // 手动关系可能遮住本次回包中的同义建议。移除后仍按原有证据规则核对它。
+                // 优先恢复读者实际移除的建议。旧档和新建的个人线还可能遮住本次回包的建议。
+                let removed = relations.first { $0.key == key }?.removedSuggestion
                 try setRelation(nil, for: key, shown: shown)
-                let suggestion = link.suggestion ?? map.projectRelations(edition, edits: self)
+                let suggestion = link.suggestion ?? removed ?? map.projectRelations(edition, edits: self)
                     .first(where: { $0.id == key })?.suggestion
                 if let suggestion { relations.append(.removed(suggestion)) }
             }

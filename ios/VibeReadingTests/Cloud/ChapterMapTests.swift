@@ -631,3 +631,19 @@ extension ChapterMapTests {
         XCTAssertEqual(try project(review, cards: cards).summaries.map(\.canDecide), [false, false])
     }
 }
+
+extension ChapterMapTests {
+    func testReversedContrastWithDifferentAnchorStillNeedsReview() throws {
+        let (base, cards, _, pair) = try pair()
+        let accepted = OrganizationRelation(kind: .contrast, reason: pair.reason, from: pair.from, to: pair.to)
+        let other = try text("Alpha", in: base.book, options: .backwards)
+        let newEnd = OrganizationRelation.Endpoint(cardID: pair.from.cardID, sectionID: pair.from.sectionID,
+                                                   anchor: other)
+        var latest = base
+        try enhance(&latest, relations: [.init(kind: .contrast, reason: pair.reason, from: pair.to, to: newEnd)])
+        let edits = ChapterMapEdits(relations: [.accepted(accepted)])
+        let graph = try project(latest, cards: cards, edits: edits)
+        XCTAssertEqual(graph.relations.map(\.needsReview), [true])
+        XCTAssertEqual(graph.relations.first?.suggestion, accepted)
+    }
+}

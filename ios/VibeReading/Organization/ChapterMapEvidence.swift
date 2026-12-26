@@ -105,15 +105,14 @@ extension ChapterMap {
                   seen.insert(relation.key).inserted else { return }
             result.append(Relation(id: relation.key, from: relation.from.cardID, to: relation.to.cardID,
                                    origin: origin, suggestion: relation,
-                                   needsReview: !current || !edition.relations.contains(relation)))
+                                   needsReview: !current || !edition.relations.contains(where: relation.matchesEvidence)))
         }
 
         for edit in edits.relations {
             switch edit {
-            case .manual(let kind, let from, let to):
+            case .manual(_, let from, let to, _):
                 guard from != to, self[from] != nil, self[to] != nil else { continue }
-                let reverse = kind == .contrast && from.uuidString > to.uuidString
-                let key = OrganizationRelation.Key(kind: kind, from: reverse ? to : from, to: reverse ? from : to)
+                let key = edit.key
                 guard seen.insert(key).inserted else { continue }
                 result.append(Relation(id: key, from: from, to: to, origin: .manual, suggestion: nil, needsReview: false))
             case .accepted(let relation):
