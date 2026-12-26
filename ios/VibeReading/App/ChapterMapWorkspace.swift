@@ -91,11 +91,13 @@ struct ChapterMapWorkspace<Outline: View>: View {
 
     private var status: String {
         let review = snapshot.review
-        var labels = [review.previous ? "上一版" : (review.canEdit ? "最新版" : "旧目录")]
+        let edition = review.previous ? "上一版" : (review.canEdit ? "最新版" : "旧目录")
+        var labels = [snapshot.isLastRead ? "上次读取" : edition]
         labels.append(review.edition?.enhanced == true ? "AI 整理" : "本机材料")
         if review.edition?.partial == true { labels.append("部分覆盖") }
         if review.edition?.materials.chapterVerified == false { labels.append("范围待核对") }
         if !actions.editable { labels.append("只读") }
+        if snapshot.isLastRead { return labels.joined(separator: " · ") }
         let state = snapshot.active && !review.previous ? review.chapter.flatMap { session.organization.status(for: $0) } : nil
         if snapshot.outdated || state == .needsUpdate { labels.append("需更新") }
         switch state {

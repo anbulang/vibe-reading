@@ -1,12 +1,5 @@
 import Foundation
 
-extension OrganizationSnapshot {
-    func chapterMap(supplements: Bool) -> ChapterMap {
-        ChapterMap(review: review, sections: sections, cards: cards, edits: review.mapEdits,
-                   supplements: supplements, current: suggestionsCurrent, writable: active && !readOnly)
-    }
-}
-
 extension OrganizationReview {
     // 采纳过本版补充时，原卡版本已经变化，但其余建议仍可核对。预览和落盘共用判断。
     func materialStatus(cards: ChapterCards, supplements: Bool) async throws -> (outdated: Bool, suggestionsCurrent: Bool) {

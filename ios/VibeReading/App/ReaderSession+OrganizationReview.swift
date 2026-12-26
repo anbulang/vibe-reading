@@ -1,16 +1,5 @@
 import Foundation
 
-struct OrganizationSnapshot {
-    let review: OrganizationReview
-    let cards: ChapterCards
-    let sections: [ChapterMaterials.Section]
-    let active: Bool
-    let recordUnavailable: Bool
-    var readOnly: Bool { recordUnavailable || review.archive.isReadOnly }
-    let outdated: Bool
-    let suggestionsCurrent: Bool
-}
-
 extension ReaderSession {
     var outputChapter: Chapter? { organization.latestChapter ?? chapter }
 

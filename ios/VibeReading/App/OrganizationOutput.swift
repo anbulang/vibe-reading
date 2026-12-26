@@ -142,10 +142,8 @@ private struct OrganizationDetail: View {
     let select: (OrganizationRoute) -> Void
     let showReader: () -> Void
     @State private var previous = false
-    @State private var snapshot: OrganizationSnapshot?
-    @State private var generation = UUID()
+    @State private var display = OrganizationOutputState()
     @State private var showingOutline = false
-    @State private var failed = false
     @State private var warning: String?
     @State private var activity = false
     @State private var refresh = 0
@@ -169,39 +167,50 @@ private struct OrganizationDetail: View {
 
     var body: some View {
         Group {
-            if failed {
+            if display.failed {
                 ContentUnavailableView {
                     Label("材料暂时无法读取", systemImage: "exclamationmark.circle")
                 } description: { Text("请核对本机书籍、目录和整理存档。原文件已保留。") }
                 actions: { Button("重新读取") { refresh += 1 } }
-            } else if let snapshot, snapshot.review.previous == previous {
+            } else if let snapshot = display.snapshot, snapshot.review.previous == previous {
                 detail(snapshot)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if snapshot.isLastRead {
+                            HStack {
+                                Label("上次读取 · 只读", systemImage: "exclamationmark.circle")
+                                Spacer()
+                                Button("重新读取") { refresh += 1 }
+                                    .frame(minHeight: 44).accessibilityIdentifier("organization.reload")
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal).background(.bar)
+                        }
+                    }
             } else { ProgressView("正在核对原书…") }
         }
         .disabled(activity)
         .navigationBarBackButtonHidden(activity)
         .overlay { if activity { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
-        .task(id: load) {
-            failed = false
+        .task(id: load) { [key = load] in
+            guard !Task.isCancelled, key == load else { return }
+            let token = display.begin()
             do {
-                let latest = try await session.outputSnapshot(route, previous: previous)
-                try Task.checkCancellation()
-                snapshot = latest
-                generation = UUID()
-            } catch is CancellationError {}
-            catch {
-                guard !Task.isCancelled else { return }
-                if snapshot?.review.previous == previous {
-                    warning = "未能刷新，仍显示上次读取的材料。请重新读取后再操作。"
-                } else {
-                    failed = true
-                }
+                let latest = try await session.outputSnapshot(route, previous: key.previous)
+                guard !Task.isCancelled, key == load else { return }
+                display.receive(latest, for: token)
+            } catch {
+                guard !Task.isCancelled, key == load else { return }
+                display.fail(token, previous: key.previous)
             }
         }
-        .alert("请核对材料", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
+        .alert("请核对材料", isPresented: Binding(get: { warning != nil || display.showWarning }, set: {
+            if !$0 { warning = nil; display.showWarning = false }
+        })) {
             Button("重新读取") { refresh += 1 }
             Button("知道了", role: .cancel) {}
-        } message: { Text(warning ?? "") }
+        } message: {
+            Text(warning ?? "未能刷新，仍显示上次读取的材料。重新读取成功前只能浏览。")
+        }
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
@@ -220,7 +229,8 @@ private struct OrganizationDetail: View {
 
     @ViewBuilder private func detail(_ snapshot: OrganizationSnapshot) -> some View {
         let review = snapshot.review
-        let editable = active && snapshot.active && !snapshot.readOnly && review.canEdit
+        let generation = display.generation
+        let editable = active && snapshot.editable
         let actions = OrganizationActions(editable: editable, locate: { location in
             perform {
                 try await session.openSource(location, from: snapshot)
@@ -228,6 +238,7 @@ private struct OrganizationDetail: View {
             }
         }, save: { change in
             perform {
+                guard editable, display.canPersist(generation) else { throw OrganizationStoreError.outdated }
                 try await session.review(change, in: review)
                 switch change {
                 case .ink, .supplement: notice = "已收录到本章卡片"
@@ -241,6 +252,7 @@ private struct OrganizationDetail: View {
             ChapterMapWorkspace(snapshot: snapshot, generation: generation, session: session, actions: actions,
                                 showingOutline: $showingOutline, activity: $activity,
                                 save: { change in
+                guard editable, display.canPersist(generation) else { throw OrganizationStoreError.outdated }
                 try await session.editMap(change, from: snapshot)
                 refresh += 1
             }, reload: { refresh += 1 }) {
@@ -265,6 +277,7 @@ private struct OrganizationDetail: View {
                         OrganizationSection(session: session, snapshot: snapshot, section: section,
                                             items: items.filter { $0.sectionID == section.id }, actions: actions)
                     }
+                    .id(snapshot.isLastRead)
                     if actions.editable, let chapter = review.chapter {
                         OrganizationHandwriting(session: session, chapter: chapter, cards: snapshot.cards,
                                                 ignored: review.archive.ignoredInkIDs, actions: actions)
@@ -281,6 +294,7 @@ private struct OrganizationDetail: View {
 
     private func header(_ snapshot: OrganizationSnapshot) -> some View {
         let review = snapshot.review
+        let generation = display.generation
         let materials = review.edition?.materials
         let chapter = review.chapter
         let state = active ? chapter.flatMap { session.organization.status(for: $0) } : nil
@@ -290,18 +304,18 @@ private struct OrganizationDetail: View {
             Text(review.book.title).font(.subheadline).foregroundStyle(.secondary)
             Text(materials?.chapter ?? chapter?.title ?? "章节材料").font(.title.bold())
             Text("\(range) · 材料预览").foregroundStyle(.secondary)
-            if old {
+            if old && !snapshot.isLastRead {
                 if review.usesLiveCards {
                     Text("目录已变动，本章显示现有原卡。重新整理后可编辑。").foregroundStyle(.orange)
                 } else {
                     Text(previous ? "上一版 · 只读" : "旧目录 · 只读").foregroundStyle(.orange)
                 }
             }
-            if snapshot.readOnly { Text("目录或阅读记录无法恢复，仅可回看。").foregroundStyle(.orange) }
-            if snapshot.outdated || state == .needsUpdate {
+            if snapshot.readOnly && !snapshot.isLastRead { Text("目录或阅读记录无法恢复，仅可回看。").foregroundStyle(.orange) }
+            if !snapshot.isLastRead && (snapshot.outdated || state == .needsUpdate) {
                 Text("材料或设置有变化，请重新整理。卡片内容以现有原卡为准。").foregroundStyle(.orange)
             }
-            if !previous {
+            if !previous && !snapshot.isLastRead {
                 if state == .running { ProgressView("整理中，可以继续阅读") }
                 if state == .authorizationRequired {
                     Text("本机材料已保留。请在设置中重新允许章末 AI 整理，再回到这里手动重试。")
@@ -327,15 +341,21 @@ private struct OrganizationDetail: View {
                 }.frame(minHeight: 44).accessibilityIdentifier("organization.previous")
             }
             if !active && !snapshot.readOnly {
-                Button("切换到本书以核对或重整") { perform { try await session.activateOutput(review) } }
-                    .buttonStyle(.borderedProminent)
-            } else if active, !previous, !snapshot.readOnly, state != .authorizationRequired, let chapter {
+                Button("切换到本书以核对或重整") {
+                    perform {
+                        guard display.canPersist(generation) else { throw OrganizationStoreError.outdated }
+                        try await session.activateOutput(review)
+                    }
+                }.buttonStyle(.borderedProminent)
+            } else if active, snapshot.canOrganize, state != .authorizationRequired, let chapter {
                 let grant = session.cloudSettings.organizationAuthorization
                 let label = state == .failed ? "重试" : (materials == nil ? "整理本章" : "重新整理")
                 Button(grant != nil ? "\(label) · 联网发送文字" : "\(label) · 仅本机") {
                     perform {
+                        guard display.canPersist(generation) else { throw OrganizationStoreError.outdated }
                         try await session.activateOutput(review)
-                        guard grant == session.cloudSettings.organizationAuthorization else { throw OrganizationStoreError.outdated }
+                        guard display.canPersist(generation), grant == session.cloudSettings.organizationAuthorization
+                        else { throw OrganizationStoreError.outdated }
                         guard session.organize(chapter, manual: true) != nil else { throw LibraryError.busy }
                     }
                 }

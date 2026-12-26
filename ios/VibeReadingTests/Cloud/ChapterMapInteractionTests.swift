@@ -151,6 +151,90 @@ final class ChapterMapInteractionTests: CloudPDFTestCase {
             from: scene.map.cards[0].id, to: scene.map.cards[1].id))))
     }
 
+    func testFailedRefreshRemainsReadOnlyWhenDismissedAndUntilRetrySucceeds() throws {
+        let snapshot = try freshSnapshot()
+        var display = OrganizationOutputState()
+        let initial = display.begin()
+        display.receive(snapshot, for: initial)
+        let fresh = try XCTUnwrap(display.snapshot)
+        XCTAssertTrue(fresh.editable)
+        XCTAssertTrue(fresh.canOrganize)
+        XCTAssertTrue(display.canPersist(initial))
+        let refresh = display.begin()
+        display.fail(refresh, previous: false)
+        XCTAssertTrue(display.showWarning)
+        display.showWarning = false
+        let stale = try XCTUnwrap(display.snapshot)
+        XCTAssertTrue(stale.isLastRead)
+        XCTAssertFalse(stale.editable)
+        XCTAssertFalse(stale.canOrganize)
+        XCTAssertFalse(display.canPersist(initial))
+        XCTAssertFalse(display.canPersist(display.generation))
+        XCTAssertNotEqual(display.generation, initial, "失败后必须替换缓存的可写场景")
+        let map = stale.chapterMap(supplements: true)
+        XCTAssertFalse(map.canEdit)
+        XCTAssertEqual(map.cards.count, 1)
+        let key = try XCTUnwrap(map.sections.first?.key)
+        let folded = ChapterMapScene(map: map, temporary: [.section(key): false])
+        XCTAssertEqual(folded.layout.frames.count, 1)
+        let retry = display.begin()
+        XCTAssertTrue(try XCTUnwrap(display.snapshot).isLastRead)
+        XCTAssertFalse(display.canPersist(retry))
+        display.receive(snapshot, for: retry)
+        let restored = try XCTUnwrap(display.snapshot)
+        XCTAssertFalse(restored.isLastRead)
+        XCTAssertFalse(display.showWarning)
+        XCTAssertTrue(restored.editable)
+        XCTAssertTrue(restored.canOrganize)
+        XCTAssertTrue(restored.chapterMap(supplements: true).canEdit)
+        XCTAssertTrue(display.canPersist(retry))
+        XCTAssertFalse(display.canPersist(initial))
+    }
+
+    func testOlderReadCannotDisableOrReplaceTheNewlyReadSnapshot() throws {
+        let snapshot = try freshSnapshot()
+        var display = OrganizationOutputState()
+        let delayed = display.begin()
+        let latest = display.begin()
+        display.receive(snapshot, for: latest)
+        display.fail(delayed, previous: false)
+        XCTAssertFalse(display.showWarning)
+        XCTAssertTrue(display.canPersist(latest))
+        XCTAssertFalse(try XCTUnwrap(display.snapshot).isLastRead)
+        let retry = display.begin()
+        display.fail(retry, previous: false)
+        display.receive(snapshot, for: delayed)
+        XCTAssertTrue(try XCTUnwrap(display.snapshot).isLastRead)
+        XCTAssertFalse(display.canPersist(delayed))
+    }
+
+    func testFailedSwitchNeverSubstitutesAReadingFromAnotherEdition() throws {
+        var display = OrganizationOutputState()
+        let initial = display.begin()
+        display.receive(try freshSnapshot(), for: initial)
+        let previous = display.begin()
+        display.fail(previous, previous: true)
+        XCTAssertTrue(display.failed)
+        XCTAssertNil(display.snapshot)
+        XCTAssertFalse(display.canPersist(initial))
+    }
+
+    private func freshSnapshot() throws -> OrganizationSnapshot {
+        let book = try makeBook(lines: ["2.1 First\nAlpha."])
+        var cards = ChapterCards()
+        _ = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
+        let materials = ChapterMaterials.make(outline: outline, cards: cards)
+        let origin = try OrganizationArchive.Origin(entryID: UUID(), chapterLoadFailed: false,
+            chapterRevision: book.chapterRevision, source: XCTUnwrap(LibrarySourceVersion(book.url)),
+            revision: nil, session: UUID())
+        var archive = OrganizationArchive(origin: origin, contents: .init(bookID: book.id))
+        _ = archive.begin(materials, version: "refresh", for: book, automatic: false, send: false)
+        return .init(review: .init(book: book, archive: archive, pages: materials.pages), cards: cards,
+                     sections: materials.sections, active: true, recordUnavailable: false,
+                     outdated: false, suggestionsCurrent: true)
+    }
+
     private let size = CGSize(width: 820, height: 740)
 
     private func cardCenter(_ scene: ChapterMapScene, _ input: ChapterMapInteraction) throws -> CGPoint {
