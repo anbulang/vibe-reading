@@ -83,6 +83,18 @@ final class OrganizationCoordinator {
         }
     }
 
+    func saveMap(_ change: ChapterMapChange, in shown: OrganizationReview, cards: ChapterCards,
+                 sections: [ChapterMaterials.Section], current: Bool) async throws -> ChapterMapSaveResult {
+        try await library.editMap(change, in: shown, cards: cards, sections: sections, current: current)
+        // 原子写入已结束。此后即使取消或读盘失败，也只能重新读取，不能再次提交同一操作。
+        do {
+            try await reload()
+            return .saved
+        } catch {
+            return .savedAwaitingRead
+        }
+    }
+
     // 恢复与预览只核对原卡和版本。任何设置变化都不在这里发起任务。
     func reload() async throws {
         let session = generation

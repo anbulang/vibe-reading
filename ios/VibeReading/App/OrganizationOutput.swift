@@ -195,8 +195,7 @@ private struct OrganizationDetail: View {
                 guard active, let change = input.change(in: display), let snapshot = display.snapshot else {
                     throw OrganizationStoreError.outdated
                 }
-                try await session.editMap(change, from: snapshot)
-                refresh += 1
+                try await saveMap(change, from: snapshot, generation: input.generation)
             }
         }
         .disabled(activity)
@@ -220,8 +219,16 @@ private struct OrganizationDetail: View {
             Button("重新读取") { refresh += 1 }
             Button("知道了", role: .cancel) {}
         } message: {
-            Text(warning ?? "未能刷新，仍显示上次读取的材料。重新读取成功前只能浏览。")
+            Text(warning ?? (display.mapAwaitingRead
+                ? "调整已保存，暂时无法刷新。重新读取成功前只能浏览上次读取的材料。"
+                : "未能刷新，仍显示上次读取的材料。重新读取成功前只能浏览。"))
         }
+    }
+
+    private func saveMap(_ change: ChapterMapChange, from snapshot: OrganizationSnapshot, generation: UUID) async throws {
+        guard active, snapshot.editable, display.canPersist(generation) else { throw OrganizationStoreError.outdated }
+        let result = try await session.editMap(change, from: snapshot)
+        if display.mapDidSave(result, from: generation) { refresh += 1 }
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
@@ -268,9 +275,7 @@ private struct OrganizationDetail: View {
             ChapterMapWorkspace(snapshot: snapshot, generation: generation, session: session, actions: actions,
                                 showingOutline: $showingOutline, activity: $activity,
                                 save: { change in
-                guard editable, display.canPersist(generation) else { throw OrganizationStoreError.outdated }
-                try await session.editMap(change, from: snapshot)
-                refresh += 1
+                try await saveMap(change, from: snapshot, generation: generation)
             }, reload: { refresh += 1 }, edit: { editor = $0 }) { content, controls in
                 outline(snapshot, actions: actions, content: content, controls: controls)
             }

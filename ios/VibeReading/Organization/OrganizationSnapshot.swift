@@ -20,11 +20,16 @@ struct OrganizationSnapshot {
     }
 }
 
+enum ChapterMapSaveResult: Equatable, Sendable {
+    case saved, savedAwaitingRead
+}
+
 /// 每次读取都有独立身份，只有最后发起的读取可以改变当前快照。
 struct OrganizationOutputState {
     private(set) var snapshot: OrganizationSnapshot?
     private(set) var generation = UUID()
     private(set) var failed = false
+    private(set) var mapAwaitingRead = false
     var showWarning = false
     private var pending: UUID?
     // 切换版次失败必须清空显示快照，草稿的书章身份仍须留给下次成功读取核对。
@@ -46,6 +51,7 @@ struct OrganizationOutputState {
         if !matchesInkScope(value.review) { corrections.removeAll() }
         inkScope = (value.review.book.id, value.review.pages, value.review.archive.origin)
         verifiedInk.removeAll()
+        mapAwaitingRead = false
         snapshot = value
         generation = token
     }
@@ -65,8 +71,20 @@ struct OrganizationOutputState {
         }
     }
 
+    // 同一代保存先让旧操作和在途读取失效，再请求新快照。迟到的结果不改变已经切换的页面。
+    mutating func mapDidSave(_ result: ChapterMapSaveResult, from token: UUID) -> Bool {
+        guard generation == token, !mapAwaitingRead, snapshot?.editable == true else { return false }
+        mapAwaitingRead = true
+        pending = nil
+        if result == .savedAwaitingRead {
+            let failedRead = begin()
+            fail(failedRead, previous: false)
+        }
+        return true
+    }
+
     func canPersist(_ token: UUID) -> Bool {
-        pending == nil && generation == token && snapshot?.readOnly == false
+        !mapAwaitingRead && pending == nil && generation == token && snapshot?.readOnly == false
     }
 }
 

@@ -12,16 +12,18 @@ extension OrganizationReview {
 }
 
 extension ReaderSession {
-    func editMap(_ change: ChapterMapChange, from snapshot: OrganizationSnapshot) async throws {
+    @discardableResult
+    func editMap(_ change: ChapterMapChange, from snapshot: OrganizationSnapshot) async throws -> ChapterMapSaveResult {
         let shown = snapshot.review
         guard snapshot.active, !snapshot.readOnly, canEditReview(shown) else { throw OrganizationStoreError.outdated }
         if case .title(.card(let id), let title) = change {
             guard let card = snapshot.cards[id], snapshot.sections.contains(where: { $0.cards.contains { $0.id == id } })
             else { throw OrganizationStoreError.outdated }
             try await review(.cardTitle(card, title), in: shown)
-            return
+            return .saved
         }
 
+        var result = ChapterMapSaveResult.saved
         try await withReviewLock {
             let cards = record.cards
             let supplements = cloudSettings.supplementsEnabled
@@ -31,8 +33,9 @@ extension ReaderSession {
             guard try await !store.hasPending(for: shown.book.id), canEditReview(shown),
                   !saving, !saveFailed, !inkSaving, record.cards == cards, snapshot.cards == cards,
                   cloudSettings.supplementsEnabled == supplements else { throw OrganizationStoreError.outdated }
-            try await library.editMap(change, in: shown, cards: cards, sections: sections, current: status.suggestionsCurrent)
-            try await organization.reload()
+            result = try await organization.saveMap(change, in: shown, cards: cards, sections: sections,
+                                                    current: status.suggestionsCurrent)
         }
+        return result
     }
 }

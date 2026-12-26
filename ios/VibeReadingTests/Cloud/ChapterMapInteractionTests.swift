@@ -275,3 +275,41 @@ final class ChapterMapInteractionTests: CloudPDFTestCase {
             edits: edits, supplements: false, current: true, writable: writable))
     }
 }
+
+extension ChapterMapInteractionTests {
+    func testSavedEditBlocksBothOldCallbacksUntilNewReadAndIgnoresLateResult() throws {
+        let snapshot = try freshSnapshot()
+        var display = OrganizationOutputState()
+        let initial = display.begin()
+        display.receive(snapshot, for: initial)
+        let graph = snapshot.chapterMap(supplements: true)
+        let card = try XCTUnwrap(graph.cards.first?.id)
+        var draft = ChapterMapDraft(.title(.card(card)), map: graph, generation: initial)
+        draft.text = "保留的输入"
+        XCTAssertNotNil(draft.change(in: display))
+        let delayed = display.begin()
+        XCTAssertTrue(display.mapDidSave(.savedAwaitingRead, from: initial))
+        XCTAssertTrue(display.mapAwaitingRead)
+        XCTAssertEqual(display.snapshot?.isLastRead, true)
+        XCTAssertFalse(display.canPersist(initial))
+        XCTAssertNil(draft.change(in: display))
+        display.receive(snapshot, for: delayed)
+        XCTAssertFalse(display.canPersist(display.generation))
+        let failed = display.begin()
+        display.fail(failed, previous: false)
+        XCTAssertTrue(display.showWarning)
+        XCTAssertTrue(display.mapAwaitingRead)
+        let retry = display.begin()
+        display.receive(snapshot, for: retry)
+        XCTAssertFalse(display.mapAwaitingRead)
+        XCTAssertFalse(display.mapDidSave(.savedAwaitingRead, from: initial))
+        XCTAssertTrue(display.canPersist(retry))
+        XCTAssertNil(draft.change(in: display))
+        XCTAssertTrue(display.mapDidSave(.saved, from: retry))
+        XCTAssertFalse(display.canPersist(retry))
+        let fresh = display.begin()
+        display.receive(snapshot, for: fresh)
+        XCTAssertTrue(display.canPersist(fresh))
+        XCTAssertFalse(display.mapAwaitingRead)
+    }
+}

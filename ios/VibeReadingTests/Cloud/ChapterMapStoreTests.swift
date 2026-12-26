@@ -686,3 +686,52 @@ extension ChapterMapStoreTests {
         XCTAssertEqual(next.relations.first { $0.kind == .contrast }?.suggestion?.reason, reason)
     }
 }
+
+extension ChapterMapStoreTests {
+    func testWriteFailureCanRetryButCommittedMapOnlyNeedsAnotherRead() async throws {
+        let base = try await sample()
+        let trigger = folder.appending(path: "阻止写入")
+        let staged = folder.appending(path: "已保存.json")
+        try Data().write(to: trigger)
+        library = BookLibrary(root: root, writeOrganization: { data, url in
+            if FileManager.default.fileExists(atPath: trigger.path) {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try AtomicFiles.write(data, to: url)
+            // 模拟原子替换已成功，紧随其后的读盘遇到暂不可读的路径。
+            try FileManager.default.moveItem(at: url, to: staged)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        })
+        let shown = try await reload(base)
+        let coordinator = OrganizationCoordinator(library: library, store: ReaderStore(root: root),
+            settings: CloudSettings(), recognize: { _ in nil }) { [cards] in
+                .init(book: shown.book, cards: cards, readOnly: false)
+            }
+        try await coordinator.reload()
+        let card = try XCTUnwrap(cards.items.first?.id)
+        let offset = CGSize(width: 71, height: 19)
+        let sections = try materials(shown).sections
+        let archive = shown.book.url.deletingLastPathComponent().appending(path: "organization.json")
+        let before = try Data(contentsOf: archive)
+        func save() async throws -> ChapterMapSaveResult {
+            try await coordinator.saveMap(.offset(.card(card), offset), in: shown, cards: cards,
+                                          sections: sections, current: true)
+        }
+        do {
+            _ = try await save()
+            XCTFail("写入失败应允许重试")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        XCTAssertEqual(try Data(contentsOf: archive), before)
+        try FileManager.default.removeItem(at: trigger)
+        do {
+            let result = try await save()
+            XCTAssertEqual(result, .savedAwaitingRead)
+        } catch { XCTFail("已经写入，不能再报告保存失败 \(error)") }
+        XCTAssertNotEqual(try Data(contentsOf: staged), before)
+        try FileManager.default.removeItem(at: archive)
+        try FileManager.default.moveItem(at: staged, to: archive)
+        try await coordinator.reload()
+        let restored = try await reload(shown, in: BookLibrary(root: root))
+        XCTAssertEqual(try map(restored).offsets[.card(card)], offset)
+    }
+}

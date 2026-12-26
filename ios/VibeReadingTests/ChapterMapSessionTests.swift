@@ -232,3 +232,43 @@ extension ChapterMapSessionTests {
         XCTAssertEqual(relations.filter { $0.origin == .suggested }.map(\.kind), [.support])
     }
 }
+
+extension ChapterMapSessionTests {
+    func testSuccessfulEditWithFailedReloadRequiresReadOnlyRecoveryInsteadOfResubmitting() async throws {
+        let trigger = root.appending(path: "暂时不可读")
+        let staged = root.appending(path: "新存档.json")
+        let session = ReaderSession(root: root.appending(path: "Books"), writeOrganization: { data, url in
+            try AtomicFiles.write(data, to: url)
+            if FileManager.default.fileExists(atPath: trigger.path) {
+                try FileManager.default.moveItem(at: url, to: staged)
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+            }
+        })
+        let reader = try await testReader(in: root, pages: 5, session: session)
+        defer { reader.stop() }
+        let (route, snapshot, id) = try await sample(session)
+        var display = OrganizationOutputState()
+        let generation = display.begin()
+        display.receive(snapshot, for: generation)
+        try Data().write(to: trigger)
+        let node = ChapterMap.Node.card(id)
+        let offset = CGSize(width: 43, height: -21)
+        let result = try await session.editMap(.offset(node, offset), from: snapshot)
+        XCTAssertEqual(result, .savedAwaitingRead)
+        XCTAssertTrue(display.mapDidSave(result, from: generation))
+        XCTAssertFalse(display.canPersist(generation))
+        XCTAssertEqual(display.snapshot?.editable, false)
+        XCTAssertFalse(session.busy)
+        let archive = snapshot.review.book.url.deletingLastPathComponent().appending(path: "organization.json")
+        try FileManager.default.removeItem(at: trigger)
+        try FileManager.default.removeItem(at: archive)
+        try FileManager.default.moveItem(at: staged, to: archive)
+        let retry = display.begin()
+        display.receive(try await session.outputSnapshot(route, previous: false), for: retry)
+        XCTAssertTrue(display.canPersist(retry))
+        XCTAssertEqual(display.snapshot?.chapterMap(supplements: false).offsets[node], offset)
+        let fresh = try XCTUnwrap(display.snapshot)
+        let updated = try await session.editMap(.resetPosition(node), from: fresh)
+        XCTAssertEqual(updated, .saved)
+    }
+}

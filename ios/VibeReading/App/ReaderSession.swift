@@ -258,6 +258,7 @@ final class ReaderSession {
     init(root: URL = BookLibrary.defaultRoot, tipDefaults: UserDefaults? = nil,
          cloudSettings: CloudSettings? = nil, lookup: CloudLookup = .init(),
          writer: @escaping ReaderStore.Write = AtomicFiles.write,
+         writeOrganization: @escaping BookLibrary.Write = AtomicFiles.write,
          explanation: any ExplanationProviding = LocalExplanation()) {
         saveTips = FirstSaveTips(defaults: tipDefaults ?? (root == BookLibrary.defaultRoot ? .standard : nil))
         self.explanation = explanation
@@ -270,7 +271,7 @@ final class ReaderSession {
             try? local.disable()
             self.cloudSettings = local
         }
-        library = BookLibrary(root: root)
+        library = BookLibrary(root: root, writeOrganization: writeOrganization)
         store = ReaderStore(root: root, write: writer)
         ink = InkSession(store:store)
         self.cloudSettings.onRevoke = { [weak self] in self?.revokeCloudRequests() }
