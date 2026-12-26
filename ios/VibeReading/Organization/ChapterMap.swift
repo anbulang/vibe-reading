@@ -86,8 +86,8 @@ struct ChapterMap: Sendable {
         let saved = edition.materials
         let live = review.usesLiveCards
         let active = live ? edits : .init()
-        let entries = live ? input : Self.historical(input, in: saved)
         let byID = Dictionary(originals.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let entries = live ? input : Self.historical(input, in: saved, originals: byID)
         var ancestors: [Int] = []
         var positions: [String: Int] = [:]
         var expansion: [String: Bool] = [:]
@@ -127,13 +127,15 @@ struct ChapterMap: Sendable {
     }
 
     // 旧版只读。交集同时排除本次新增的卡和预览时已经失效的消息、附件。
-    private static func historical(_ input: [ChapterMaterials.Section], in saved: ChapterMaterials) -> [ChapterMaterials.Section] {
+    private static func historical(_ input: [ChapterMaterials.Section], in saved: ChapterMaterials,
+                                   originals: [UUID: ReadingCard]) -> [ChapterMaterials.Section] {
         let live = Dictionary(input.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return saved.sections.map { section in
             guard let shown = live[section.id], section.source == shown.source else { return .init(source: section.source) }
             let entries = Dictionary(shown.cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let cards = section.cards.compactMap { entry -> ChapterMaterials.Card? in
-                guard let visible = entries[entry.id] else { return nil }
+                guard let visible = entries[entry.id], let original = originals[entry.id],
+                      entry.matchesInkSource(of: original) else { return nil }
                 let messages = Set(visible.messages.map(\.id))
                 let attachments = Set(visible.attachmentIDs)
                 return .init(id: entry.id, needsReview: true,

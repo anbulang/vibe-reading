@@ -3,6 +3,11 @@ import Foundation
 /// 只保存已核对的建议及其出处。原话、原卡和手写副本由阅读存档持有。
 struct OrganizationItem: Codable, Equatable, Sendable, Identifiable {
     enum Kind: String, Codable { case summary, supplement }
+    enum PersonalSource: Codable, Hashable, Sendable {
+        case note(cardID: UUID)
+        case ink(cardID: UUID, attachmentID: UUID)
+    }
+
     var id = UUID()
     let kind: Kind
     let sectionID: String
@@ -12,6 +17,8 @@ struct OrganizationItem: Codable, Equatable, Sendable, Identifiable {
     var messageIDs: [UUID] = []
     var anchors: [TextAnchor] = []
     var needsReview = false
+    // 仅供本机区分同卡的备注和每份手写转写。旧档没有这一项。
+    var personalSources: Set<PersonalSource>?
 }
 
 struct OrganizationArchive: Sendable, Equatable {
@@ -207,6 +214,14 @@ extension OrganizationItem {
               anchors.allSatisfy({ $0.page.bookID == materials.bookID && materials.pages.contains($0.page.index)
                   && !$0.needsReview && section.source.contains($0) }) else { return false }
         let cards = section.cards.filter { cardIDs.isEmpty || cardIDs.contains($0.id) }
+        if let personalSources {
+            guard kind == .summary, !cardIDs.isEmpty, personalSources.allSatisfy({ source in
+                switch source {
+                case .note(let id): return cards.contains { $0.id == id }
+                case .ink(let id, let copy): return cards.contains { $0.id == id && $0.attachmentIDs.contains(copy) }
+                }
+            }) else { return false }
+        }
         let messages = Set(cards.flatMap(\.messages).map(\.id))
         return Set(cardIDs).isSubset(of: cards.map(\.id)) && Set(messageIDs).isSubset(of: messages)
     }

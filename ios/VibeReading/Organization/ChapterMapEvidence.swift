@@ -9,11 +9,13 @@ extension ChapterMap {
         var seen = Set<GroupID>()
         for item in items where item.kind == .summary {
             guard let key = keys[item.sectionID] else { continue }
-            let id = GroupID(section: key, kind: .ai(.init(item)))
+            let evidence = ChapterMapEdits.Evidence(item)
+            let id = GroupID(section: key, kind: .ai(evidence))
             guard seen.insert(id).inserted else { continue }
             let edit = edits.summaries[id]
             let original = edit?.original ?? item
-            let reliable = current && !item.needsReview && !original.needsReview && !key.source.needsReview
+            let reliable = current && evidence.legacyID == nil && !item.needsReview
+                && !original.needsReview && !key.source.needsReview
                 && materials.chapterVerified && materials.sections.contains { $0.source == key.source }
                 && (edit == nil || edit?.version == edition.version) && verifies(item)
             result.append(Summary(id: id, original: original, decision: edit?.decision, needsReview: !reliable))
@@ -32,8 +34,20 @@ extension ChapterMap {
         guard !sources.isEmpty, sources.count == item.cardIDs.count,
               sources.allSatisfy({ $0.sectionID == item.sectionID && !$0.entry.needsReview }),
               item.anchors.allSatisfy({ anchor in sources.contains { $0.source.text == anchor } }) else { return false }
+        for source in item.personalSources ?? [] {
+            switch source {
+            case .note(let id):
+                guard self[id]?.original.note?.libraryNameKey.isEmpty == false else { return false }
+            case .ink(let id, let copy):
+                guard self[id]?.original.attachments.contains(where: { $0.id == copy && $0.inkOnly != true }) == true
+                else { return false }
+            }
+        }
+        let cited = Set(item.messageIDs)
+        guard !cited.isEmpty else { return true }
         let messages = sources.flatMap(\.entry.messages).filter { !$0.needsReview }
-        return Set(item.messageIDs).isSubset(of: messages.map(\.id))
+        return cited.isSubset(of: messages.map(\.id))
+            && sources.allSatisfy { cited.isDisjoint(with: $0.entry.unansweredIDs) }
     }
 
     func projectRelations(_ edition: OrganizationArchive.Edition, edits: ChapterMapEdits) -> [Relation] {

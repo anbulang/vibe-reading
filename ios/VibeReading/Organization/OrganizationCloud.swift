@@ -118,6 +118,8 @@ enum OrganizationCloud {
         if proposal.kind == .supplement && !evidence.supplements { return nil }
         guard references.allSatisfy({ ($0.cardID == nil) == (proposal.kind == .supplement) }) else { return nil }
         var item = OrganizationItem(kind: proposal.kind, sectionID: section, title: title, summary: summary)
+        let personal = Set(references.compactMap(\.personal))
+        if !personal.isEmpty { item.personalSources = personal }
         for ref in references {
             if let card = ref.cardID, !item.cardIDs.contains(card) { item.cardIDs.append(card) }
             if let message = ref.messageID, !item.messageIDs.contains(message) { item.messageIDs.append(message) }

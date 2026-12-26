@@ -142,6 +142,8 @@ extension ChapterMapTests {
         XCTAssertEqual(shown.entry.unansweredIDs, [question])
         XCTAssertEqual(map.summaries.first?.original.messageIDs, [question])
         XCTAssertEqual(map.summaries.first?.text, "疑问未解。")
+        XCTAssertTrue(map.summaries.first?.needsReview == true)
+        XCTAssertEqual(map[a]?.groupID, map.sections[0].defaultGroup)
         cards.update(a) {
             $0.conversation.messages.removeFirst()
             $0.attachments.removeFirst()
@@ -402,7 +404,7 @@ extension ChapterMapTests {
         var review = try sample(book, cards: cards)
         let materials = try XCTUnwrap(review.edition?.materials)
         let item = OrganizationItem(kind: .summary, sectionID: materials.sections[0].id, title: "甲",
-                                    summary: "参考笔记。", cardIDs: [a])
+                                    summary: "参考笔记。", cardIDs: [a], personalSources: [.note(cardID: a)])
         try enhance(&review, items: [item])
         let id = try XCTUnwrap(project(review, cards: cards).summaries.first?.id)
         var edits = ChapterMapEdits()
@@ -417,5 +419,127 @@ extension ChapterMapTests {
         let map = try project(latest, cards: cards, edits: edits)
         XCTAssertEqual(map.summaries.first?.text, "按原笔记修订")
         XCTAssertTrue(map.summaries.first?.needsReview == true)
+    }
+}
+
+extension ChapterMapTests {
+    private func ink(_ book: Book, x: CGFloat, text: String? = nil) -> InkAttachment {
+        let region = CGRect(x: x, y: 10, width: 20, height: 20)
+        return InkAttachment(page: .init(bookID: book.id, index: 0), region: region,
+                             geometry: .init(canvasToPage: .identity, crop: region, rotation: 0),
+                             drawingData: Data([1]), recognizedText: text)
+    }
+
+    func testAnsweredQuestionIsReliableEvenWhenAnotherQuestionRemainsOpen() throws {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nBeta."])
+        let anchor = try text("Alpha", in: book)
+        var cards = ChapterCards()
+        let id = cards.upsert(anchor, action: .mark(.green))
+        cards.update(id) {
+            $0.conversation.append(.reader, text: "第一问", quote: anchor.quote)
+            $0.conversation.append(.assistant, text: "第一问的回答", quote: anchor.quote)
+            $0.conversation.append(.reader, text: "第二问", quote: anchor.quote)
+        }
+        var review = try sample(book, cards: cards)
+        let section = try XCTUnwrap(review.edition?.materials.sections.first)
+        let history = try XCTUnwrap(cards[id]?.conversation.messages)
+        let item = OrganizationItem(kind: .summary, sectionID: section.id, title: "甲", summary: "已回答。",
+                                    cardIDs: [id], messageIDs: [history[0].id])
+        try enhance(&review, items: [item])
+        let map = try project(review, cards: cards)
+        XCTAssertEqual(map[id]?.entry.unansweredIDs, [history[2].id])
+        XCTAssertEqual(map.summaries.first?.needsReview, false)
+        XCTAssertEqual(map[id]?.groupID, map.summaries.first?.id)
+    }
+
+    func testHistoricalInkCannotFollowTheSecondCopyAfterDeletingTheFirst() async throws {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nBeta."])
+        let a = ink(book, x: 10), b = ink(book, x: 50)
+        var cards = ChapterCards()
+        let id = UUID()
+        cards.insert(.init(id: id, source: .ink(a.page, a.region), inkCopies: [a, b]))
+        var review = try sample(book, cards: cards)
+        try enhance(&review)
+        try enhance(&review)
+        review.previous = true
+        let before = try await review.sections(cards: cards)
+        XCTAssertEqual(before.first?.cards.first?.attachmentIDs, [a.id, b.id])
+        cards.update(id) {
+            $0.attachments.removeFirst()
+            $0.source = .ink(b.page, b.region)
+        }
+        let filtered = try await review.sections(cards: cards)
+        XCTAssertTrue(filtered.flatMap(\.cards).isEmpty)
+        let map = ChapterMap(review: review, sections: filtered, cards: cards, edits: .init(), supplements: false, current: false)
+        XCTAssertNil(map[id])
+        var ambiguous = before
+        ambiguous[0].cards = [.init(id: id, needsReview: true, attachmentIDs: [b.id], messages: [])]
+        let old = ChapterMap(review: review, sections: ambiguous, cards: cards, edits: .init(), supplements: false, current: false)
+        XCTAssertNil(old[id])
+    }
+}
+
+extension ChapterMapTests {
+    func testPersonalSourcesKeepSeparateDecisionsAcrossReorderedReplies() throws {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nBeta."])
+        let a = ink(book, x: 10, text: "第一份手写")
+        let b = ink(book, x: 50, text: "第二份手写")
+        var cards = ChapterCards()
+        let id = try cards.upsert(text("Alpha", in: book), action: .mark(.pink))
+        cards.update(id) {
+            $0.note = "个人备注"
+            $0.attachments = [a, b]
+        }
+        var review = try sample(book, cards: cards)
+        let outline = try ChapterOutline.read(book: book, chapter: book.chapters[0])
+        let evidence = try XCTUnwrap(OrganizationEvidence.make(
+            outline: outline, materials: XCTUnwrap(review.edition?.materials), cards: cards, supplements: false,
+            service: .init(root: "https://books.invalid", credentialID: UUID())
+        ))
+        XCTAssertEqual(evidence.input.sources.map(\.kind), ["mark", "note", "ink", "ink"])
+        let request = try OrganizationCloud.request(evidence, model: "model", key: "synthetic")
+        let body = try String(decoding: XCTUnwrap(request.httpBody), as: UTF8.self)
+        for local in [a.id.uuidString, b.id.uuidString, id.uuidString, "attachmentID", "personalSources"] {
+            XCTAssertFalse(body.contains(local))
+        }
+        func reply(_ sources: [Int]) throws -> [OrganizationItem] {
+            let items = sources.map { #"{"kind":"summary","title":"主题","summary":"归纳\#($0)。","sources":[\#($0)]}"# }
+            let message = ["role": "assistant", "content": "{\"items\":[\(items.joined(separator: ","))]}"]
+            let data = try JSONSerialization.data(withJSONObject: [
+                "choices": [["finish_reason": "stop", "message": message]]
+            ])
+            let result = try OrganizationCloud.answer(data: data, status: 200, evidence: evidence)
+            return try JSONDecoder().decode([OrganizationItem].self, from: JSONEncoder().encode(result.items))
+        }
+        let items = try reply([2, 3, 4])
+        XCTAssertEqual(items.count, 3)
+        try enhance(&review, items: items)
+        let original = try project(review, cards: cards)
+        XCTAssertEqual(original.summaries.map(\.text), ["归纳2。", "归纳3。", "归纳4。"])
+        var edits = ChapterMapEdits()
+        let note = try XCTUnwrap(original.summaries.first)
+        edits.summaries[note.id] = .init(original: note.original, decision: .rejected, version: "same")
+        try enhance(&review, items: reply([4, 3, 2]))
+        let reversed = try project(review, cards: cards, edits: edits)
+        XCTAssertEqual(reversed.summaries.map(\.text), ["归纳4。", "归纳3。", nil])
+        try enhance(&review, items: reply([3]))
+        let onlyInk = try project(review, cards: cards, edits: edits)
+        XCTAssertEqual(onlyInk.summaries.first?.text, "归纳3。")
+        cards.update(id) { $0.attachments = [b] }
+        XCTAssertTrue(try project(review, cards: cards).summaries.first?.needsReview == true)
+    }
+
+    func testLegacyPersonalSummariesStayDistinctWithoutGuessingTheirSources() throws {
+        let (base, cards, item, _) = try pair()
+        var review = base
+        let old = ["旧建议甲。", "旧建议乙。"].map {
+            OrganizationItem(kind: .summary, sectionID: item.sectionID, title: "旧资料",
+                             summary: $0, cardIDs: item.cardIDs)
+        }
+        let legacy = try JSONDecoder().decode([OrganizationItem].self, from: JSONEncoder().encode(old))
+        try enhance(&review, items: legacy)
+        let map = try project(review, cards: cards)
+        XCTAssertEqual(map.summaries.map(\.text), ["旧建议甲。", "旧建议乙。"])
+        XCTAssertTrue(map.summaries.allSatisfy(\.needsReview))
     }
 }

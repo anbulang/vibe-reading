@@ -13,10 +13,15 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
         let cards: Set<UUID>
         let messages: Set<UUID>
         let anchors: [TextAnchor]
+        let personalSources: Set<OrganizationItem.PersonalSource>?
+        let legacyID: UUID?
 
         init(_ item: OrganizationItem) {
             cards = Set(item.cardIDs)
             messages = Set(item.messageIDs)
+            personalSources = item.personalSources
+            // 仅有卡号的旧提炼无法区分同卡上的不同个人材料，不跨条目迁移决定。
+            legacyID = item.anchors.isEmpty && messages.isEmpty && personalSources == nil ? item.id : nil
             anchors = item.anchors.sorted {
                 if $0.page.index != $1.page.index { return $0.page.index < $1.page.index }
                 return $0.ranges.lexicographicallyPrecedes($1.ranges) {
@@ -28,6 +33,8 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
         func hash(into hasher: inout Hasher) {
             hasher.combine(cards)
             hasher.combine(messages)
+            hasher.combine(personalSources)
+            hasher.combine(legacyID)
         }
     }
 

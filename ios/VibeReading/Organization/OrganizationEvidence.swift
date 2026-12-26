@@ -25,6 +25,7 @@ struct OrganizationEvidence: Sendable {
         let cardID: UUID?
         let messageID: UUID?
         let anchor: TextAnchor?
+        let personal: OrganizationItem.PersonalSource?
     }
 
     let service: CloudService
@@ -47,6 +48,7 @@ struct OrganizationEvidence: Sendable {
         var remaining = 8_000 - input.title.utf16.count - (input.author?.utf16.count ?? 0) - (input.chapter?.utf16.count ?? 0)
         var cardNumber = 0
         func add(_ kind: String, _ raw: String, section index: Int, card: UUID? = nil, anchor: TextAnchor? = nil,
+                 personal: OrganizationItem.PersonalSource? = nil,
                  message: ChapterMaterials.Message? = nil, prior: [UUID: Int] = [:]) -> Int? {
             let source = materials.sections[index].source
             let title = source.heading?.quote
@@ -65,7 +67,8 @@ struct OrganizationEvidence: Sendable {
             result.input.sources.append(.init(id: id, section: index + 1, card: card == nil ? nil : cardNumber,
                                               kind: kind, text: text, replyTo: message?.questionID.flatMap { prior[$0] },
                                               correctionOf: message?.correctionOf.flatMap { prior[$0] }))
-            result.references.append(.init(sectionID: source.id, cardID: card, messageID: message?.id, anchor: anchor))
+            result.references.append(.init(sectionID: source.id, cardID: card, messageID: message?.id,
+                                            anchor: anchor, personal: personal))
             return id
         }
 
@@ -75,7 +78,11 @@ struct OrganizationEvidence: Sendable {
                 try Task.checkCancellation()
                 guard !item.needsReview, let card = originals[item.id] else { result.partial = true; continue }
                 cardNumber += 1
-                let copies = card.attachments.filter { $0.inkOnly != true && item.attachmentIDs.contains($0.id) }.compactMap(\.recognizedText)
+                let copies = card.attachments.compactMap { copy -> (UUID, String)? in
+                    guard copy.inkOnly != true, item.attachmentIDs.contains(copy.id),
+                          let text = copy.recognizedText else { return nil }
+                    return (copy.id, text)
+                }
                 let history = card.conversation.messages
                 guard Set(history.map(\.id)).count == history.count else { result.partial = true; continue }
                 let messages = Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) })
@@ -87,8 +94,13 @@ struct OrganizationEvidence: Sendable {
                 if let anchor = card.source.text {
                     _ = add("mark", anchor.quote, section: index, card: item.id, anchor: anchor)
                 }
-                if let note = card.note { _ = add("note", note, section: index, card: item.id) }
-                for text in copies { _ = add("ink", text, section: index, card: item.id) }
+                if let note = card.note {
+                    _ = add("note", note, section: index, card: item.id, personal: .note(cardID: item.id))
+                }
+                for (id, text) in copies {
+                    _ = add("ink", text, section: index, card: item.id,
+                            personal: .ink(cardID: item.id, attachmentID: id))
+                }
                 var sent: [UUID: Int] = [:]
                 for message in verified {
                     guard let original = messages[message.id],
