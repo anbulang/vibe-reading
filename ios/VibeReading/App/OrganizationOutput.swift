@@ -252,8 +252,13 @@ private struct OrganizationDetail: View {
                 guard editable, display.canPersist(generation) else { throw OrganizationStoreError.outdated }
                 try await session.review(change, in: review)
                 switch change {
-                case .ink, .supplement: notice = "已收录到本章卡片"
-                case .ignore: notice = "已忽略，原页笔迹保留"
+                case .supplement: notice = "已收录到本章卡片"
+                case .ink(let candidate, _, _):
+                    display.finishInk(candidate, in: review)
+                    notice = "已收录到本章卡片"
+                case .ignore(let candidate):
+                    display.finishInk(candidate, in: review)
+                    notice = "已忽略，原页笔迹保留"
                 default: break
                 }
                 refresh += 1
@@ -288,8 +293,10 @@ private struct OrganizationDetail: View {
                     }
                     if active && snapshot.editable, let chapter = review.chapter {
                         OrganizationHandwriting(session: session, chapter: chapter, cards: snapshot.cards,
-                                                ignored: review.archive.ignoredInkIDs, actions: actions)
+                                                generation: display.generation, display: $display, actions: actions)
                             .disabled(!actions.editable)
+                    } else if active && snapshot.isLastRead && !review.previous {
+                        OrganizationInkRecovery(drafts: display.retainedInkDrafts)
                     }
                 }
             }

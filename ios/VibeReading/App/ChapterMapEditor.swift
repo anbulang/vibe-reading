@@ -124,18 +124,30 @@ struct ChapterMapEditor: View {
         Section("新建主题并移入") {
             TextField("新主题名称", text: $draft.text)
                 .accessibilityIdentifier("map.theme")
-                .onChange(of: draft.text) { draft.group = nil }
+                .onChange(of: draft.text) { draft.grouping = .newTheme }
             Text("新主题位于「\(card.groupID.section.source.title)」。归组只改变显示位置，原文不动。").font(.footnote)
-            if draft.group == nil && !draft.text.isEmpty {
+            if draft.grouping == .newTheme && !draft.text.isEmpty {
                 Label("将移入新主题", systemImage: "checkmark").font(.subheadline)
             } else if !draft.text.isEmpty {
-                Button("改用这个新主题") { draft.group = nil }
+                Button("改用这个新主题") { draft.grouping = .newTheme }
             }
         }
         let original = ChapterMap.GroupID(section: card.section, kind: .section)
-        if card.groupID != original {
+        if card.manuallyGrouped || card.groupID != original {
             Section {
-                choice(original, title: "移回原节 · \(card.section.source.title)", card: card)
+                if card.manuallyGrouped {
+                    Button { draft.grouping = .automatic } label: {
+                        HStack {
+                            Text("恢复自动归组")
+                            Spacer()
+                            if draft.grouping == .automatic { Image(systemName: "checkmark").accessibilityLabel("已选") }
+                        }.frame(minHeight: 44)
+                    }.accessibilityIdentifier("map.restoreGrouping")
+                    Text("取消这张卡的手动归组，按有效的 AI 主题或原书小节重新归组。").font(.footnote)
+                }
+                if card.groupID != original {
+                    choice(original, title: "移回原节 · \(card.section.source.title)", card: card)
+                }
             }
         }
         ForEach(draft.review.outline) { branch in
@@ -152,13 +164,13 @@ struct ChapterMapEditor: View {
 
     private func choice(_ id: ChapterMap.GroupID, title: String, card: ChapterMap.Card) -> some View {
         Button {
-            draft.group = id
+            draft.grouping = .existing(id)
         } label: {
             HStack {
                 Text(title)
                 Spacer()
                 if id == card.groupID { Text("当前").font(.footnote) }
-                if id == draft.group { Image(systemName: "checkmark").accessibilityLabel("已选") }
+                if draft.grouping == .existing(id) { Image(systemName: "checkmark").accessibilityLabel("已选") }
             }.frame(minHeight: 44)
         }
         .disabled(id == card.groupID)

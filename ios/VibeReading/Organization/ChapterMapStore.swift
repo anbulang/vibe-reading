@@ -5,6 +5,7 @@ enum ChapterMapChange: Sendable {
     case resetPosition(ChapterMap.Node)
     case resetPositions
     case assign(UUID, to: ChapterMap.GroupID?)
+    case restoreGrouping(UUID)
     case createTheme(ChapterMap.SectionKey, title: String, card: UUID)
     case title(ChapterMap.Node, String)
     case expanded(ChapterMap.Node, Bool)
@@ -95,6 +96,10 @@ private extension ChapterMapEdits {
             let group = target ?? GroupID(section: source.section, kind: .section)
             try retain(group, in: map)
             assignments[card] = group
+        case .restoreGrouping(let card):
+            guard map[card]?.manuallyGrouped == true, assignments[card] == shown.assignments[card]
+            else { throw conflict }
+            assignments[card] = nil
         case .createTheme(let key, let title, let card):
             guard map[card] != nil, assignments[card] == shown.assignments[card],
                   map.sections.contains(where: { $0.key == key }) else { throw conflict }

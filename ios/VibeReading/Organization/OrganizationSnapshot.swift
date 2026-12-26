@@ -27,6 +27,8 @@ struct OrganizationOutputState {
     private(set) var failed = false
     var showWarning = false
     private var pending: UUID?
+    private var verifiedInk: [String: InkIdentity] = [:]
+    private var corrections: [String: InkDraft] = [:]
 
     mutating func begin() -> UUID {
         let token = UUID()
@@ -39,6 +41,12 @@ struct OrganizationOutputState {
     mutating func receive(_ value: OrganizationSnapshot, for token: UUID) {
         guard pending == token else { return }
         pending = nil
+        // 重新整理本章不会换掉草稿。换书、重导或分章变化不能沿用。
+        if snapshot?.review.pages != value.review.pages || snapshot?.review.book.id != value.review.book.id
+            || snapshot?.review.archive.origin.matchesSource(value.review.archive.origin) != true {
+            corrections.removeAll()
+        }
+        verifiedInk.removeAll()
         snapshot = value
         generation = token
     }
@@ -46,6 +54,7 @@ struct OrganizationOutputState {
     mutating func fail(_ token: UUID, previous: Bool) {
         guard pending == token else { return }
         pending = nil
+        verifiedInk.removeAll()
         if snapshot?.review.previous == previous {
             // 令可写画布和旧保存回调同时失效，保留所见材料，不放宽原书核验。
             snapshot?.isLastRead = true
@@ -59,5 +68,68 @@ struct OrganizationOutputState {
 
     func canPersist(_ token: UUID) -> Bool {
         pending == nil && generation == token && snapshot?.readOnly == false
+    }
+}
+
+extension OrganizationOutputState {
+    /// 与 ChapterInk.revalidatedCopy 一致，重新扫描会生成新副本 UUID，原页笔迹身份才是依据。
+    fileprivate struct InkIdentity: Equatable {
+        let id: String
+        let page: PageKey
+        let revision: UInt64
+        let strokeIDs: [String]
+        let geometry: PageGeometry
+        let region: CGRect
+
+        init(_ candidate: InkCandidate) {
+            id = candidate.id
+            page = candidate.page
+            revision = candidate.revision
+            strokeIDs = candidate.strokeIDs
+            geometry = candidate.copy.geometry
+            region = candidate.copy.region
+        }
+    }
+
+    struct InkDraft: Identifiable {
+        fileprivate let identity: InkIdentity
+        let text: String
+        var id: String { identity.id }
+        var page: PageKey { identity.page }
+    }
+
+    /// 临时文字只由当前输出页持有，不写入阅读存档或整理输入。
+    var retainedInkDrafts: [InkDraft] {
+        corrections.values.sorted { ($0.page.index, $0.id) < ($1.page.index, $1.id) }
+    }
+
+    mutating func receiveInk(_ candidates: [InkCandidate], for token: UUID) {
+        guard canPersist(token), let snapshot, snapshot.editable else { return }
+        var identities: [String: InkIdentity] = [:]
+        for candidate in candidates where candidate.page.bookID == snapshot.review.book.id
+            && snapshot.review.pages.contains(candidate.page.index) {
+            identities[candidate.id] = InkIdentity(candidate)
+        }
+        verifiedInk = identities
+        corrections = corrections.filter { identities[$0.key] == $0.value.identity }
+    }
+
+    mutating func correctInk(_ text: String, candidate: InkCandidate, for token: UUID) {
+        guard canPersist(token), snapshot?.editable == true,
+              let identity = verifiedInk[candidate.id], identity == InkIdentity(candidate) else { return }
+        corrections[candidate.id] = InkDraft(identity: identity, text: text)
+    }
+
+    func inkCorrection(for candidate: InkCandidate) -> String? {
+        guard verifiedInk[candidate.id] == InkIdentity(candidate) else { return nil }
+        return corrections[candidate.id]?.text
+    }
+
+    mutating func finishInk(_ candidate: InkCandidate, in review: OrganizationReview) {
+        guard snapshot?.review.archive.origin.matchesSource(review.archive.origin) == true,
+              snapshot?.review.pages == review.pages else { return }
+        let identity = InkIdentity(candidate)
+        if corrections[candidate.id]?.identity == identity { corrections[candidate.id] = nil }
+        if verifiedInk[candidate.id] == identity { verifiedInk[candidate.id] = nil }
     }
 }

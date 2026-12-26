@@ -9,13 +9,17 @@ struct ChapterMapDraft: Identifiable {
         case connect(UUID)
     }
 
+    enum Grouping: Equatable {
+        case automatic, existing(ChapterMap.GroupID), newTheme
+    }
+
     let id = UUID()
     let generation: UUID
     let target: Target
     let review: ChapterMapReview
     let initial: String
     var text: String
-    var group: ChapterMap.GroupID?
+    var grouping: Grouping = .newTheme
     var destination: UUID?
     var kind = OrganizationRelation.Kind.support
 
@@ -51,9 +55,13 @@ struct ChapterMapDraft: Identifiable {
             return .decide(id, .revised(text))
         case .grouping(let id):
             guard let card = map[id] else { return nil }
-            if let group { return group == card.groupID ? nil : .assign(id, to: group) }
-            guard !text.libraryNameKey.isEmpty else { return nil }
-            return .createTheme(card.groupID.section, title: text, card: id)
+            switch grouping {
+            case .automatic: return card.manuallyGrouped ? .restoreGrouping(id) : nil
+            case .existing(let group): return group == card.groupID ? nil : .assign(id, to: group)
+            case .newTheme:
+                guard !text.libraryNameKey.isEmpty else { return nil }
+                return .createTheme(card.groupID.section, title: text, card: id)
+            }
         case .connect(let from):
             guard let destination, review.canConnect(kind, from: from, to: destination) else { return nil }
             return .connect(kind, from: from, to: destination)

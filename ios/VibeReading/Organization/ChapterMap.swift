@@ -36,6 +36,7 @@ struct ChapterMap: Sendable {
         let entry: ChapterMaterials.Card
         let original: ReadingCard
         var groupID: GroupID
+        var manuallyGrouped = false
         var id: UUID { original.id }
         var source: CardSource { original.source }
     }
@@ -196,6 +197,7 @@ struct ChapterMap: Sendable {
             let card = cards[i]
             let target: GroupID
             if let manual = edits.assignments[card.id] {
+                cards[i].manuallyGrouped = true
                 target = titles[manual] == nil ? card.groupID : manual
             } else {
                 target = automatic[card.id] ?? card.groupID

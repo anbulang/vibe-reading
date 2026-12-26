@@ -1,3 +1,4 @@
+import PencilKit
 import XCTest
 @testable import VibeReading
 
@@ -164,7 +165,8 @@ final class ChapterMapReviewTests: CloudPDFTestCase {
 
     private func reload(_ snapshot: OrganizationSnapshot) async throws -> OrganizationSnapshot {
         let book = snapshot.review.book
-        let archive = try await BookLibrary(root: root).organizationArchive(for: book.id)
+        library = BookLibrary(root: root)
+        let archive = try await library.organizationArchive(for: book.id)
         return .init(review: .init(book: book, archive: archive, pages: snapshot.review.pages),
                      cards: snapshot.cards, sections: snapshot.sections, active: true, recordUnavailable: false,
                      outdated: false, suggestionsCurrent: true)
@@ -237,7 +239,7 @@ extension ChapterMapReviewTests {
         guard case .createTheme(map.sections[0].key, "新主题", from) = grouping.change(in: display) else {
             return XCTFail("新主题应收录所选原卡")
         }
-        grouping.group = map.sections[1].defaultGroup
+        grouping.grouping = .existing(map.sections[1].defaultGroup)
         guard case .assign(from, map.sections[1].defaultGroup) = grouping.change(in: display) else {
             return XCTFail("应移到第二节，不能同时创建主题")
         }
@@ -254,5 +256,162 @@ extension ChapterMapReviewTests {
         XCTAssertFalse(before.canKeepOutline(whileLoading: hidden))
         XCTAssertFalse(before.canKeepOutline(whileLoading: diagram))
         XCTAssertFalse(diagram.canKeepOutline(whileLoading: sameView))
+    }
+}
+
+extension ChapterMapReviewTests {
+    func testOnlyCardReturnsToAutomaticAITopicAfterMovingAndReopening() async throws {
+        let snapshot = try await sample()
+        let map = snapshot.chapterMap(supplements: true)
+        let topic = try XCTUnwrap(map.summaries.first?.id)
+        let group = try XCTUnwrap(map.groups.first { $0.id == topic })
+        XCTAssertEqual(group.cardIDs.count, 1)
+        let id = try XCTUnwrap(group.cardIDs.first)
+        try await edit(.createTheme(topic.section, title: "临时主题", card: id), snapshot)
+        let moved = try await reload(snapshot)
+        let showing = moved.chapterMap(supplements: true)
+        XCTAssertFalse(showing.groups.contains { $0.id == topic })
+        XCTAssertEqual(showing.groups.first { $0.title == "临时主题" }?.cardIDs, [id])
+        XCTAssertEqual(showing.summaries.first?.id, topic)
+
+        var display = OrganizationOutputState()
+        let token = display.begin()
+        display.receive(moved, for: token)
+        var draft = ChapterMapDraft(.grouping(id), map: showing, generation: token)
+        draft.grouping = .automatic
+        let restore = try XCTUnwrap(draft.change(in: display))
+        guard case .restoreGrouping(id) = restore else { return XCTFail("应清除个人归组") }
+        try await edit(restore, moved)
+        let restored = try await reload(moved)
+        XCTAssertNil(restored.review.mapEdits.assignments[id])
+        let final = restored.chapterMap(supplements: true)
+        XCTAssertEqual(final[id]?.groupID, topic)
+        XCTAssertEqual(final.groups.first { $0.id == topic }?.cardIDs, [id])
+        XCTAssertEqual(final.cards.filter { $0.id == id }.count, 1)
+    }
+}
+
+extension ChapterMapReviewTests {
+    func testMovingToOriginalSectionStillPinsAndStaleRestoreCannotClearNewerAssignment() async throws {
+        let snapshot = try await sample()
+        let map = snapshot.chapterMap(supplements: true)
+        let id = try XCTUnwrap(map.summaries.first?.original.cardIDs.first)
+        try await edit(.assign(id, to: nil), snapshot)
+        let pinned = try await reload(snapshot)
+        XCTAssertEqual(pinned.review.mapEdits.assignments[id], map.sections[0].defaultGroup)
+        XCTAssertTrue(pinned.chapterMap(supplements: true)[id]?.manuallyGrouped == true)
+        try await edit(.assign(id, to: map.sections[1].defaultGroup), pinned)
+        do {
+            try await edit(.restoreGrouping(id), pinned)
+            XCTFail("旧表单不得清除其他调整")
+        } catch OrganizationStoreError.outdated {}
+        let latest = try await reload(pinned)
+        XCTAssertEqual(latest.review.mapEdits.assignments[id], map.sections[1].defaultGroup)
+    }
+}
+
+extension ChapterMapReviewTests {
+    private func inkSamples(_ snapshot: OrganizationSnapshot, revision: UInt64 = 1,
+                            seed: UInt32 = 12) throws -> [InkCandidate] {
+        let strokes = [50.0, 210.0].map { y in
+            let points = [40.0, 70.0].map { x in
+                PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: x / 100,
+                              size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: .init(.pen, color: .blue), path: .init(controlPoints: points,
+                            creationDate: Date(timeIntervalSince1970: 1234567890)), randomSeed: seed)
+        }
+        let ink = InkPage(revision: revision, geometry: .init(canvasToPage: .identity,
+            crop: CGRect(x: 0, y: 0, width: 400, height: 600), rotation: 0),
+            drawingData: PKDrawing(strokes: strokes).dataRepresentation())
+        return try ChapterInk.candidates(page: .init(bookID: snapshot.review.book.id, index: 0),
+                                         ink: ink, cards: snapshot.cards, ignored: [])
+    }
+
+    func testFailedRefreshKeepsInkCorrectionAndIntentionalEmptyUntilCandidatesRevalidated() async throws {
+        let snapshot = try await sample()
+        var display = OrganizationOutputState()
+        let generation = display.begin()
+        display.receive(snapshot, for: generation)
+        let samples = try inkSamples(snapshot)
+        XCTAssertEqual(samples.count, 2)
+        display.receiveInk(samples, for: generation)
+        display.correctInk("我改的文字", candidate: samples[0], for: generation)
+        display.correctInk("", candidate: samples[1], for: generation)
+        let failed = display.begin()
+        display.fail(failed, previous: false)
+        XCTAssertTrue(try XCTUnwrap(display.snapshot).isLastRead)
+        display.correctInk("失效行", candidate: samples[0], for: generation)
+        XCTAssertEqual(Set(display.retainedInkDrafts.map(\.text)), ["我改的文字", ""])
+        XCTAssertFalse(display.canPersist(failed))
+        let next = display.begin()
+        display.receive(snapshot, for: next)
+        let rescanned = try inkSamples(snapshot)
+        XCTAssertNotEqual(rescanned[0].copy.id, samples[0].copy.id)
+        display.receiveInk([], for: generation)
+        XCTAssertNil(display.inkCorrection(for: rescanned[0]))
+        display.receiveInk(rescanned, for: next)
+        XCTAssertEqual(display.inkCorrection(for: rescanned[0]), "我改的文字")
+        XCTAssertEqual(display.inkCorrection(for: rescanned[1]), "")
+        display.correctInk("旧回调", candidate: samples[1], for: generation)
+        XCTAssertEqual(display.inkCorrection(for: rescanned[1]), "")
+        XCTAssertEqual(display.snapshot?.cards, snapshot.cards)
+        XCTAssertEqual(display.snapshot?.review.archive, snapshot.review.archive)
+    }
+
+    func testInkDraftsCannotFollowRedrawRevisionRemovalChapterOrReimport() async throws {
+        let snapshot = try await sample()
+        let samples = try inkSamples(snapshot)
+        var original = OrganizationOutputState()
+        let token = original.begin()
+        original.receive(snapshot, for: token)
+        original.receiveInk(samples, for: token)
+        original.correctInk("旧文字", candidate: samples[0], for: token)
+        XCTAssertEqual(original.inkCorrection(for: samples[0]), "旧文字")
+        for changed in [try inkSamples(snapshot, seed: 13), try inkSamples(snapshot, revision: 2),
+                        Array(samples.dropFirst())] {
+            var display = original
+            let next = display.begin()
+            display.receive(snapshot, for: next)
+            display.receiveInk(changed, for: next)
+            XCTAssertTrue(display.retainedInkDrafts.isEmpty)
+            XCTAssertNil(display.inkCorrection(for: changed[0]))
+            display.receiveInk(samples, for: next)
+            XCTAssertNil(display.inkCorrection(for: samples[0]))
+        }
+
+        let review = snapshot.review
+        let saved = review.archive.origin
+        let reimport = OrganizationArchive.Origin(entryID: UUID(), chapterLoadFailed: false,
+            chapterRevision: saved.chapterRevision, source: saved.source, revision: saved.revision, session: saved.session)
+        let other = OrganizationArchive(origin: reimport, contents: review.archive.contents)
+        for review in [OrganizationReview(book: review.book, archive: other, pages: review.pages),
+                       OrganizationReview(book: review.book, archive: review.archive, pages: 0..<1)] {
+            var display = original
+            let next = display.begin()
+            display.receive(.init(review: review, cards: snapshot.cards, sections: snapshot.sections, active: true,
+                                  recordUnavailable: false, outdated: false, suggestionsCurrent: false), for: next)
+            XCTAssertTrue(display.retainedInkDrafts.isEmpty)
+            display.receiveInk(samples, for: next)
+            XCTAssertNil(display.inkCorrection(for: samples[0]))
+        }
+    }
+}
+
+extension ChapterMapReviewTests {
+    func testFinishingInkInvalidatesDelayedFieldUpdatesEvenWithoutPreviousCorrection() async throws {
+        let snapshot = try await sample()
+        let samples = try inkSamples(snapshot)
+        var display = OrganizationOutputState()
+        let token = display.begin()
+        display.receive(snapshot, for: token)
+        display.receiveInk(samples, for: token)
+        display.correctInk("我的修正", candidate: samples[0], for: token)
+        display.finishInk(samples[1], in: snapshot.review)
+        display.correctInk("迟到的输入", candidate: samples[1], for: token)
+        XCTAssertEqual(display.retainedInkDrafts.map(\.text), ["我的修正"])
+        display.finishInk(samples[0], in: snapshot.review)
+        display.correctInk("迟到的输入", candidate: samples[0], for: token)
+        XCTAssertTrue(display.retainedInkDrafts.isEmpty)
     }
 }
