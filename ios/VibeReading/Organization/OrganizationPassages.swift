@@ -12,6 +12,7 @@ struct OrganizationPassages {
         let key: String
         let ordinal: Int
         let afterStop: Bool
+        let stops: [String.Index]
     }
 
     let title: String
@@ -48,7 +49,10 @@ struct OrganizationPassages {
                 let text = String(raw).libraryNameKey
                 // 在剔除高亮、路径及页眉之前记下原始句界，避免把被跳过的半句话当作新句。
                 let canStart = afterStop
-                afterStop = sectionTitles.contains(text) || text.last.map { "。！？!?.」』”’\"）)".contains($0) } == true
+                // 行尾与行内共用句界。闭引号或括号只随句末标点保留，小数点和词内句点不截句。
+                let stops = supplements ? text.matches(of: #/(?:[。！？!?]|\.(?=\s|$|[」』”’"）)]))[。！？!?」』”’"）)]*/#)
+                    .map { $0.range.upperBound } : []
+                afterStop = sectionTitles.contains(text) || stops.last == text.endIndex
                 let name = text.trimmingCharacters(in: PDFText.headingMargins)
                 guard name.contains(where: \.isLetter), !ChapterRetrieval.resemblesPageLabel(name),
                       Self.allowed(text, bookID: book.id),
@@ -58,7 +62,7 @@ struct OrganizationPassages {
                 let key = PDFText.matchingText(text).replacing(/^\d+\s+|\s+\d+$/, with: "")
                 counts[key, default: 0] += 1
                 rows.append(Line(page: index, range: NSRange(range, in: lines), text: text, key: key,
-                                 ordinal: ordinal, afterStop: canStart))
+                                 ordinal: ordinal, afterStop: canStart, stops: stops))
             }
         }
         rows.removeAll { counts[$0.key] != 1 }
@@ -68,7 +72,7 @@ struct OrganizationPassages {
             let suffix = String(line.text.suffix(max(1, line.text.count / 2)))
             let range = NSRange(location: NSMaxRange(line.range) - suffix.utf16.count, length: suffix.utf16.count)
             reserved = Line(page: line.page, range: range, text: suffix, key: line.key,
-                            ordinal: line.ordinal, afterStop: line.afterStop)
+                            ordinal: line.ordinal, afterStop: line.afterStop, stops: [])
         }
 
         guard supplements else { return }
@@ -132,7 +136,7 @@ struct OrganizationPassages {
         let first = lines.firstIndex { $0.afterStop && $0.range.length <= Self.limit }
         let fallback = first.map { Excerpt(rows: lines[$0...$0], range: lines[$0].range) }
         var early: Excerpt?
-        var best: Excerpt?
+        var topics: [Excerpt] = []
         var score = 0
         var start: (row: Int, offset: Int)?
         var words = ""
@@ -143,11 +147,9 @@ struct OrganizationPassages {
                 words = ""
             }
             var lower = line.text.startIndex
-            // 连同句号后面的闭引号一起保留，小数点和词内句点不截句。
-            let stops = line.text.matches(of: #/(?:[。！？!?]|\.(?=\s|$|[」』”’"）)]))[。！？!?」』”’"）)]*/#)
-            for i in 0...stops.count {
-                let complete = i < stops.count
-                let end = complete ? stops[i].range.upperBound : line.text.endIndex
+            for i in 0...line.stops.count {
+                let complete = i < line.stops.count
+                let end = complete ? line.stops[i] : line.text.endIndex
                 defer {
                     lower = end
                     if complete { start = nil; words = "" }
@@ -166,19 +168,24 @@ struct OrganizationPassages {
                 let range = NSRange(location: start.offset, length: length)
                 let item = Excerpt(rows: lines[start.row...index], range: range)
                 if let first, start.row == first, start.offset == lines[first].range.location { early = item }
-                guard !terms.isEmpty, score < terms.count else { continue }
+                // 折行句还要核实行距。只再留最早的同分单行句，避免定位失败就退回开场白。
+                let canBackUp = topics.count == 1 && topics[0].rows.count > 1 && item.rows.count == 1
+                guard !terms.isEmpty, score < terms.count || canBackUp else { continue }
                 if let reserved, reserved.page == line.page, NSIntersectionRange(reserved.range, range).length > 0 { continue }
                 let normalized = PDFText.matchingText(words).lowercased()
                 guard terms.contains(where: normalized.contains) else { continue }
                 let overlap = terms.intersection(ChapterRetrieval.terms(normalized)).count
                 // 多词标题只共享一个词时仍取早期原句，避免只因一个常见词改选。
-                if overlap >= min(2, terms.count), overlap > score {
+                guard overlap >= min(2, terms.count) else { continue }
+                if overlap > score {
                     score = overlap
-                    best = item
+                    topics = [item]
+                } else if overlap == score && canBackUp {
+                    topics.append(item)
                 }
             }
         }
-        return [best, early, fallback].compactMap { $0 }
+        return topics + [early, fallback].compactMap { $0 }
     }
 
     func passage(for section: ChapterOutline.Source, in outline: ChapterOutline) -> Passage {

@@ -814,4 +814,34 @@ extension OrganizationCloudTests {
             XCTAssertEqual(evidence.input.sources.filter { $0.kind == "passage" }.map(\.text), [full])
         }
     }
+
+    func testTopicRequiresPunctuationBeforeClosingMarksOnAnExcludedLine() throws {
+        let settings = try configured()
+        let definition = "水箱容量是内部可容纳的水量。"
+        for (qualifier, expected) in [
+            ("不能断言（仅凭水位）", definition),
+            ("不能断言“仅凭水位”", definition),
+            ("不能断言（仅凭水位不够。）", "水箱容量未达标。")
+        ] {
+            let page = "第一节 水箱容量\n开场白。\n\(qualifier)\n水箱容量未达标。\n\(definition)\n保留正文。"
+            let book = try makeBook(lines: [page], lineStep: 17)
+            var cards = ChapterCards()
+            _ = try cards.upsert(text("不能断言", in: book), action: .mark(.pink))
+            let evidence = try XCTUnwrap(prepare(book, cards, settings))
+            XCTAssertEqual(evidence.input.sources.map(\.text), ["不能断言", expected], qualifier)
+        }
+    }
+
+    func testTopicUsesFirstVerifiableSentenceWhenWrappedAndSingleLineMatchesTie() throws {
+        let settings = try configured()
+        let wrapped = "We need to know\nwater capacity in winter."
+        let single = "Water capacity determines tank volume."
+        let page = "第一节 Water capacity\nA clear day.\n\(wrapped)\n\(single)\nThis line stays here."
+        for (step, expected) in [(17, wrapped), (40, single)] {
+            let book = try makeBook(lines: [page], lineStep: step)
+            let evidence = try XCTUnwrap(prepare(book, ChapterCards(), settings))
+            XCTAssertEqual(evidence.input.sources.map(\.text), [expected], "lineStep \(step)")
+            XCTAssertEqual(evidence.references.first?.anchor?.key, try text(expected, in: book).key)
+        }
+    }
 }
