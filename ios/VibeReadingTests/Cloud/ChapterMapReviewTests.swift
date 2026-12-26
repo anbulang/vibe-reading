@@ -385,15 +385,20 @@ extension ChapterMapReviewTests {
         let reimport = OrganizationArchive.Origin(entryID: UUID(), chapterLoadFailed: false,
             chapterRevision: saved.chapterRevision, source: saved.source, revision: saved.revision, session: saved.session)
         let other = OrganizationArchive(origin: reimport, contents: review.archive.contents)
+        var failedSwitch = original
+        let failed = failedSwitch.begin()
+        failedSwitch.fail(failed, previous: true)
+        XCTAssertNil(failedSwitch.snapshot)
         for review in [OrganizationReview(book: review.book, archive: other, pages: review.pages),
                        OrganizationReview(book: review.book, archive: review.archive, pages: 0..<1)] {
-            var display = original
-            let next = display.begin()
-            display.receive(.init(review: review, cards: snapshot.cards, sections: snapshot.sections, active: true,
-                                  recordUnavailable: false, outdated: false, suggestionsCurrent: false), for: next)
-            XCTAssertTrue(display.retainedInkDrafts.isEmpty)
-            display.receiveInk(samples, for: next)
-            XCTAssertNil(display.inkCorrection(for: samples[0]))
+            for var display in [original, failedSwitch] {
+                let next = display.begin()
+                display.receive(.init(review: review, cards: snapshot.cards, sections: snapshot.sections, active: true,
+                                      recordUnavailable: false, outdated: false, suggestionsCurrent: false), for: next)
+                XCTAssertTrue(display.retainedInkDrafts.isEmpty)
+                display.receiveInk(samples, for: next)
+                XCTAssertNil(display.inkCorrection(for: samples[0]))
+            }
         }
     }
 }
@@ -413,5 +418,53 @@ extension ChapterMapReviewTests {
         display.finishInk(samples[0], in: snapshot.review)
         display.correctInk("迟到的输入", candidate: samples[0], for: token)
         XCTAssertTrue(display.retainedInkDrafts.isEmpty)
+    }
+}
+
+extension ChapterMapReviewTests {
+    func testFailedPreviousEditionReadRetainsInkThroughRetryAndReturnToLatest() async throws {
+        let sample = try await sample()
+        let book = sample.review.book
+        var archive = try await library.organizationArchive(for: book.id)
+        let first = try XCTUnwrap(sample.review.edition)
+        let task = try XCTUnwrap(archive.begin(first.materials, version: first.version, for: book,
+                                               automatic: false, send: true))
+        XCTAssertTrue(archive.finish(task, items: first.items))
+        try await library.saveOrganization(archive, for: book)
+        let latest = try await reload(sample)
+        var review = latest.review
+        review.previous = true
+        XCTAssertEqual(review.edition, first)
+        XCTAssertNotEqual(latest.review.edition?.resultID, first.resultID)
+        let previous = OrganizationSnapshot(review: review, cards: latest.cards, sections: latest.sections,
+            active: true, recordUnavailable: false, outdated: false, suggestionsCurrent: false)
+
+        var display = OrganizationOutputState()
+        let initial = display.begin()
+        display.receive(latest, for: initial)
+        let samples = try inkSamples(latest)
+        display.receiveInk(samples, for: initial)
+        display.correctInk("我的修正", candidate: samples[0], for: initial)
+        display.correctInk("", candidate: samples[1], for: initial)
+        let failed = display.begin()
+        display.fail(failed, previous: true)
+        XCTAssertNil(display.snapshot)
+        XCTAssertTrue(display.failed)
+        XCTAssertFalse(display.canPersist(initial))
+        let retry = display.begin()
+        display.receive(previous, for: retry)
+        XCTAssertFalse(try XCTUnwrap(display.snapshot).editable)
+        display.receiveInk(samples, for: retry)
+        display.correctInk("上一版不能写", candidate: samples[0], for: retry)
+        XCTAssertNil(display.inkCorrection(for: samples[0]))
+        XCTAssertEqual(Set(display.retainedInkDrafts.map(\.text)), ["我的修正", ""])
+
+        let current = display.begin()
+        display.receive(latest, for: current)
+        XCTAssertNil(display.inkCorrection(for: samples[0]), "切回后仍须核对笔迹")
+        let scanned = try inkSamples(latest)
+        display.receiveInk(scanned.reversed(), for: current)
+        XCTAssertEqual(display.inkCorrection(for: scanned[0]), "我的修正")
+        XCTAssertEqual(display.inkCorrection(for: scanned[1]), "")
     }
 }

@@ -27,6 +27,8 @@ struct OrganizationOutputState {
     private(set) var failed = false
     var showWarning = false
     private var pending: UUID?
+    // 切换版次失败必须清空显示快照，草稿的书章身份仍须留给下次成功读取核对。
+    private var inkScope: (bookID: String, pages: Range<Int>, origin: OrganizationArchive.Origin)?
     private var verifiedInk: [String: InkIdentity] = [:]
     private var corrections: [String: InkDraft] = [:]
 
@@ -41,11 +43,8 @@ struct OrganizationOutputState {
     mutating func receive(_ value: OrganizationSnapshot, for token: UUID) {
         guard pending == token else { return }
         pending = nil
-        // 重新整理本章不会换掉草稿。换书、重导或分章变化不能沿用。
-        if snapshot?.review.pages != value.review.pages || snapshot?.review.book.id != value.review.book.id
-            || snapshot?.review.archive.origin.matchesSource(value.review.archive.origin) != true {
-            corrections.removeAll()
-        }
+        if !matchesInkScope(value.review) { corrections.removeAll() }
+        inkScope = (value.review.book.id, value.review.pages, value.review.archive.origin)
         verifiedInk.removeAll()
         snapshot = value
         generation = token
@@ -125,9 +124,14 @@ extension OrganizationOutputState {
         return corrections[candidate.id]?.text
     }
 
+    private func matchesInkScope(_ review: OrganizationReview) -> Bool {
+        guard let inkScope else { return false }
+        return inkScope.bookID == review.book.id && inkScope.pages == review.pages
+            && inkScope.origin.matchesSource(review.archive.origin)
+    }
+
     mutating func finishInk(_ candidate: InkCandidate, in review: OrganizationReview) {
-        guard snapshot?.review.archive.origin.matchesSource(review.archive.origin) == true,
-              snapshot?.review.pages == review.pages else { return }
+        guard matchesInkScope(review) else { return }
         let identity = InkIdentity(candidate)
         if corrections[candidate.id]?.identity == identity { corrections[candidate.id] = nil }
         if verifiedInk[candidate.id] == identity { verifiedInk[candidate.id] = nil }
