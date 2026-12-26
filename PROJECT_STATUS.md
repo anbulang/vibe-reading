@@ -1,8 +1,8 @@
 # 项目状态
 
-最后更新：2026-12-24 08:40（Asia/Shanghai）
+最后更新：2026-12-26 09:28（Asia/Shanghai）
 更新者：Codex
-交接基线：[`c6c1bea`](https://github.com/anbulang/vibe-reading/commit/c6c1bea283f2c66b7ddcb8efe65639916a3b783e)（每次接手时重新核对当前分支）
+交接基线：[`debcb3e`](https://github.com/anbulang/vibe-reading/commit/debcb3e8462c9b7892ec092601a220d760e5aa3a)（每次接手时重新核对当前分支）
 
 ## 当前目标与阶段
 
@@ -18,7 +18,11 @@
 
 [#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) 由 iPad 在选段所在章检索，读者授权后将书目信息、选段及相关段落发给 DeepSeek。原 PDF 保留在本机。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)、[使用说明](README.md#在原卡问书)及[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 
+**当前工作 [#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** 在独立工作树的 `codex/12-chapter-organization` 分支推进。先按完整章节保留小节、原卡与原文入口，手写建议只在本机处理。二维卡片脑图和讲解工作区分别见 #13 和 #14。
+
 ## 已完成
+
+- 2026-12-26　#12 已核对最新主线 `debcb3e`、产品与视觉基线、现有分章、笔迹副本、原卡及联网边界。Mac 独立 Swift 基线 276 项通过，见[验收样例](docs/research/2026-12-26-chapter-organization.md)。未使用 iPad、模拟器、个人书库或真实服务。
 
 - 2026-12-24 08:40 书库改版合并前独立审查提出两处问题。`a5cfd1a` 让书库、章节和阅读的界面测试共用 [`-vr-automation` 启动参数](ios/VibeReadingUITests/PageAssertions.swift)，新建和续读均保留手动样书的上次记录。`2610c69` 在配置丢失或损坏时显示未配对密钥，保持未授权，并在清除前再次核对身份和配对情况。
 
@@ -242,6 +246,8 @@
 | [#16 EPUB 与网页导入](https://github.com/anbulang/vibe-reading/issues/16) | 0/6 | 两种格式分别验证导入、分章、重排定位和原始手写版面 |
 
 ## 下一步
+
+**#12 章末整理。** 待明确新增材料的授权时机，原卡的联网授权仅覆盖解释和追问。设计与计划明确后按任务分派不同代理，逐项检查规格和质量。真机和真实服务保持未验证。
 
 **书库与设置。** 用户已暂缓真机界面回归。复测时在同一隔离版交替使用手动样书和自动化样书，各自检查续读目标。待恢复后用独立验证版和自制样书，先走查系统「文件」两种模式、取消后切换模式、最窄分屏叠加辅助字号、键盘查找、多选跨筛选、取消批量操作后重试和导入后返回。再从空库、阅读页、对话和首次确认进入设置，核对返回时的接收方、草稿和页码。保持个人书库与真实服务隔离。
 
