@@ -14,12 +14,14 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
         let messages: Set<UUID>
         let anchors: [TextAnchor]
         let personalSources: Set<OrganizationItem.PersonalSource>?
+        let textDigests: [OrganizationItem.Citation: Data]?
         let legacyID: UUID?
 
         init(_ item: OrganizationItem) {
             cards = Set(item.cardIDs)
             messages = Set(item.messageIDs)
             personalSources = item.personalSources
+            textDigests = item.textDigests
             // 仅有卡号的旧提炼无法区分同卡上的不同个人材料，不跨条目迁移决定。
             legacyID = item.anchors.isEmpty && messages.isEmpty && personalSources == nil ? item.id : nil
             anchors = item.anchors.sorted {
@@ -34,6 +36,7 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
             hasher.combine(cards)
             hasher.combine(messages)
             hasher.combine(personalSources)
+            hasher.combine(textDigests)
             hasher.combine(legacyID)
         }
     }
@@ -56,7 +59,7 @@ struct ChapterMapEdits: Codable, Equatable, Sendable {
         }
         let original: OrganizationItem
         let decision: Decision
-        // 备注和手写转写未逐条归档。同卡在新版中的内容可能不同。
+        // 保留作决定时的版次，跨版匹配只核对实际引用。
         let version: String
     }
 

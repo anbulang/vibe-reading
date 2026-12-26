@@ -9,45 +9,81 @@ extension ChapterMap {
         var seen = Set<GroupID>()
         for item in items where item.kind == .summary {
             guard let key = keys[item.sectionID] else { continue }
-            let evidence = ChapterMapEdits.Evidence(item)
+            let verified = checkedCitations(item)
+            var source = verified ?? item
+            // 无文字摘要的旧决定只沿用到当时那条建议。新版按实际引用重新匹配。
+            if item.textDigests == nil, source.textDigests != nil,
+               let legacy = edits.summaries[.init(section: key, kind: .ai(.init(item)))],
+               legacy.original == item, legacy.version == edition.version {
+                source = item
+            }
+            let evidence = ChapterMapEdits.Evidence(source)
             let id = GroupID(section: key, kind: .ai(evidence))
             guard seen.insert(id).inserted else { continue }
             let edit = edits.summaries[id]
-            let original = edit?.original ?? item
-            let reliable = current && evidence.legacyID == nil && !item.needsReview
+            let original = edit?.original ?? source
+            let canDecide = current && verified != nil && evidence.legacyID == nil && !item.needsReview
                 && !original.needsReview && !key.source.needsReview
                 && materials.chapterVerified && materials.sections.contains { $0.source == key.source }
-                && (edit == nil || edit?.version == edition.version) && verifies(item)
-            result.append(Summary(id: id, original: original, decision: edit?.decision, needsReview: !reliable))
+            // 追问的出处可以核实，但没有回答。允许读者纠正提炼，不能用它自动归组。
+            let cited = Set(item.messageIDs)
+            let unanswered = item.cardIDs.contains { id in
+                !cited.isDisjoint(with: self[id]?.entry.unansweredIDs ?? [])
+            }
+            result.append(Summary(id: id, original: original, decision: edit?.decision,
+                                  needsReview: !canDecide || unanswered, canDecide: canDecide))
         }
-        // 重整后服务可能不再给这一组材料提炼。保留读者的修订供核查，不参与自动归组。
+        // 不再有相同依据时，保留读者修订供核对，不能拿旧决定覆盖新建议。
+        var retained: [Summary] = []
         for (id, edit) in edits.summaries.sorted(by: { $0.value.original.id.uuidString < $1.value.original.id.uuidString }) {
             guard !seen.contains(id), case .revised = edit.decision,
                   keys[edit.original.sectionID] == id.section else { continue }
-            result.append(Summary(id: id, original: edit.original, decision: edit.decision, needsReview: true))
+            retained.append(Summary(id: id, original: edit.original, decision: edit.decision,
+                                    needsReview: true, canDecide: false))
         }
-        return result
+        return retained + result
     }
 
-    private func verifies(_ item: OrganizationItem) -> Bool {
+    private func checkedCitations(_ item: OrganizationItem) -> OrganizationItem? {
+        typealias Citation = OrganizationItem.Citation
         let sources = item.cardIDs.compactMap { self[$0] }
         guard !sources.isEmpty, sources.count == item.cardIDs.count,
               sources.allSatisfy({ $0.sectionID == item.sectionID && !$0.entry.needsReview }),
-              item.anchors.allSatisfy({ anchor in sources.contains { $0.source.text == anchor } }) else { return false }
+              item.anchors.allSatisfy({ anchor in sources.contains { $0.source.text == anchor } }) else { return nil }
+        var digests: [Citation: Data] = [:]
         for source in item.personalSources ?? [] {
+            let key = Citation.personal(source)
             switch source {
             case .note(let id):
-                guard self[id]?.original.note?.libraryNameKey.isEmpty == false else { return false }
+                guard let note = self[id]?.original.note, !note.libraryNameKey.isEmpty else { return nil }
+                digests[key] = Citation.digest(note)
             case .ink(let id, let copy):
-                guard self[id]?.original.attachments.contains(where: { $0.id == copy && $0.inkOnly != true }) == true
-                else { return false }
+                guard let ink = self[id]?.original.attachments.first(where: { $0.id == copy && $0.inkOnly != true })
+                else { return nil }
+                if let text = ink.recognizedText {
+                    guard !text.libraryNameKey.isEmpty else { return nil }
+                    digests[key] = Citation.digest(text)
+                } else {
+                    // 临时 OCR 文字没有写回原卡。只能用这次回包实际引用的摘要。
+                    guard let sent = item.textDigests?[key] else { return nil }
+                    digests[key] = sent
+                }
             }
         }
         let cited = Set(item.messageIDs)
-        guard !cited.isEmpty else { return true }
-        let messages = sources.flatMap(\.entry.messages).filter { !$0.needsReview }
-        return cited.isSubset(of: messages.map(\.id))
-            && sources.allSatisfy { cited.isDisjoint(with: $0.entry.unansweredIDs) }
+        var verified = Set<UUID>()
+        for card in sources {
+            let trusted = Set(card.entry.messages.filter { !$0.needsReview }.map(\.id))
+            for message in card.original.conversation.messages where cited.contains(message.id) {
+                guard trusted.contains(message.id), verified.insert(message.id).inserted else { return nil }
+                digests[.message(cardID: card.id, messageID: message.id)] = Citation.digest(message.text)
+            }
+        }
+        guard verified == cited, item.textDigests == nil || item.textDigests == digests else { return nil }
+        // 旧档只有来源编号。仅在本版和原卡仍匹配时补全可查到的依据，不猜测临时转写。
+        var checked = item
+        if !digests.isEmpty { checked.textDigests = digests }
+        return checked
     }
 
     func projectRelations(_ edition: OrganizationArchive.Edition, edits: ChapterMapEdits) -> [Relation] {

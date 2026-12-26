@@ -132,7 +132,7 @@ private extension ChapterMapEdits {
             }
         case .decide(let id, let decision):
             guard summaries[id] == shown.summaries[id],
-                  let summary = map.summaries.first(where: { $0.id == id }), !summary.needsReview else { throw conflict }
+                  let summary = map.summaries.first(where: { $0.id == id }), summary.canDecide else { throw conflict }
             let value: SummaryEdit.Decision
             switch decision {
             case .revised(let text): value = .revised(try checked(text))

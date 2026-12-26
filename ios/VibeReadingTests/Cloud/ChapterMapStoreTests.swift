@@ -210,23 +210,24 @@ extension ChapterMapStoreTests {
         XCTAssertTrue(try map(cleared).relations.isEmpty, "移除手动关系后不应复活先前移除的同义建议")
     }
 
+    private func ink(_ x: Int, in book: Book) -> InkAttachment {
+        let page = PageKey(bookID: book.id, index: 0)
+        let region = CGRect(x: x, y: 10, width: 30, height: 30)
+        let points = [x, x + 15].map { point in
+            PKStrokePoint(location: CGPoint(x: point, y: 15), timeOffset: Double(point) / 100,
+                          size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: .init(.pen, color: .blue),
+                              path: .init(controlPoints: points, creationDate: Date()))
+        return InkAttachment(page: page, region: region,
+            geometry: .init(canvasToPage: .identity, crop: region, rotation: 0),
+            drawingData: PKDrawing(strokes: [stroke]).dataRepresentation(), recognizedText: "手写副本\(x)")
+    }
+
     func testNoteAndTwoInkDecisionsStaySeparateThroughReloadAndEvidenceChanges() async throws {
         let initial = try await sample()
         let a = try XCTUnwrap(cards.items.first?.id)
-        let page = PageKey(bookID: initial.book.id, index: 0)
-        func ink(_ x: Int) -> InkAttachment {
-            let region = CGRect(x: x, y: 10, width: 30, height: 30)
-            let points = [x, x + 15].map { point in
-                PKStrokePoint(location: CGPoint(x: point, y: 15), timeOffset: Double(point) / 100,
-                              size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: 1)
-            }
-            let stroke = PKStroke(ink: .init(.pen, color: .blue),
-                                  path: .init(controlPoints: points, creationDate: Date()))
-            return InkAttachment(page: page, region: region,
-                geometry: .init(canvasToPage: .identity, crop: region, rotation: 0),
-                drawingData: PKDrawing(strokes: [stroke]).dataRepresentation(), recognizedText: "手写副本\(x)")
-        }
-        let one = ink(10), two = ink(50)
+        let one = ink(10, in: initial.book), two = ink(50, in: initial.book)
         cards.update(a) {
             $0.note = "个人原备注"
             $0.attachments = [one, two]
@@ -347,5 +348,115 @@ extension ChapterMapStoreTests {
         } catch LibraryError.damaged {}
         let original = try await reload(shown)
         XCTAssertEqual(original.archive.origin, shown.archive.origin)
+    }
+}
+
+extension ChapterMapStoreTests {
+    func testUnrelatedNoteChangeDoesNotInvalidateOrLockRevisionAfterReopening() async throws {
+        let initial = try await sample()
+        let item = try XCTUnwrap(initial.edition?.items.first)
+        let id = try XCTUnwrap(map(initial).summaries.first?.id)
+        try await edit(.decide(id, .revised("首改")), initial)
+        let saved = try await reload(initial)
+        let b = try XCTUnwrap(cards.items.last?.id)
+        cards.update(b) { $0.note = "与首张卡无关" }
+        try await saveCards(initial.book)
+        var latest = item
+        latest.id = UUID()
+        let next = try await enhance(saved, items: [latest])
+        XCTAssertNotEqual(next.edition?.version, initial.edition?.version)
+        library = BookLibrary(root: root)
+        let opened = try await reload(next)
+        let revision = try XCTUnwrap(map(opened).summaries.first)
+        XCTAssertEqual(revision.original, item)
+        XCTAssertFalse(revision.needsReview)
+        XCTAssertTrue(revision.canDecide)
+        try await edit(.decide(id, .revised("再改")), opened)
+        let updated = try await reload(opened)
+        XCTAssertEqual(try map(updated).summaries.first?.text, "再改")
+        try await edit(.decide(id, .rejected), updated)
+        let rejected = try await reload(updated)
+        XCTAssertNil(try map(rejected).summaries.first?.text)
+    }
+
+    func testUnansweredQuestionCanBeRevisedAndRejectedWithoutBecomingAConclusion() async throws {
+        let initial = try await sample()
+        let a = try XCTUnwrap(cards.items.first?.id)
+        cards.update(a) { $0.conversation.append(.reader, text: "为什么？", quote: "Alpha") }
+        try await saveCards(initial.book)
+        let question = try XCTUnwrap(cards[a]?.conversation.messages.first?.id)
+        let source = try XCTUnwrap(initial.edition?.items.first)
+        let item = OrganizationItem(kind: .summary, sectionID: source.sectionID, title: "未解",
+                                    summary: "AI 误判已解", cardIDs: [a], messageIDs: [question])
+        let shown = try await enhance(initial, items: [item])
+        let id = try XCTUnwrap(map(shown).summaries.first?.id)
+        try await reject(.decide(id, .rejected), shown, current: false)
+        try await edit(.decide(id, .revised("仍未解答")), shown)
+        let saved = try await reload(shown)
+        let projected = try map(saved)
+        XCTAssertEqual(projected.summaries.first?.text, "仍未解答")
+        XCTAssertEqual(projected.summaries.first?.needsReview, true)
+        XCTAssertEqual(projected.summaries.first?.canDecide, true)
+        XCTAssertEqual(projected[a]?.entry.unansweredIDs, [question])
+        XCTAssertEqual(projected[a]?.groupID, projected.sections[0].defaultGroup)
+        try await edit(.decide(id, .rejected), saved)
+        let rejected = try await reload(saved)
+        XCTAssertNil(try map(rejected).summaries.first?.text)
+        XCTAssertNil(try map(rejected, current: false).summaries.first?.text)
+        let missing = try await enhance(rejected, items: [])
+        try await reject(.decide(id, .revised("不能重建")), missing)
+    }
+
+    func testTemporaryInkTextsRemainPairedWithEachCopyAndDoNotInheritOldDecisions() async throws {
+        let initial = try await sample()
+        let a = try XCTUnwrap(cards.items.first?.id)
+        var one = ink(10, in: initial.book), two = ink(50, in: initial.book)
+        one.recognizedText = nil
+        two.recognizedText = nil
+        cards.update(a) { $0.attachments = [one, two] }
+        try await saveCards(initial.book)
+        let firstID = one.id
+        let input = try OrganizationInput(book: initial.book, chapter: XCTUnwrap(initial.chapter),
+                                          cards: cards, supplements: true)
+        let service = CloudService(root: "https://example.invalid", credentialID: UUID())
+        func answer(swapped: Bool, reverse: Bool = false) async throws -> [OrganizationItem] {
+            let prepared = try await input.prepare(service: service, recognize: { copy in
+                (copy.id == firstID) != swapped ? "临时蓝色转写" : "临时绿色转写"
+            })
+            let evidence = try XCTUnwrap(prepared.evidence)
+            let ids = evidence.input.sources.filter { $0.kind == "ink" }.map(\.id).sorted(by: reverse ? (>) : (<))
+            XCTAssertEqual(ids.count, 2)
+            let item: [String: Any] = ["kind": "summary", "title": "书写", "summary": "两份手写。", "sources": ids]
+            let content = try JSONSerialization.data(withJSONObject: ["items": [item]])
+            let message = ["role": "assistant", "content": String(decoding: content, as: UTF8.self)]
+            let reply = try JSONSerialization.data(withJSONObject: [
+                "choices": [["finish_reason": "stop", "message": message]]
+            ])
+            return try OrganizationCloud.answer(data: reply, status: 200, evidence: evidence).items
+        }
+        let shown = try await enhance(initial, items: answer(swapped: false))
+        let id = try XCTUnwrap(map(shown).summaries.first?.id)
+        try await edit(.decide(id, .revised("我的更正")), shown)
+        let saved = try await reload(shown)
+        let reordered = try await enhance(saved, items: answer(swapped: false, reverse: true))
+        XCTAssertEqual(try map(reordered).summaries.map(\.text), ["我的更正"])
+        let changed = try await enhance(reordered, items: answer(swapped: true))
+        XCTAssertEqual(changed.edition?.version, shown.edition?.version)
+        let latest = try map(changed)
+        XCTAssertEqual(latest.summaries.first { $0.id == id }?.needsReview, true)
+        XCTAssertEqual(latest.summaries.first { $0.id == id }?.text, "我的更正")
+        try await reject(.decide(id, .rejected), changed)
+        let fresh = try XCTUnwrap(latest.summaries.first { $0.id != id })
+        XCTAssertEqual(fresh.text, "两份手写。")
+        XCTAssertTrue(fresh.canDecide)
+        XCTAssertEqual(latest.summaries.first { $0.id == id }?.canDecide, false)
+        try await edit(.decide(fresh.id, .rejected), changed)
+        let removed = try await reload(changed)
+        let restored = try await enhance(removed, items: answer(swapped: false))
+        XCTAssertEqual(try map(restored).summaries.map(\.text), ["我的更正"])
+        let url = shown.book.url.deletingLastPathComponent().appending(path: "organization.json")
+        let json = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(json.contains("临时蓝色转写"))
+        XCTAssertFalse(json.contains("临时绿色转写"))
     }
 }

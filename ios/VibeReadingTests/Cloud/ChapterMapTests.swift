@@ -292,6 +292,7 @@ extension ChapterMapTests {
         XCTAssertFalse(previous.current)
         XCTAssertEqual(previous.summaries.first?.original, item)
         XCTAssertTrue(previous.summaries.first?.needsReview == true)
+        XCTAssertEqual(previous.summaries.first?.canDecide, false)
         XCTAssertEqual(previous.relations.first?.suggestion, relation)
         XCTAssertTrue(previous.relations.first?.needsReview == true)
     }
@@ -499,7 +500,7 @@ extension ChapterMapTests {
         XCTAssertEqual(evidence.input.sources.map(\.kind), ["mark", "note", "ink", "ink"])
         let request = try OrganizationCloud.request(evidence, model: "model", key: "synthetic")
         let body = try String(decoding: XCTUnwrap(request.httpBody), as: UTF8.self)
-        for local in [a.id.uuidString, b.id.uuidString, id.uuidString, "attachmentID", "personalSources"] {
+        for local in [a.id.uuidString, b.id.uuidString, id.uuidString, "attachmentID", "personalSources", "textDigests"] {
             XCTAssertFalse(body.contains(local))
         }
         func reply(_ sources: [Int]) throws -> [OrganizationItem] {
@@ -522,6 +523,12 @@ extension ChapterMapTests {
         try enhance(&review, items: reply([4, 3, 2]))
         let reversed = try project(review, cards: cards, edits: edits)
         XCTAssertEqual(reversed.summaries.map(\.text), ["归纳4。", "归纳3。", nil])
+        var different = cards
+        different.update(id) { $0.note = "换过的备注" }
+        let mismatch = try project(review, cards: different)
+        XCTAssertEqual(mismatch.summaries.last?.canDecide, false)
+        XCTAssertEqual(mismatch.summaries.last?.needsReview, true)
+        XCTAssertEqual(mismatch.summaries.first?.canDecide, true)
         try enhance(&review, items: reply([3]))
         let onlyInk = try project(review, cards: cards, edits: edits)
         XCTAssertEqual(onlyInk.summaries.first?.text, "归纳3。")
@@ -541,5 +548,31 @@ extension ChapterMapTests {
         let map = try project(review, cards: cards)
         XCTAssertEqual(map.summaries.map(\.text), ["旧建议甲。", "旧建议乙。"])
         XCTAssertTrue(map.summaries.allSatisfy(\.needsReview))
+    }
+}
+
+extension ChapterMapTests {
+    func testLegacyNoteDecisionStillAppliesToItsOwnEditionButCannotHideAChangedNote() throws {
+        let (base, originals, item, _) = try pair()
+        var review = base
+        var cards = originals
+        let card = item.cardIDs[0]
+        cards.update(card) { $0.note = "原来的笔记" }
+        let proposal = OrganizationItem(kind: .summary, sectionID: item.sectionID,
+            title: "主题", summary: "旧建议", cardIDs: [card], personalSources: [.note(cardID: card)])
+        try enhance(&review, items: [proposal])
+        let key = try XCTUnwrap(project(review, cards: cards).sections.first?.key)
+        let legacy = ChapterMap.GroupID(section: key, kind: .ai(.init(proposal)))
+        var edits = ChapterMapEdits()
+        edits.summaries[legacy] = .init(original: proposal, decision: .rejected, version: "same")
+        let opened = try project(review, cards: cards, edits: edits)
+        XCTAssertEqual(opened.summaries.first?.decision, .rejected)
+        cards.update(card) { $0.note = "完全不同" }
+        var changed = proposal
+        changed.id = UUID()
+        try enhance(&review, items: [changed])
+        let fresh = try project(review, cards: cards, edits: edits)
+        XCTAssertEqual(fresh.summaries.first?.text, "旧建议")
+        XCTAssertNil(fresh.summaries.first?.decision)
     }
 }

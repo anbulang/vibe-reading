@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 只保存已核对的建议及其出处。原话、原卡和手写副本由阅读存档持有。
@@ -6,6 +7,17 @@ struct OrganizationItem: Codable, Equatable, Sendable, Identifiable {
     enum PersonalSource: Codable, Hashable, Sendable {
         case note(cardID: UUID)
         case ink(cardID: UUID, attachmentID: UUID)
+    }
+
+    // 只记录实际发送的文字摘要。每一项和具体的备注、手写副本或消息配对，
+    // 不能用整章版本代替，也不能将两份手写的内容互换。
+    enum Citation: Codable, Hashable, Sendable {
+        case personal(PersonalSource)
+        case message(cardID: UUID, messageID: UUID)
+
+        static func digest(_ text: String) -> Data {
+            Data(SHA256.hash(data: Data(text.libraryNameKey.utf8)))
+        }
     }
 
     var id = UUID()
@@ -19,6 +31,7 @@ struct OrganizationItem: Codable, Equatable, Sendable, Identifiable {
     var needsReview = false
     // 仅供本机区分同卡的备注和每份手写转写。旧档没有这一项。
     var personalSources: Set<PersonalSource>?
+    var textDigests: [Citation: Data]?
 }
 
 struct OrganizationArchive: Sendable, Equatable {
@@ -233,6 +246,16 @@ extension OrganizationItem {
                 case .ink(let id, let copy): return cards.contains { $0.id == id && $0.attachmentIDs.contains(copy) }
                 }
             }) else { return false }
+        }
+        if let textDigests {
+            var expected = Set((personalSources ?? []).map(Citation.personal))
+            for card in cards {
+                for message in card.messages where messageIDs.contains(message.id) {
+                    expected.insert(.message(cardID: card.id, messageID: message.id))
+                }
+            }
+            guard kind == .summary, !textDigests.isEmpty, expected == Set(textDigests.keys),
+                  textDigests.values.allSatisfy({ $0.count == SHA256.byteCount }) else { return false }
         }
         let messages = Set(cards.flatMap(\.messages).map(\.id))
         return Set(cardIDs).isSubset(of: cards.map(\.id)) && Set(messageIDs).isSubset(of: messages)

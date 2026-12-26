@@ -120,11 +120,20 @@ enum OrganizationCloud {
         var item = OrganizationItem(kind: proposal.kind, sectionID: section, title: title, summary: summary)
         let personal = Set(references.compactMap(\.personal))
         if !personal.isEmpty { item.personalSources = personal }
-        for ref in references {
+        var digests: [OrganizationItem.Citation: Data] = [:]
+        for (id, ref) in zip(proposal.sources, references) {
+            let text = evidence.input.sources[id - 1].text
+            if let source = ref.personal {
+                digests[.personal(source)] = OrganizationItem.Citation.digest(text)
+            }
+            if let message = ref.messageID, let card = ref.cardID {
+                digests[.message(cardID: card, messageID: message)] = OrganizationItem.Citation.digest(text)
+            }
             if let card = ref.cardID, !item.cardIDs.contains(card) { item.cardIDs.append(card) }
             if let message = ref.messageID, !item.messageIDs.contains(message) { item.messageIDs.append(message) }
             if let anchor = ref.anchor, !item.anchors.contains(anchor) { item.anchors.append(anchor) }
         }
+        if !digests.isEmpty { item.textDigests = digests }
         return item.references(evidence.materials) ? item : nil
     }
 }

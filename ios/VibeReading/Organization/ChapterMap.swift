@@ -40,6 +40,7 @@ struct ChapterMap: Sendable {
         let original: OrganizationItem
         let decision: ChapterMapEdits.SummaryEdit.Decision?
         let needsReview: Bool
+        let canDecide: Bool
         var text: String? {
             switch decision {
             case .rejected: nil
