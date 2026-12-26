@@ -52,13 +52,23 @@ final class ReaderSession {
     let cloudSettings: CloudSettings
     let lookup: CloudLookup
     let conversationRequests = ConversationRequests()
+    @ObservationIgnored lazy var organization = OrganizationCoordinator(
+        library: library, store: store, settings: cloudSettings
+    ) { [weak self] in
+        guard let self, let book else { return nil }
+        return .init(book: book, cards: record.cards, readOnly: readOnly)
+    }
     var cloudConfirmation: CloudConfirmation?
     let store: ReaderStore
     let ink: InkSession
     let removals = CardRemovalHistory()
     @ObservationIgnored weak var controller: ReaderController?
     private(set) var book: Book?
-    var record = ReaderRecord()
+    var record = ReaderRecord() {
+        didSet {
+            if oldValue.cards != record.cards { organization.sourceDidChange() }
+        }
+    }
     var page = 0 {
         didSet {
             guard page != oldValue, let focusedCardID,
@@ -354,6 +364,7 @@ final class ReaderSession {
         let books = try await library.rename(item, to: title)
         if book?.id == item.id, let renamed = books.first(where: { $0.id == item.id }) {
             book?.applyRename(renamed)
+            organization.sourceDidChange()
         }
         return books
     }
@@ -417,6 +428,7 @@ final class ReaderSession {
     }
 
     private func resetReadingState(_ incoming: ReaderRecord) {
+        organization.reset()
         delay?.cancel()
         dirty = false
         saveTips.newCards.removeAll()
@@ -450,7 +462,11 @@ final class ReaderSession {
     private func publishChapters(of updated: Book) {
         let previousPages = chapter?.pages
         let sameBook = book?.id == updated.id
+        if sameBook, book?.chapterRevision != updated.chapterRevision || updated.chapterLoadFailed {
+            organization.reset()
+        }
         book = updated
+        Task { [weak self] in try? await self?.organization.reload() }
         if updated.chapterLoadFailed {
             let warning = ChapterStoreError.unreadable.localizedDescription + "暂时使用自动目录。"
             message = readOnly ? "阅读记录暂时无法恢复，本书只读。\n" + warning : warning

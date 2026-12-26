@@ -107,6 +107,7 @@ final class CloudSettings {
     private var pendingOrganizationRevocation: UUID?
     var needsOrganizationDisableRetry: Bool { pendingOrganizationRevocation != nil }
     @ObservationIgnored var onOrganizationRevoke: (() -> Void)?
+    @ObservationIgnored var onSupplementsChange: (() -> Void)?
     var supplementsEnabled: Bool { preferences.supplements ?? true }
     @ObservationIgnored private var pending: [UUID: (organization: Bool, cancel: () -> Void)] = [:]
     @ObservationIgnored var onRevoke: (() -> Void)?
@@ -256,6 +257,7 @@ final class CloudSettings {
         updated.supplements = enabled
         try persist(updated)
         for task in pending.values where task.organization { task.cancel() }
+        onSupplementsChange?()
     }
 
     /// 即使本机写入失败也立即停止收发。调用方应提示读者重试保存关闭状态。

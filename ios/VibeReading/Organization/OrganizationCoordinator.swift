@@ -1,0 +1,237 @@
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class OrganizationCoordinator {
+    struct Reading {
+        let book: Book
+        let cards: ChapterCards
+        let readOnly: Bool
+    }
+
+    enum Status: Equatable { case running, needsUpdate, local, ready, partial, failed }
+    typealias Recognize = @Sendable (InkAttachment) async throws -> String?
+    private typealias Attempt = OrganizationArchive.Attempt
+
+    private struct Job {
+        let id: UUID
+        let input: OrganizationInput
+        let grant: CloudAuthorization?
+        let manual: Bool
+        let task: Task<Void, Never>
+        var attempt: Attempt?
+        var origin: OrganizationArchive.Origin?
+    }
+
+    private let library: BookLibrary
+    private let store: ReaderStore
+    private let settings: CloudSettings
+    private let reading: () -> Reading?
+    private let recognize: Recognize
+    private var jobs: [Range<Int>: Job] = [:]
+    private var inputs: [Range<Int>: OrganizationInput.Content] = [:]
+    private var recognized: [Range<Int>: [InkAttachment]] = [:]
+    private(set) var archive: OrganizationArchive?
+    private(set) var latestChapter: Chapter?
+    private(set) var errors: [Range<Int>: String] = [:]
+
+    init(library: BookLibrary, store: ReaderStore, settings: CloudSettings,
+         recognize: @escaping Recognize = InkRecognition.recognize, reading: @escaping () -> Reading?) {
+        self.library = library
+        self.store = store
+        self.settings = settings
+        self.recognize = recognize
+        self.reading = reading
+        settings.onOrganizationRevoke = { [weak self] in self?.revoke() }
+        // 补充偏好改变使旧材料失效，不撤销授权，也不主动整理。
+        settings.onSupplementsChange = { [weak self] in self?.sourceDidChange() }
+    }
+
+    private func input(for chapter: Chapter) -> OrganizationInput? {
+        guard let current = reading(), current.book.chapter(containing: chapter.id) == chapter else { return nil }
+        return .init(book: current.book, chapter: chapter, cards: current.cards, supplements: settings.supplementsEnabled)
+    }
+
+    func status(for chapter: Chapter) -> Status? {
+        let pages = chapter.pages
+        guard let current = input(for: chapter) else { return nil }
+        if let job = jobs[pages] {
+            guard matches(job.input, current) else { return .needsUpdate }
+            return job.task.isCancelled ? .failed : .running
+        }
+        guard let record = archive?.record(for: pages) else {
+            if errors[pages] != nil { return .failed }
+            return archive?.records.contains { $0.latest.materials.pages.overlaps(pages) } == true ? .needsUpdate : nil
+        }
+        guard !current.book.chapterLoadFailed, record.latest.chapterRevision == current.book.chapterRevision,
+              inputs[pages] == current.content else { return .needsUpdate }
+        guard errors[pages] == nil else { return .failed }
+        switch record.status {
+        case .local: return .local
+        case .ready: return record.latest.partial ? .partial : .ready
+        case .running, .retry: return .failed
+        }
+    }
+
+    // 恢复与预览只核对原卡和版本。任何设置变化都不在这里发起任务。
+    func reload() async throws {
+        guard let source = reading() else { return }
+        let before = archive?.origin
+        let disk = try await library.organizationArchive(for: source.book.id)
+        var valid: [Range<Int>: OrganizationInput.Content] = [:]
+        for record in disk.records {
+            let pages = record.latest.materials.pages
+            guard let chapter = source.book.chapter(containing: pages.lowerBound), chapter.pages == pages else { continue }
+            let input = OrganizationInput(book: source.book, chapter: chapter, cards: source.cards,
+                                          supplements: settings.supplementsEnabled)
+            let (content, version) = try await input.versioned()
+            if version == record.latest.version { valid[pages] = content }
+        }
+        guard let current = reading(), current.book.id == source.book.id,
+              current.book.chapterRevision == source.book.chapterRevision, archive?.origin == before
+        else { return }
+        inputs = valid
+        archive = disk
+        if latestChapter == nil, let last = disk.records.last {
+            latestChapter = current.book.chapter(containing: last.latest.materials.pages.lowerBound)
+        }
+    }
+
+    func reset() {
+        for job in jobs.values { cancel(job) }
+        jobs.removeAll()
+        inputs.removeAll()
+        recognized.removeAll()
+        errors.removeAll()
+        archive = nil
+        latestChapter = nil
+    }
+
+    private func revoke() {
+        // 尚未存入本地版的任务仍要记下本次到达，重新授权后不能补发。
+        for job in jobs.values where job.attempt != nil { cancel(job) }
+    }
+
+    // 书库队列可能正在处理其他事务。原卡改变时同步取消，存储层在原子写入前再检查取消。
+    func sourceDidChange() {
+        for job in jobs.values where !job.task.isCancelled {
+            if let current = input(for: job.input.chapter), matches(job.input, current) { continue }
+            cancel(job)
+        }
+    }
+
+    private func cancel(_ job: Job) {
+        job.task.cancel()
+        guard let attempt = job.attempt, let origin = job.origin else { return }
+        // 传输不一定立即响应取消，不能等它返回后才允许旧书重试。
+        Task { [library, weak self] in
+            guard let disk = try? await library.interruptOrganization(for: job.input.book, origin: origin, attempt: attempt),
+                  self?.archive?.record(for: attempt.pages)?.status == .running(attempt) else { return }
+            self?.archive = disk
+        }
+    }
+
+    @discardableResult
+    func organize(_ chapter: Chapter, manual: Bool) -> Task<Void, Never>? {
+        guard let input = input(for: chapter), reading()?.readOnly == false, !input.book.chapterLoadFailed,
+              archive?.isReadOnly != true else { return nil }
+        let pages = chapter.pages
+        if let existing = jobs[pages] {
+            if !existing.task.isCancelled, matches(existing.input, input) { return existing.task }
+            cancel(existing)
+        }
+        latestChapter = chapter
+        errors[pages] = nil
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self, let job = jobs[pages], job.id == id else { return }
+            await run(job)
+        }
+        jobs[pages] = Job(id: id, input: input, grant: settings.organizationAuthorization, manual: manual, task: task)
+        return task
+    }
+
+    private func matches(_ original: OrganizationInput, _ current: OrganizationInput) -> Bool {
+        guard original.book.url == current.book.url, original.book.id == current.book.id,
+              original.book.title == current.book.title, original.chapter == current.chapter,
+              original.book.chapterRevision == current.book.chapterRevision, !current.book.chapterLoadFailed,
+              original.supplements == current.supplements else { return false }
+        return original.cards == current.cards || original.content == current.content
+    }
+
+    private func valid(_ job: Job) -> Bool {
+        guard !Task.isCancelled, jobs[job.input.chapter.pages]?.id == job.id,
+              reading()?.readOnly == false, let current = input(for: job.input.chapter) else { return false }
+        return matches(job.input, current)
+    }
+
+    private func run(_ job: Job) async {
+        let input = job.input, book = input.book, pages = input.chapter.pages
+        defer { if jobs[pages]?.id == job.id { jobs[pages] = nil } }
+        var pending: (OrganizationArchive.Origin, Attempt)?
+        do {
+            let disk = try await library.organizationArchive(for: book.id)
+            guard !disk.isReadOnly, disk.origin.chapterRevision == book.chapterRevision, valid(job)
+            else { throw OrganizationStoreError.outdated }
+            let (content, version) = try await input.versioned()
+            if !job.manual, disk.record(for: pages)?.latest.version == version {
+                // 计算摘要时，另一章或人工编辑可能已经提交。
+                let current = try await library.checkedOrganization(for: book, origin: disk.origin)
+                if let record = current.record(for: pages), record.latest.version == version,
+                   record.latest.chapterRevision == book.chapterRevision, valid(job) {
+                    inputs[pages] = content
+                    archive = current
+                    return
+                }
+            }
+            let prepared = try await input.prepare(service: job.grant?.service, recognize: recognize)
+            guard valid(job) else { throw OrganizationStoreError.outdated }
+            let (saved, attempt) = try await library.beginOrganization(
+                for: book, origin: disk.origin, materials: prepared.materials, version: version,
+                automatic: !job.manual, send: prepared.evidence != nil && job.grant == settings.organizationAuthorization)
+            if let attempt { pending = (disk.origin, attempt) }
+            guard valid(job) else { throw OrganizationStoreError.outdated }
+            inputs[pages] = content
+            recognized[pages] = prepared.recognized
+            archive = saved
+            guard let attempt, let evidence = prepared.evidence, let grant = job.grant else { return }
+            jobs[pages]?.attempt = attempt
+            jobs[pages]?.origin = disk.origin
+            let result = try await settings.sendOrganization(evidence, authorization: grant) { [weak self] in
+                guard let self,
+                      let latest = try? await library.checkedOrganization(for: book, origin: disk.origin),
+                      latest.record(for: pages)?.status == .running(attempt) else { return false }
+                return valid(job) && settings.organizationAuthorization == grant
+            }
+            guard valid(job), settings.organizationAuthorization == grant else { throw OrganizationStoreError.outdated }
+            let final = try await library.finishOrganization(for: book, origin: disk.origin,
+                                                            attempt: attempt, result: result)
+            if jobs[pages]?.id == job.id { archive = final }
+        } catch {
+            // 取消不影响收尾事务，否则旧书在同一进程重开时会一直显示进行中。
+            if let (origin, attempt) = pending {
+                let cleanup = Task { [library] in
+                    try await library.interruptOrganization(for: book, origin: origin, attempt: attempt)
+                }
+                if let saved = try? await cleanup.value, jobs[pages]?.id == job.id { archive = saved }
+            }
+            guard jobs[pages]?.id == job.id else { return }
+            errors[pages] = (error as? CloudError)?.message ?? "本次整理未完成，请核对原书后重试。"
+        }
+    }
+
+    func recognizedText(for copy: InkAttachment) -> String? {
+        if let text = copy.recognizedText { return text }
+        return recognized.values.joined().first {
+            $0.id == copy.id && $0.page == copy.page && $0.drawingData == copy.drawingData
+        }?.recognizedText
+    }
+
+    func inkSuggestions(for chapter: Chapter) async throws -> [InkCandidate] {
+        guard let source = input(for: chapter) else { throw OrganizationStoreError.outdated }
+        let disk = try await library.organizationArchive(for: source.book.id)
+        let result = try await source.suggestions(store: store, ignored: disk.ignoredInkIDs, recognize: recognize)
+        guard let current = input(for: chapter), matches(source, current) else { throw OrganizationStoreError.outdated }
+        return result
+    }
+}

@@ -9,6 +9,9 @@ final class ReaderController: UIViewController {
     private(set) var bookID: String?
     private var laidOutSize = CGSize.zero
     private var changingDocument = false
+    private weak var documentScroll: UIScrollView?
+    private var scrollOffset: CGFloat?
+    private var arrival = ChapterArrival()
     private var viewport: ReadingPosition?
     private var positionTimer: Timer?
     private var observing = false
@@ -63,6 +66,7 @@ final class ReaderController: UIViewController {
         selection.cancel()
         captureState()
         observing = false
+        observeScroll(nil)
         positionTimer?.invalidate()
         positionTimer = nil
         pencil.detach()
@@ -82,6 +86,7 @@ final class ReaderController: UIViewController {
         guard book.id != bookID, let doc = PDFDocument(url: book.url) else { return }
         selection.cancel()
         changingDocument = true
+        observeScroll(nil)
         viewport = session.record.position
         overlays.capture()
         bookID = book.id
@@ -111,6 +116,7 @@ final class ReaderController: UIViewController {
         let menu = selection.menuForLayout
         selection.cancel()
         changingDocument = true
+        scrollOffset = nil
         let firstLayout = laidOutSize == .zero
         laidOutSize = pdf.bounds.size
         // 刚重开时 currentPage 往往还是封面，横排正文和封面的适宽倍率可能不同。
@@ -206,6 +212,49 @@ final class ReaderController: UIViewController {
         }
         if pdf.bounds.size == laidOutSize, pdf.bounds.width > 0 {
             setScaleLimits(fit: fitScale(for: current))
+            observeChapterEnd(page: current, number: number)
+        }
+    }
+
+    // 观察 PDF 正文已有的手势，不添加识别器，也不接管滚动代理。
+    private func observeScroll(_ scroll: UIScrollView?) {
+        documentScroll?.panGestureRecognizer.removeTarget(self, action: #selector(documentPanned))
+        documentScroll = scroll
+        scroll?.panGestureRecognizer.addTarget(self, action: #selector(documentPanned))
+        scrollOffset = nil
+        arrival = ChapterArrival()
+    }
+
+    @objc private func documentPanned(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            // 布局或原文定位后首次滚动，先记录当前位置。
+            scrollOffset = nil
+            pageChanged()
+            scrollOffset = documentScroll?.contentOffset.y
+        case .changed, .ended: pageChanged()
+        case .cancelled, .failed: scrollOffset = nil
+        default: break
+        }
+    }
+
+    private func observeChapterEnd(page: PDFPage, number: Int) {
+        guard let book = session.book else { return }
+        var ancestor = pdf.documentView?.superview
+        while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+        if ancestor !== documentScroll { observeScroll(ancestor as? UIScrollView) }
+        guard let scroll = documentScroll else { return }
+        let y = scroll.contentOffset.y
+        // 最后一次位置采样可能在减速刚结束时到达。旋转、跳页与文档切换都会清除手势起点。
+        let forward = scrollOffset.map { y >= $0 && !scroll.isZooming && !scroll.isZoomBouncing } ?? false
+        if scrollOffset != nil {
+            let moving = scroll.isDragging || scroll.isDecelerating || scroll.panGestureRecognizer.state == .ended
+            scrollOffset = moving ? y : nil
+        }
+        let frame = pdf.convert(page.bounds(for: .cropBox), from: page)
+        if let end = arrival.observe(book: book, page: number, bottomVisible: frame.maxY <= pdf.bounds.maxY + 1,
+                                     scrolling: forward) {
+            session.organize(end, manual: false)
         }
     }
 
@@ -236,6 +285,7 @@ final class ReaderController: UIViewController {
         selection.cancel()
         let reliable = source.text.map { !$0.needsReview && $0.matches(target) } ?? true
         if !reliable { session.notice("请核对原文") }
+        scrollOffset = nil
         viewport = nil
         let rect = source.region
         let box = target.bounds(for: .cropBox)
@@ -285,6 +335,7 @@ final class ReaderController: UIViewController {
         guard session.canNavigate, let doc = pdf.document, (0..<doc.pageCount).contains(index),
               let target = doc.page(at: index) else { return }
         selection.cancel()
+        scrollOffset = nil
         viewport = nil
         showPageStart(target)
         session.page = index
