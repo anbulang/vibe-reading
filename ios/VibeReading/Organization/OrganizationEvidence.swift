@@ -39,7 +39,7 @@ struct OrganizationEvidence: Sendable {
         try Task.checkCancellation()
         guard outline.chapterVerified, cards.valid, materials == ChapterMaterials.make(outline: outline, cards: cards)
         else { return nil }
-        let passages = try OrganizationPassages(outline, cards: cards, supplements: supplements)
+        let passages = try OrganizationPassages(outline, materials: materials, cards: cards, supplements: supplements)
         let input = Input(title: passages.title, author: passages.author, chapter: passages.chapter,
                           supplements: supplements)
         var result = Self(service: service, materials: materials, input: input)

@@ -42,7 +42,7 @@ struct OrganizationPassages {
         return periods
     }
 
-    init(_ outline: ChapterOutline, cards: ChapterCards, supplements: Bool) throws {
+    init(_ outline: ChapterOutline, materials: ChapterMaterials, cards: ChapterCards, supplements: Bool) throws {
         let book = outline.book
         bookID = book.id
         let attributes = outline.document.documentAttributes
@@ -100,7 +100,10 @@ struct OrganizationPassages {
         }
 
         guard supplements else { return }
-        let marked = Dictionary(grouping: cards.items.compactMap(\.source.text), by: \.page)
+        // 只排除本版整理材料覆盖的原文。草稿和占位回复不改变建议的选句。
+        let ids = Set(materials.sections.lazy.flatMap(\.cards).map(\.id))
+        let anchors = cards.items.compactMap { ids.contains($0.id) ? $0.source.text : nil }
+        let marked = Dictionary(grouping: anchors, by: \.page)
         for line in rows {
             try Task.checkCancellation()
             let key = PageKey(bookID: book.id, index: line.page)

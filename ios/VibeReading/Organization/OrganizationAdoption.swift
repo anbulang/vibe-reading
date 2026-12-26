@@ -48,13 +48,12 @@ struct OrganizationReview: Sendable {
 
     private func originalCards(matching cards: ChapterCards) async throws -> ChapterCards? {
         guard canEdit, let chapter, let edition, edition.enhanced else { return nil }
-        // 同一批逐条采纳不会让余下建议失效。只扣除这一版新增、没有其他材料的补充卡。
+        // 仅撤去本版已采纳的补充。原卡的其余内容仍按整理输入规则参与版本核对。
         var originals = cards
         for card in cards.items {
             guard let accepted = card.acceptedSupplement, edition.items.contains(accepted),
-                  card.source.text == accepted.anchors.first, card.note == nil, card.customTitle == nil,
-                  card.highlight == nil, card.attachments.isEmpty, card.conversation.messages.isEmpty else { continue }
-            originals.remove(card.id)
+                  card.source.text == accepted.anchors.first else { continue }
+            originals.update(card.id) { $0.acceptedSupplement = nil }
         }
         let input = OrganizationInput(book: book, chapter: chapter, cards: originals, supplements: true)
         return try await input.versioned().1 == edition.version ? originals : nil
@@ -64,18 +63,32 @@ struct OrganizationReview: Sendable {
         guard canEdit, let chapter, let edition, supplements, item.kind == .supplement, !item.needsReview,
               edition.enhanced, item.cardIDs.isEmpty, item.messageIDs.isEmpty, item.anchors.count == 1,
               let anchor = item.anchors.first, visibleItems(cards: cards, supplements: true).contains(item),
-              item.references(edition.materials), cards.valid,
-              !cards.items.contains(where: { $0.source.text?.key == anchor.key })
+              item.references(edition.materials), cards.valid
         else { throw OrganizationStoreError.outdated }
 
         guard let originals = try await originalCards(matching: cards) else { throw OrganizationStoreError.outdated }
         let outline = try ChapterOutline.read(book: book, chapter: chapter)
         guard outline.chapterVerified, ChapterMaterials.make(outline: outline, cards: originals) == edition.materials,
               let section = outline.sources.first(where: { $0.id == item.sectionID }), !section.needsReview,
-              case let .verified(original) = try OrganizationPassages(outline, cards: cards, supplements: true)
-                .passage(for: section, in: outline), original == anchor else { throw OrganizationStoreError.outdated }
+              case let .verified(original) = try OrganizationPassages(
+                outline, materials: edition.materials, cards: originals, supplements: true
+              ).passage(for: section, in: outline), original == anchor else { throw OrganizationStoreError.outdated }
+        return try adding(item, to: cards)
+    }
+
+    // 落盘时按同一规则从原记录重建，确保只新增一张卡或只写入原卡的补充字段。
+    fileprivate func adding(_ item: OrganizationItem, to cards: ChapterCards, newID: UUID = UUID()) throws -> ChapterCards {
+        guard let edition, edition.items.contains(item), item.kind == .supplement, !item.needsReview,
+              let anchor = item.anchors.first, !anchor.needsReview else { throw OrganizationStoreError.outdated }
         var next = cards
-        next.insert(ReadingCard(id: UUID(), source: .text(anchor), acceptedSupplement: item))
+        if let existing = cards.items.first(where: { $0.source.text?.key == anchor.key }) {
+            guard existing.source.text == anchor, existing.acceptedSupplement == nil,
+                  !edition.materials.sections.lazy.flatMap(\.cards).contains(where: { $0.id == existing.id })
+            else { throw OrganizationStoreError.outdated }
+            next.update(existing.id) { $0.acceptedSupplement = item }
+        } else {
+            next.insert(ReadingCard(id: newID, source: .text(anchor), acceptedSupplement: item))
+        }
         return next
     }
 
@@ -215,8 +228,8 @@ extension ReaderStore {
             guard let ink = try loadInk(candidate.page) else { throw OrganizationStoreError.outdated }
             next.cards = try review.accepting(candidate, ink: ink, cards: original.cards, text: text, target: target)
         case .supplement(let item):
-            guard let accepted, accepted.items.count == original.cards.items.count + 1,
-                  accepted.items.contains(where: { $0.acceptedSupplement == item && disk.cards[$0.id] == nil })
+            guard let accepted, let card = accepted.items.first(where: { $0.acceptedSupplement == item }),
+                  try review.adding(item, to: disk.cards, newID: card.id) == accepted
             else { throw OrganizationStoreError.outdated }
             next.cards = accepted
         default: throw OrganizationStoreError.outdated

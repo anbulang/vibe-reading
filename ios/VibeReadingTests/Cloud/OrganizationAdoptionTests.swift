@@ -19,7 +19,7 @@ final class OrganizationAdoptionTests: CloudPDFTestCase {
         let chapter = book.chapters[0]
         let outline = try ChapterOutline.read(book: book, chapter: chapter)
         let materials = ChapterMaterials.make(outline: outline, cards: cards)
-        let passages = try OrganizationPassages(outline, cards: cards, supplements: true)
+        let passages = try OrganizationPassages(outline, materials: materials, cards: cards, supplements: true)
         let items = try materials.sections.map { section -> OrganizationItem in
             guard case let .verified(quote) = passages.passage(for: section.source, in: outline)
             else { throw LibraryError.damaged }
@@ -69,6 +69,66 @@ final class OrganizationAdoptionTests: CloudPDFTestCase {
         }
     }
 
+    func testPartialDraftDoesNotChangeSuggestedPassageOrPreventAcceptance() async throws {
+        let review = try await sample()
+        let item = try XCTUnwrap(review.edition?.items.first)
+        var cards = ChapterCards()
+        let id = try cards.upsert(text("water", in: review.book), action: .mark(.green))
+        cards.update(id) { $0.conversation.draft = "未发送的草稿" }
+        cards.removeHighlight(id)
+
+        let outline = try ChapterOutline.read(book: review.book, chapter: review.book.chapters[0])
+        let evidence = try XCTUnwrap(OrganizationEvidence.make(
+            outline: outline, materials: XCTUnwrap(review.edition).materials, cards: cards, supplements: true,
+            service: CloudService(root: "https://example.invalid", credentialID: UUID())))
+        XCTAssertEqual(evidence.input.sources.map(\.text), ["The water is clear.", "The air is clear."])
+        XCTAssertTrue(evidence.input.sources.allSatisfy { $0.card == nil })
+        let current = try await review.suggestionsAreCurrent(cards: cards)
+        XCTAssertTrue(current)
+        let accepted = try await review.accepting(item, cards: cards, supplements: true)
+        XCTAssertEqual(accepted[id], cards[id])
+        XCTAssertEqual(accepted.items.compactMap(\.acceptedSupplement), [item])
+    }
+
+    func testExactDraftReusesCardAndKeepsRemainingSuggestionAfterReopening() async throws {
+        let review = try await sample()
+        let first = try XCTUnwrap(review.edition?.items.first)
+        let last = try XCTUnwrap(review.edition?.items.last)
+        var record = ReaderRecord()
+        record.revision = 1
+        let id = try record.cards.upsert(text("The water is clear.", in: review.book), action: .mark(.green))
+        record.cards.update(id) {
+            $0.conversation.append(.assistant, text: CloudAnswer.insufficient.text, quote: $0.source.title)
+            $0.conversation.draft = "保留原卡草稿"
+        }
+        record.cards.removeHighlight(id)
+        _ = try await store.saveRecord(record, for: review.book.id)
+        var expected = try XCTUnwrap(record.cards[id])
+        expected.acceptedSupplement = first
+
+        let cards = try await review.accepting(first, cards: record.cards, supplements: true)
+        XCTAssertEqual(cards.items, [expected])
+        var altered = cards
+        altered.update(id) { $0.conversation.draft = "" }
+        do {
+            _ = try await store.commitReview(review, original: record, change: .supplement(first), accepted: altered)
+            XCTFail("采纳不能覆盖原卡草稿")
+        } catch OrganizationStoreError.outdated {}
+        _ = try await store.commitReview(review, original: record, change: .supplement(first), accepted: cards)
+        let reopened = try await ReaderStore(root: root).loadRecord(review.book.id)
+        let saved = try XCTUnwrap(reopened?.cards)
+        XCTAssertEqual(saved.items, [expected])
+        XCTAssertEqual(review.visibleItems(cards: saved, supplements: true), [last])
+        do {
+            _ = try await review.accepting(first, cards: saved, supplements: true)
+            XCTFail("不得重复采纳")
+        } catch OrganizationStoreError.outdated {}
+        let remaining = try await review.suggestionsAreCurrent(cards: saved)
+        XCTAssertTrue(remaining)
+        let both = try await review.accepting(last, cards: saved, supplements: true)
+        XCTAssertEqual(both.items.compactMap(\.acceptedSupplement), [first, last])
+    }
+
     func testHiddenForgedOrStaleSuggestionsDoNotCreateCards() async throws {
         let review = try await sample()
         let item = try XCTUnwrap(review.edition?.items.first)
@@ -76,8 +136,12 @@ final class OrganizationAdoptionTests: CloudPDFTestCase {
         forged.anchors[0].quote = "错误"
         var changed = ChapterCards()
         _ = try changed.upsert(text("Water", in: review.book), action: .mark(.yellow))
+        var uncertain = ChapterCards()
+        var source = try XCTUnwrap(item.anchors.first)
+        source.needsReview = true
+        uncertain.insert(ReadingCard(id: UUID(), source: .text(source), chat: .init(draft: "待核对")))
         for (suggestion, cards, enabled) in [(item, ChapterCards(), false), (forged, ChapterCards(), true),
-                                             (item, changed, true)] {
+                                             (item, changed, true), (item, uncertain, true)] {
             do {
                 _ = try await review.accepting(suggestion, cards: cards, supplements: enabled)
                 XCTFail("不可采纳")
