@@ -6,6 +6,7 @@ struct InkAttachment: Identifiable, Codable, Sendable, Equatable {
     let region: CGRect
     let geometry: PageGeometry
     let drawingData: Data
+    var recognizedText: String?
 
     var valid: Bool {
         !page.bookID.isEmpty && page.index >= 0 && geometry.valid && !region.isEmpty && !region.isInfinite
