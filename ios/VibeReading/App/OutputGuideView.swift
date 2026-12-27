@@ -28,9 +28,15 @@ struct OutputGuideView: View {
             HStack {
                 Text("章节脑图").font(.headline).lineLimit(1)
                 Spacer()
-                Button("查看材料", systemImage: "rectangle.stack", action: materials)
-                    .frame(minHeight: 44).accessibilityIdentifier("output.materials")
-            }.padding(.horizontal, 12)
+                Button(action: materials) {
+                    Label("查看材料", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .layoutPriority(1)
+                .accessibilityIdentifier("output.materials")
+            }
+            .padding(.leading, 12).padding(.trailing, 16)
             Divider()
             if let scene {
                 ChapterMapCanvas(scene: scene, review: guide.review, input: $input, guide: guide,
@@ -51,16 +57,21 @@ struct OutputGuideView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack {
                     if guide.candidates.count > 1 || selected == nil && guide.first != nil {
-                        Button("换个起点") { choose(guide.next(after: selected)) }
-                            .frame(minHeight: 44).accessibilityIdentifier("output.next")
+                        Button { choose(guide.next(after: selected)) } label: {
+                            Text("换个起点").frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("output.next")
                     }
                     Spacer()
                     if let id = selected, let card = guide.map[id] {
-                        Button("看提示", systemImage: "lightbulb") {
+                        Button {
                             reference(guide.hint(id))
                             hintVisible = true
+                        } label: {
+                            Label("看提示", systemImage: "lightbulb")
+                                .frame(minHeight: 44).contentShape(Rectangle())
                         }
-                        .frame(minHeight: 44).accessibilityIdentifier("output.hint")
+                        .accessibilityIdentifier("output.hint")
                         .popover(isPresented: $hintVisible) {
                             OutputCardHint(card: card, position: guide.review.position(card))
                                 .presentationCompactAdaptation(.sheet)
@@ -93,10 +104,12 @@ struct OutputGuideView: View {
         restored = true
         if let center = view.mapCenter, let scale = view.mapScale {
             input.focus(on: center, scale: scale)
-        } else if let selected, input.viewport.scale < 0.55 {
-            focus(.card(selected), in: scene)
-        } else if selected == nil && input.viewport.scale < 0.45 {
-            input.focus(on: .init(x: scene.layout.topic.midX, y: scene.layout.topic.midY), scale: 0.86)
+        } else if input.viewport.scale < 0.45 {
+            if let selected {
+                focus(.card(selected), in: scene)
+            } else {
+                input.focus(on: .init(x: scene.layout.topic.midX, y: scene.layout.topic.midY), scale: 0.86)
+            }
         }
     }
 

@@ -212,6 +212,24 @@ final class OutputGuideTests: CloudPDFTestCase {
         XCTAssertEqual(OutputLayout(width: 500, ratio: 0.4).left, 0)
     }
 
+    func testReadCardAfterChangingTheStartingPointCentersTheNewClue() throws {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nBeta."])
+        var cards = ChapterCards()
+        let first = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        let second = try cards.upsert(text("Beta", in: book, page: 1), action: .mark(.green))
+        let guide = try makeGuide(book, cards: cards)
+        let scene = ChapterMapScene(map: guide.map)
+        var view = OutputViewState(cardID: guide.first)
+        XCTAssertEqual(view.cardID, first)
+        view.cardID = guide.next(after: view.cardID)
+        XCTAssertEqual(view.cardID, second)
+        var input = ChapterMapInteraction(bounds: scene.layout.bounds, size: .init(width: 280, height: 220))
+        input.readable(in: scene, preferredCardID: view.cardID)
+        XCTAssertEqual(input.viewport.scale, 1)
+        input.begin(at: CGPoint(x: 140, y: 110), in: scene)
+        XCTAssertEqual(input.end(in: scene), .select(.node(.card(second))))
+    }
+
     func testMapPositionAfterNarrowWindowAndPaperScale() throws {
         let frame = CGRect(x: -400, y: 0, width: 1600, height: 1700)
         var interaction = ChapterMapInteraction(bounds: frame, size: .init(width: 450, height: 500))

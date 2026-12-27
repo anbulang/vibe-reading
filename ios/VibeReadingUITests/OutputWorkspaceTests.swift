@@ -37,6 +37,62 @@ final class OutputWorkspaceTests: XCTestCase {
         XCTAssertFalse(app.buttons["output.supplement"].exists)
     }
 
+    func testGuidedZoomAndMaterialsReturnToTheSameClueWithoutSavingAnEmptyDraft() {
+        let app = launch("fresh", extra: ["-vr-map"])
+        let output = app.buttons["reader.output"]
+        let ready = NSPredicate(format: "value CONTAINS %@ OR value CONTAINS %@", "已整理", "部分整理")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: output)], timeout: 12), .completed)
+        tap("reader.output", app)
+        let scale = app.staticTexts["map.scale"]
+        func clue(_ page: String) -> XCUIElement {
+            let predicate = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "output.clue", page)
+            return app.buttons.matching(predicate).firstMatch
+        }
+        let first = clue("第 1 页")
+        let second = clue("第 2 页")
+        tap("map.fit", app)
+        XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        let overview = scale.label
+        tap("output.next", app)
+        tap("map.fit", app)
+        tap("map.readable", app)
+        XCTAssertTrue(scale.wait(for: \.label, toEqual: "100%", timeout: 5))
+        XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        tap("map.zoomIn", app)
+        XCTAssertTrue(scale.wait(for: \.label, toEqual: "125%", timeout: 5))
+        tap("map.zoomOut", app)
+        XCTAssertTrue(scale.wait(for: \.label, toEqual: "100%", timeout: 5))
+        tap("map.fit", app)
+        XCTAssertTrue(scale.wait(for: \.label, toEqual: overview, timeout: 5))
+        tap("map.readable", app)
+        tap("map.zoomIn", app)
+        XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        let original = second.frame
+        let canvas = app.descendants(matching: .any)["map.canvas"].firstMatch
+        XCTAssertTrue(canvas.frame.contains(CGPoint(x: original.midX, y: original.midY)))
+
+        tap("output.materials", app)
+        XCTAssertTrue(app.buttons["map.index"].waitForExistence(timeout: 8))
+        tap("map.outline", app)
+        XCTAssertTrue(app.buttons["organization.card"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["map.readable"].exists)
+        tap("map.diagram", app)
+        XCTAssertTrue(app.buttons["map.card"].firstMatch.waitForExistence(timeout: 8))
+        tap("output.return", app)
+        XCTAssertTrue(scale.wait(for: \.label, toEqual: "125%", timeout: 8))
+        XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        XCTAssertEqual(second.frame.midX, original.midX, accuracy: 2)
+        XCTAssertEqual(second.frame.midY, original.midY, accuracy: 2)
+        XCTAssertTrue(app.staticTexts["output.opening"].exists)
+        XCTAssertFalse(app.buttons["output.finish"].isEnabled)
+        XCTAssertFalse(app.staticTexts["output.save"].exists)
+        tap("output.back", app)
+        tap("reader.output", app)
+        tap("map.fit", app)
+        XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        XCTAssertFalse(app.staticTexts["output.save"].exists)
+    }
+
     func testTypeResumeFinishAndRetell() {
         let app = launch("fresh")
         open(app)

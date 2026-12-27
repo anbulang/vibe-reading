@@ -71,6 +71,60 @@ final class ChapterMapInteractionTests: CloudPDFTestCase {
         XCTAssertEqual(input.viewport, initial)
     }
 
+    func testReadCardWithoutVisibleSelectionUsesFirstVisibleCardThenTopic() throws {
+        let scene = try sample(writable: false)
+        let first = scene.map.cards[0]
+        let second = scene.map.cards[1]
+        let hidden = ChapterMap.Node.section(first.groupID.section)
+        let folded = ChapterMapScene(map: scene.map, temporary: [hidden: false])
+        XCTAssertNil(folded.layout.frames[.card(first.id)])
+        let split = CGSize(width: 280, height: 220)
+        var input = ChapterMapInteraction(bounds: scene.layout.bounds, size: split)
+        input.readable(in: scene, preferredCardID: UUID())
+        XCTAssertEqual(scene.hit(input.viewport.outputCenter), .select(.node(.card(first.id))))
+        input.update(bounds: folded.layout.bounds, size: split)
+        for preferred in [first.id, nil] {
+            input.fit()
+            input.readable(in: folded, preferredCardID: preferred)
+            XCTAssertEqual(folded.hit(input.viewport.outputCenter), .select(.node(.card(second.id))))
+        }
+        let empty = ChapterMapScene(map: scene.map, temporary: [hidden: false, .group(second.groupID): false])
+        input.update(bounds: empty.layout.bounds, size: .init(width: 280, height: 96))
+        input.readable(in: empty, preferredCardID: second.id)
+        XCTAssertEqual(input.viewport.scale, 1)
+        XCTAssertTrue(empty.layout.topic.contains(input.viewport.outputCenter))
+    }
+
+    func testNarrowSplitPreservesZoomCenterAndRefitsTheOverviewOnReturn() throws {
+        let scene = try sample(writable: false)
+        let bounds = scene.layout.bounds
+        let wide = CGSize(width: OutputLayout(width: 1024, ratio: 0.45).left, height: 460)
+        let narrow = CGSize(width: OutputLayout(width: 760, ratio: 0.2).left, height: 420)
+        XCTAssertEqual(narrow.width, 280)
+        var input = ChapterMapInteraction(bounds: bounds, size: wide)
+        let full = input.viewport
+        input.zoom(by: 2)
+        XCTAssertEqual(input.viewport.outputCenter, full.outputCenter)
+        let start = CGPoint(x: wide.width / 2, y: wide.height / 2)
+        input.begin(at: start, in: scene)
+        input.move(to: CGPoint(x: start.x - 32, y: start.y + 10), in: scene)
+        XCTAssertNil(input.end(in: scene))
+        let zoomed = input.viewport
+        XCTAssertNotEqual(zoomed.outputCenter, full.outputCenter)
+        input.update(bounds: bounds, size: narrow)
+        XCTAssertEqual(input.viewport.scale, zoomed.scale)
+        XCTAssertEqual(input.viewport.outputCenter, zoomed.outputCenter)
+        input.update(bounds: bounds, size: wide)
+        XCTAssertEqual(input.viewport, zoomed)
+        input.fit()
+        input.update(bounds: bounds, size: narrow)
+        XCTAssertLessThan(input.viewport.scale, full.scale)
+        XCTAssertEqual(input.viewport.screenPoint(.init(x: bounds.minX, y: bounds.midY)).x, 0, accuracy: 0.001)
+        XCTAssertEqual(input.viewport.screenPoint(.init(x: bounds.maxX, y: bounds.midY)).x, 280, accuracy: 0.001)
+        input.update(bounds: bounds, size: wide)
+        XCTAssertEqual(input.viewport, full)
+    }
+
     func testReadOnlyExpansionIsLocalAndHiddenItemsCannotBeSelected() throws {
         let scene = try sample(writable: false)
         var input = ChapterMapInteraction(bounds: scene.layout.bounds, size: size)
