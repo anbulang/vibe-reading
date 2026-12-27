@@ -1,6 +1,6 @@
 # #14 输出工作区 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 在完整章节的二维脑图旁，用笔、键盘和声音留下自己的讲解，跨次续写、回放、补充或从头再讲。
 
@@ -35,11 +35,11 @@
 
 **Interfaces:** `OutputScope(bookID:entryID:pages:)` 定位书目与章。每章 `OutputArchive` 持有 `draft: OutputTake?` 和按时序保存的 `completed: [OutputTake]`。用 `OutputEditor(archive:)` 表示当前操作，`begin(_:)` 切换补充或重讲，`finish(at:)` 保留稳定 ID。每份讲解用 `OutputBoard`、`OutputStep`、`OutputClip` 和视口记录从相对毫秒回放的事件。
 
-- [ ] **Step 1** 写 `testBrowsingAndEmptyRetellDoNotCreateDraft` 断言 `XCTAssertNil(editor.archive.draft)`。写 `testSupplementPreservesPredecessorAndRetellStartsBlank` 断言 `XCTAssertEqual(editor.archive.completed.first, first)`。核对撤销至原稿、切换模式、文字和擦除前后两个时点。
-- [ ] **Step 2** 定向 `OutputLessonTests`，预期缺少讲解模型。
-- [ ] **Step 3** 实现内容比较、表达时间、草稿恢复、补充继承和独立讲解。保留原始笔触，时间线复用未变化的笔画。有效内容才进入存档。
-- [ ] **Step 4** 重跑同组，确认跨次重开、擦除和回看通过。
-- [ ] **Step 5** 提交「保存同章讲解版本和按时间回看的原始表达」。
+- [x] **Step 1** 写 `testBrowsingAndEmptyRetellDoNotCreateDraft` 断言 `XCTAssertNil(editor.archive.draft)`。写 `testSupplementPreservesPredecessorAndRetellStartsBlank` 断言 `XCTAssertEqual(editor.archive.completed.first, first)`。核对撤销至原稿、切换模式、文字和擦除前后两个时点。
+- [x] **Step 2** 定向 `OutputLessonTests`，预期缺少讲解模型。
+- [x] **Step 3** 实现内容比较、表达时间、草稿恢复、补充继承和独立讲解。保留原始笔触，时间线复用未变化的笔画。有效内容才进入存档。
+- [x] **Step 4** 重跑同组，确认跨次重开、擦除和回看通过。
+- [x] **Step 5** 提交「保存同章讲解版本和按时间回看的原始表达」。
 
 ### Task 2: 存储和首页路由
 
@@ -47,11 +47,11 @@
 
 **Interfaces:** `BookLibrary.loadOutput(_:)` 和 `saveOutput(_:)` 输入 `OutputScope` 或 `OutputArchive`，返回核验后的 `OutputArchive`。用 `OutputHome` 按 `OrganizationRoute` 汇总最新草稿、最近整理与各书章节。系统产生文件名，验证来源路径、书目实例和写入版本。
 
-- [ ] **Step 1** 写 `testColdOpenAndReimportRejectStaleSave` 对比重开和删书重导，`testHomeCountsChaptersAndKeepsDraftFirst` 断言两个版本同章只有一个入口、跨书草稿不被后台排序抢占。加入旧范围续讲、坏文件及失败重试。
-- [ ] **Step 2** 定向 `OutputStoreTests`，预期缺少读写入口。
-- [ ] **Step 3** 在书目录下用原子写入保存讲解，拒绝旧 revision，历史不可被覆盖。先存片段再引用。增加旧档可选整理时间，保留原有最近章作为回退。
-- [ ] **Step 4** 定向 `OutputStoreTests|OrganizationAdoptionTests.testOutputCatalogCountsChaptersAndDoesNotMakeAnotherBookCurrent`。
-- [ ] **Step 5** 提交「按书目和章节隔离草稿，汇总最近讲解与整理」。
+- [x] **Step 1** 写 `testColdOpenAndReimportRejectStaleSave` 对比重开和删书重导，`testHomeCountsChaptersAndKeepsDraftFirst` 断言两个版本同章只有一个入口、跨书草稿不被后台排序抢占。加入旧范围续讲、坏文件及失败重试。
+- [x] **Step 2** 定向 `OutputStoreTests`，预期缺少读写入口。
+- [x] **Step 3** 在书目录下用原子写入保存讲解，拒绝旧 revision，历史不可被覆盖。先存片段再引用。增加旧档可选整理时间，保留原有最近章作为回退。
+- [x] **Step 4** 定向 `OutputStoreTests|OrganizationAdoptionTests.testOutputCatalogCountsChaptersAndDoesNotMakeAnotherBookCurrent`。
+- [x] **Step 5** 提交「按书目和章节隔离草稿，汇总最近讲解与整理」。
 
 ### Task 3: 录音、录屏和中断
 
@@ -59,11 +59,11 @@
 
 **Interfaces:** `OutputRecording` 区分空闲、准备、录制、暂停与收尾，`OutputRecorder` 以单次 token 保护回调。录制服务产生带类型、起点和实际时长的 `OutputClip`。不能用上一轮的结束回调停止新片段。
 
-- [ ] **Step 1** 写 `testDeniedAndStaleCallbacksNeverRestart`、`testPauseExcludesWaitingAndFinishClosesOnce`，断言每个 token 最多提交一次、等待时间不计入片段、拒绝无新草稿、声音不可用时类型准确。
-- [ ] **Step 2** 定向 `OutputRecordingTests`，预期录制状态尚不存在。
-- [ ] **Step 3** 实现状态转换和系统适配。只声明麦克风，分段结束时验证文件并标注丢失范围。系统中断、后台和用户停止共用收尾路径。
-- [ ] **Step 4** 定向同组并编译设备包，核对麦克风用途和未申请相机。
-- [ ] **Step 5** 提交「增加读者主动开启的本机录音与应用内录屏」。
+- [x] **Step 1** 写 `testDeniedAndStaleCallbacksNeverRestart`、`testPauseExcludesWaitingAndFinishClosesOnce`，断言每个 token 最多提交一次、等待时间不计入片段、拒绝无新草稿、声音不可用时类型准确。
+- [x] **Step 2** 定向 `OutputRecordingTests`，预期录制状态尚不存在。
+- [x] **Step 3** 实现状态转换和系统适配。只声明麦克风，分段结束时验证文件并标注丢失范围。系统中断、后台和用户停止共用收尾路径。
+- [x] **Step 4** 定向同组并编译设备包，核对麦克风用途和未申请相机。
+- [x] **Step 5** 提交「增加读者主动开启的本机录音与应用内录屏」。
 
 ### Task 4: 推荐起点与双栏写字板
 
@@ -71,23 +71,23 @@
 
 **Interfaces:** `OutputGuide` 仅从已核实的 `ChapterMap` 选个人卡。线索显示与完整材料分离，复用 `ChapterMapScene` 的同一几何。纸面以 `PKCanvasView` 显示原始笔画，`OutputEditor` 接收手写、键入和视口变化。
 
-- [ ] **Step 1** 写 `testPersonalInkBeatsHighlightAndNoAnswerLeaks`、`testNoPersonalCardUsesTopicAndLayoutClamps`。断言自动起点和改选、无个人内容时回退、缩放与分隔边界、笔迹保存和还原。
-- [ ] **Step 2** 定向 `OutputGuideTests`，预期缺少线索与比例逻辑。
-- [ ] **Step 3** 左侧默认只显示线索，右侧白纸、颜色、橡皮、撤销、重做和键入。初始分隔 45/55，可拖动，窄窗收起。浅色提示忽略触摸。
-- [ ] **Step 4** 重跑定向用例。设备包与工作区接入一起编译。
-- [ ] **Step 5** 提交「复用二维脑图提供线索，保留大幅原生写字板」。
+- [x] **Step 1** 写 `testPersonalInkBeatsHighlightAndNoAnswerLeaks`、`testNoPersonalCardUsesTopicAndLayoutClamps`。断言自动起点和改选、无个人内容时回退、缩放与分隔边界、笔迹保存和还原。
+- [x] **Step 2** 定向 `OutputGuideTests`，预期缺少线索与比例逻辑。
+- [x] **Step 3** 左侧默认只显示线索，右侧白纸、颜色、橡皮、撤销、重做和键入。初始分隔 45/55，可拖动，窄窗收起。浅色提示忽略触摸。
+- [x] **Step 4** 重跑定向用例。设备包与工作区接入一起编译。
+- [x] **Step 5** 提交「复用二维脑图提供线索，保留大幅原生写字板」。
 
 ### Task 5: 进入、保存、续讲、完成与媒体回看
 
-**Files:** 修改 `App/OrganizationOutput.swift` 和必要的 `App/ReaderScreen.swift`。新建 `App/OutputWorkspace.swift`、`App/OutputSession.swift`、`App/OutputPlayback.swift`、`App/OutputHomeView.swift` 与 `VibeReadingUITests/OutputWorkspaceTests.swift`。
+**Files:** 修改 `App/OrganizationOutput.swift` 和必要的 `App/ReaderScreen.swift`。新建 `App/OutputWorkspace.swift`、`App/OutputSession.swift`、`App/OutputPlayback.swift`、`App/OutputHomeView.swift`、`Output/OutputDraft.swift`、`Library/OutputDraftTests.swift` 与 `VibeReadingUITests/OutputWorkspaceTests.swift`。
 
 **Interfaces:** `OutputSession` 协调编辑器与串行保存，`OutputWorkspace` 由当前 `OrganizationSnapshot` 打开。把原工作区保留为完整材料入口。播放器根据片段内时间与讲解时间显示原声、板书和录屏，历史按完成 ID 关联。
 
-- [ ] **Step 1** 写 `testChapterOutputEntryAndEmptyVisit` 与 `testTypeResumeFinishAndRetell`，覆盖独立入口、开场、首笔提示不拦截、切模式、恢复、完成、空重讲和历史。能在 Mac 表达的保存竞争、完成和时间线另加可运行的逻辑断言。
-- [ ] **Step 2** 先观察定向逻辑用例失败，界面只编译，不把未运行的界面场景计入通过数。
-- [ ] **Step 3** 连接路由和工作区，保存失败保留可重试状态，离开与完成先收尾再导航。实现历史和回看，补充、放弃和从头重讲独立处理。
-- [ ] **Step 4** 定向验证同组与设备编译。核对无后台自动开始录制，无空记录，完整材料仍可打开。
-- [ ] **Step 5** 提交「接入讲解工作区和原声同步回看」。
+- [x] **Step 1** 写 `testChapterOutputEntryAndEmptyVisit` 与 `testTypeResumeFinishAndRetell`，覆盖独立入口、开场、首笔提示不拦截、切模式、恢复、完成、空重讲和历史。能在 Mac 表达的保存竞争、完成和时间线另加可运行的逻辑断言。
+- [x] **Step 2** 先观察定向逻辑用例失败，界面只编译，不把未运行的界面场景计入通过数。
+- [x] **Step 3** 连接路由和工作区，保存失败保留可重试状态，离开与完成先收尾再导航。实现历史和回看，补充、放弃和从头重讲独立处理。
+- [x] **Step 4** 定向验证同组与设备编译。核对无后台自动开始录制，无空记录，完整材料仍可打开。
+- [x] **Step 5** 提交「接入讲解工作区和原声同步回看」。
 
 ### Task 6: 最短整章演练与交接
 
@@ -95,7 +95,33 @@
 
 **Interfaces:** 用合成章节调用前五项的实际 API，冷启动重读并与原卡、章末材料作对照。
 
-- [ ] **Step 1** 写 `testChapterDraftReopenSupplementAndRetell`，核对表达不污染原卡和整理请求，两次完成与空白重讲不混淆。对发现的真实缺口先补失败断言。
-- [ ] **Step 2** 只跑 #14 的 `Output(Lesson|Store|Recording|Guide|Journey).*Tests` 及改动直接涉及的入口。
+- [x] **Step 1** 写 `testChapterDraftReopenSupplementAndRetell`，核对表达不污染原卡和整理请求，两次完成与空白重讲不混淆。对发现的真实缺口先补失败断言。
+- [x] **Step 2** 只跑 #14 的 `Output(Lesson|Store|Recording|Guide|Draft|Journey)Tests` 及改动直接涉及的入口。
 - [ ] **Step 3** 确认通用 iPad 编译，验证相关链接和 `git diff --check`。独立审查本次差异，有实质问题按相同定向范围修正。
-- [ ] **Step 4** 按已执行结果逐项标注。记录待真机与 #15 边界，提交「记录输出工作区的使用与验证边界」。
+- [x] **Step 4** 按已执行结果逐项标注。记录待真机与 #15 边界，提交「记录输出工作区的使用与验证边界」。
+
+## 本轮验证
+
+本轮按 MVP 节奏只验证 #14 及原有章节入口。没有占用 iPad、启动模拟器、读取个人书库、请求云端模型或运行全量回归。
+
+| 入口或场景 | 已检查 | 仍需 iPad 确认 |
+|---|---|---|
+| 单章、多章、跨书 | 同名区分、按章去重、只推荐草稿、续读标识不变、拆章后旧稿续讲 | 书库返回、阅读页和窄窗路线 |
+| 脑图与写字板 | 个人卡优先级、线索隐藏答案、缩放位置、分隔边界、原生笔画往返 | 首笔、手掌、撤销、旋转和键盘 |
+| 引导与自由 | 模式、卡片身份、纸面位置和查看提示的来源可恢复 | 切换同一画布、辅助功能朗读 |
+| 录音和录屏 | 取消、过期回调、暂停、无声标识、片段写入次序和中断状态 | 系统共享面板、麦克风、录制原件、声画同步 |
+| 续讲与完成 | 存储空间不足、重导、并发输入、失败重试、离开时长剔除 | 后台打断、真实设备抬笔立即返回 |
+| 再讲一点与重讲 | 继承原稿、空白退出、独立历史、损坏原笔迹、按时点恢复、读者原卡及整理输入未变 | 历次记录的点击和播放，#15 后续按讲解 ID 关联反馈 |
+
+Mac 使用自制 PDF、临时书库和合成笔画。`OutputLessonTests` 7 项、`OutputStoreTests` 5 项、录制、引导、保存和整章演练各 3 项，加上原有章节入口 1 项，共 25 项通过，0 失败。复查使用以下命令。将 `scratch` 指向本轮临时目录。
+
+```sh
+swift test --package-path ios --disable-swift-testing --scratch-path "$scratch/mac" --jobs 3 \
+  --filter 'Output(Lesson|Store|Recording|Guide|Draft|Journey)Tests|OrganizationAdoptionTests.testOutputCatalogCountsChaptersAndDoesNotMakeAnotherBookCurrent'
+xcodegen generate --spec ios/project.yml
+xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration Debug \
+  -destination 'generic/platform=iOS' -derivedDataPath "$scratch/ipad" -jobs 3 \
+  CODE_SIGNING_ALLOWED=NO build-for-testing
+```
+
+通用 iPad App 和两种测试包编译成功。核对了产物的麦克风用途，没有声明相机或照片库权限。两条新增界面用例与原脑图入口用例只完成编译。存储测试的片段使用临时字节文件，无法据此判断真实音视频质量或可播放性。

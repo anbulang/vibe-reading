@@ -1,5 +1,23 @@
 import Foundation
 
+/// 读提示或恢复草稿时先不走时。只有真实输入和系统确认开录才让时间线向前走。
+struct OutputClock {
+    let elapsed: Int
+    private var origin: TimeInterval?
+
+    init(elapsed: Int) { self.elapsed = elapsed }
+
+    func read(at uptime: TimeInterval) -> Int {
+        guard let origin else { return elapsed }
+        return elapsed + max(0, Int(((uptime - origin) * 1000).rounded()))
+    }
+
+    mutating func start(at uptime: TimeInterval) -> Int {
+        if origin == nil { origin = uptime }
+        return read(at: uptime)
+    }
+}
+
 /// 每次继续都是一个新文件。只有拿到当前片段的身份，才能开录或结算。
 struct OutputRecording: Equatable, Sendable {
     enum Input: Equatable, Sendable { case audio, screen }

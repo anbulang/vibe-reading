@@ -12,7 +12,7 @@ final class OutputSession {
     private(set) var legacy: Bool
     private(set) var busy = false
     var notice: String?
-    private var epoch: TimeInterval
+    private var clock: OutputClock
     private var suspended = false
     private var returning = false
 
@@ -24,10 +24,10 @@ final class OutputSession {
         let draft = OutputDraft(archive: archive) { try await library.saveOutput($0) }
         self.draft = draft
         recorder = OutputRecorder(library: library, scope: archive.scope)
-        epoch = ProcessInfo.processInfo.systemUptime - Double(draft.editor.elapsed) / 1000
+        clock = OutputClock(elapsed: draft.editor.elapsed)
         surface = try Self.surface(draft, guide: guide, fresh: archive.draft == nil)
         connect()
-        recorder.time = { [weak self] in self?.time ?? 0 }
+        recorder.time = { [weak self] in self?.startTimeline() ?? 0 }
         recorder.receive = { [weak self] clip, start in
             guard let self else { return }
             self.draft.edit { editor in
@@ -54,19 +54,23 @@ final class OutputSession {
         surface.onView = { [weak draft] view in draft?.edit { $0.view = view } }
         surface.onDraw = { [weak self] drawing in
             guard let self else { return }
-            let now = self.time
+            let now = drawing.strokes.isEmpty ? self.time : self.startTimeline()
             self.draft.edit { $0.draw(drawing, at: now) }
         }
         surface.onType = { [weak self] text in
             guard let self else { return }
-            let now = self.time
+            guard text != self.draft.editor.board.text else { return }
+            let now = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? self.time : self.startTimeline()
             self.draft.edit { $0.type(text, at: now) }
         }
     }
 
     var time: Int {
-        let elapsed = (ProcessInfo.processInfo.systemUptime - epoch) * 1000
-        return max(0, draft.editor.elapsed, Int(elapsed))
+        max(draft.editor.elapsed, clock.read(at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    private func startTimeline() -> Int {
+        max(draft.editor.elapsed, clock.start(at: ProcessInfo.processInfo.systemUptime))
     }
     var canFinish: Bool {
         draft.reviewing == nil && (draft.editor.hasExpression || recorder.state.running) &&
@@ -95,16 +99,28 @@ final class OutputSession {
 
     func begin(_ start: OutputEditor.Start) {
         guard !busy, !legacy, draft.reviewing != nil else { return }
-        draft.begin(start)
+        guard draft.begin(start) else {
+            notice = "无法恢复原稿，请先核对上一次讲解。"
+            return
+        }
         resetPaper(fresh: start == .retell)
     }
 
     private func resetPaper(fresh: Bool) {
         do {
             surface = try Self.surface(draft, guide: guide, fresh: fresh)
-            epoch = ProcessInfo.processInfo.systemUptime
+            clock = OutputClock(elapsed: 0)
             connect()
         } catch { notice = "无法恢复原笔迹，已保留之前的讲解。" }
+    }
+
+    func retry() async {
+        guard !busy, recorder.state.idle else { return }
+        busy = true
+        defer { busy = false }
+        let id = draft.editor.current.id
+        guard await draft.retry(), id != draft.editor.current.id, draft.reviewing == nil else { return }
+        resetPaper(fresh: true)
     }
 
     enum Action { case leave, finish, discard, background }
@@ -149,6 +165,6 @@ final class OutputSession {
         if busy { returning = true; return }
         returning = false
         suspended = false
-        epoch = ProcessInfo.processInfo.systemUptime - Double(draft.editor.elapsed) / 1000
+        clock = OutputClock(elapsed: draft.editor.elapsed)
     }
 }

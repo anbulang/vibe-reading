@@ -8,6 +8,15 @@ final class OutputDraft {
     private(set) var status: Status
     private(set) var editor: OutputEditor
     private(set) var finalizing = false
+    private enum Retry { case finish(Int), discard }
+    private var failedAction: Retry?
+    var retryTitle: String {
+        switch failedAction {
+        case .finish: "重试完成"
+        case .discard: "重试放弃"
+        case nil: "重试保存"
+        }
+    }
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var persisted = 0
     @ObservationIgnored private var debounce: Task<Void, Never>?
@@ -23,10 +32,14 @@ final class OutputDraft {
     var reviewing: OutputTake? { editor.reviewing }
     var archive: OutputArchive { editor.archive }
 
-    func begin(_ start: OutputEditor.Start) {
-        guard !finalizing, generation == persisted else { return }
+    @discardableResult
+    func begin(_ start: OutputEditor.Start) -> Bool {
+        guard !finalizing, generation == persisted, let prior = reviewing else { return false }
+        // 先检查能否重建纸面，失败时仍留在可回看的历史版本。
+        if start == .supplement, (try? archive.drawing(for: prior.board)) == nil { return false }
         editor.begin(start)
         status = .empty
+        return true
     }
 
     func edit(_ change: (inout OutputEditor) -> Void) {
@@ -41,6 +54,7 @@ final class OutputDraft {
         guard mattered || editor.hasExpression else { return }
         guard count != editor.current.steps.count || prior != editor.view || hints != editor.current.hints.count ||
                 clips != editor.current.clips.count || gaps != editor.current.gaps.count else { return }
+        failedAction = nil
         generation += 1
         status = .pending
         debounce?.cancel()
@@ -84,10 +98,19 @@ final class OutputDraft {
     func finish(at time: Int) async -> Bool { await close(at: time) }
     func discard() async -> Bool { await close(at: nil) }
 
+    func retry() async -> Bool {
+        switch failedAction {
+        case .finish(let time): await finish(at: time)
+        case .discard: await discard()
+        case nil: await flush()
+        }
+    }
+
     private func close(at time: Int?) async -> Bool {
         guard !finalizing, reviewing == nil else { return false }
         finalizing = true
         defer { finalizing = false }
+        failedAction = time.map(Retry.finish) ?? .discard
         guard await flush() else { return false }
         var proposal = editor
         if let time {
@@ -97,6 +120,7 @@ final class OutputDraft {
             status = .pending
             let saved = try await write(proposal.archive)
             editor = OutputEditor(archive: saved)
+            failedAction = nil
             status = .empty
             return true
         } catch {

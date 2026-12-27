@@ -39,6 +39,7 @@ struct OutputPlayback: View {
     let archive: OutputArchive
     let take: OutputTake
     let session: OutputSession
+    var covered = false
     @State private var previous: OutputTake?
 
     var body: some View {
@@ -59,7 +60,7 @@ struct OutputPlayback: View {
                     .font(.subheadline).frame(minHeight: 44)
                 }
             }
-            OutputTimeline(archive: archive, take: current, session: session).id(current.id)
+            OutputTimeline(archive: archive, take: current, session: session, covered: covered).id(current.id)
         }
     }
 }
@@ -68,6 +69,8 @@ private struct OutputTimeline: View {
     let archive: OutputArchive
     let take: OutputTake
     let session: OutputSession
+    let covered: Bool
+    @Environment(\.scenePhase) private var phase
     @State private var tick = Int.max
     @State private var clip: OutputClip?
     @State private var player: AVPlayer?
@@ -119,6 +122,8 @@ private struct OutputTimeline: View {
         }
         .task(id: clip?.id) { await load() }
         .task(id: playing) { if playing { await follow() } }
+        .onChange(of: covered) { if covered { pause() } }
+        .onChange(of: phase) { if phase != .active { pause() } }
         .onDisappear { pause() }
     }
 
@@ -208,6 +213,7 @@ private struct OutputTimeline: View {
     }
 
     private func play() {
+        guard !covered, phase == .active else { return }
         if position >= duration { seek(0) }
         playing = true
         player?.play()

@@ -45,7 +45,7 @@ final class OutputDraftTests: OutputFixture {
         XCTAssertEqual(draft.status, .failed)
         XCTAssertEqual(draft.archive.draft?.board.text, "我的例子")
         gate.reject = false
-        let done = await draft.finish(at: 200)
+        let done = await draft.retry()
         XCTAssertTrue(done)
         let parent = try XCTUnwrap(draft.reviewing)
         draft.begin(.supplement)
@@ -56,7 +56,7 @@ final class OutputDraftTests: OutputFixture {
         XCTAssertFalse(discarded)
         XCTAssertEqual(draft.archive.draft?.parentID, parent.id)
         gate.reject = false
-        _ = await draft.discard()
+        _ = await draft.retry()
         XCTAssertEqual(draft.reviewing, parent)
         let saved = try await library.loadOutput(scope)
         XCTAssertNil(saved.draft)

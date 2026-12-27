@@ -4,6 +4,7 @@ struct OutputWorkspace: View {
     let session: OutputSession
     let generation: UUID
     let materials: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var narrowMap = false
     @State private var history = false
     @State private var discard = false
@@ -24,8 +25,8 @@ struct OutputWorkspace: View {
                     Label("暂未保存，请检查本机空间后重试。", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange).lineLimit(2)
                     Spacer()
-                    Button("重试") { Task { await draft.flush() } }
-                        .frame(minHeight: 44).accessibilityIdentifier("output.retry")
+                    Button(draft.retryTitle) { Task { await session.retry() } }
+                        .frame(minHeight: 44).disabled(!recorder.state.idle).accessibilityIdentifier("output.retry")
                 }.font(.subheadline).padding(.horizontal)
             }
             if let note = session.notice ?? recorder.notice {
@@ -38,7 +39,7 @@ struct OutputWorkspace: View {
             }
             Divider()
             if let take = draft.reviewing {
-                OutputPlayback(archive: draft.archive, take: take, session: session).id(take.id)
+                OutputPlayback(archive: draft.archive, take: take, session: session, covered: history).id(take.id)
             } else { editor }
         }
         .toolbar {
@@ -72,6 +73,9 @@ struct OutputWorkspace: View {
             Button("放弃草稿", role: .destructive) { Task { await session.commit(.discard) } }
             Button("取消", role: .cancel) {}
         } message: { Text("只清除本次新增的书写、文字和录制片段。以前完成的讲解仍保留。") }
+        .onChange(of: draft.editor.current.id) {
+            if session.legacy && draft.reviewing == nil && !draft.editor.hasExpression { dismiss() }
+        }
         .disabled(session.busy || draft.finalizing)
     }
 
