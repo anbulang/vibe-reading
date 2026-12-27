@@ -102,7 +102,11 @@ struct ChapterMap: Sendable {
         let saved = edition.materials
         savedSections = Set(saved.sections.map { SectionKey(source: $0.source) })
         let live = review.usesLiveCards
-        let active = live ? edits : .init()
+        var active = live ? edits : .init()
+        // 改名后尚未重整，预览只更新显示中的引用。旧版和只读预览都不回写存档。
+        if live, let chapter = review.chapter, !chapter.needsReview {
+            active.followChapterRename(from: saved, to: chapter.title, sections: input)
+        }
         let byID = Dictionary(originals.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let entries = live ? input : Self.historical(input, in: saved, originals: byID)
         var ancestors: [Int] = []

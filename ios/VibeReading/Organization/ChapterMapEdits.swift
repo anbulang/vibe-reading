@@ -95,7 +95,59 @@ extension ChapterMapEdits.RelationEdit {
     }
 }
 
+extension ChapterOutline.Source {
+    // 无小标题的范围借章名显示。只换回旧章名，是否确实存在这个范围仍由调用方核对。
+    func beforeChapterRename(from old: ChapterMaterials, to title: String) -> Self? {
+        guard old.chapterVerified, old.chapter != title, heading == nil, self.title == title else { return nil }
+        return Self(title: old.chapter, pages: pages, startOffset: startOffset, endOffset: endOffset,
+                    heading: nil, depth: depth, needsReview: needsReview)
+    }
+}
+
 extension ChapterMapEdits {
+    mutating func followChapterRename(from old: ChapterMaterials, to title: String,
+                                      sections: [ChapterMaterials.Section]) {
+        guard old.chapterVerified, old.chapter != title else { return }
+        let saved = Set(old.sections.map { SectionKey(source: $0.source) })
+        var replacements: [SectionKey: SectionKey] = [:]
+        for section in sections {
+            let source = section.source
+            guard let prior = source.beforeChapterRename(from: old, to: title) else { continue }
+            let before = SectionKey(source: prior)
+            // 整理后才新增的手写或跨节选段，可能只在实时材料中生成整页待核对组。
+            let unplacedPage = source.needsReview && source.depth == 0 && source.pages.count == 1
+                && old.pages.contains(source.pages) && source.startOffset == 0 && source.endOffset == nil
+                && !section.cards.isEmpty && section.cards.allSatisfy(\.needsReview)
+            if saved.contains(before) || unplacedPage { replacements[before] = SectionKey(source: source) }
+        }
+        guard !replacements.isEmpty else { return }
+
+        func group(_ id: GroupID) -> GroupID {
+            // 实时组只承接手动归组和布局。提炼及其决定必须有原索引中的完整范围。
+            if case .ai = id.kind, !saved.contains(id.section) { return id }
+            return GroupID(section: replacements[id.section] ?? id.section, kind: id.kind)
+        }
+        func move<Key: Hashable, Value>(_ entries: inout [Key: Value], using replace: (Key) -> Key) {
+            for (key, value) in entries {
+                let target = replace(key)
+                // 旧档可能已在两个章名下分别做过调整。保留两份，以目标章名下的明确决定为准。
+                guard target != key, entries[target] == nil else { continue }
+                entries[target] = value
+                entries[key] = nil
+            }
+        }
+        move(&groups, using: group)
+        move(&summaries, using: group)
+        assignments = assignments.mapValues(group)
+        move(&offsets) { node in
+            switch node {
+            case .section(let key): .section(replacements[key] ?? key)
+            case .group(let id): .group(group(id))
+            case .card: node
+            }
+        }
+    }
+
     static func validOffset(_ value: CGSize) -> Bool {
         // 限制极端坐标，给画布合并节点边界、缩放及取整留出余量。
         abs(value.width) <= 1_000_000 && abs(value.height) <= 1_000_000

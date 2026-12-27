@@ -470,6 +470,29 @@ extension ChapterMapReviewTests {
 }
 
 extension ChapterMapReviewTests {
+    func testCanvasCardHeaderDistinguishesSameWordBySourceOrderAtEveryZoom() async throws {
+        let snapshot = try await sample()
+        let book = snapshot.review.book
+        var cards = snapshot.cards
+        let second = try cards.upsert(text("Alpha", in: book, options: .backwards), action: .mark(.green))
+        let first = try cards.upsert(text("Alpha", in: book), action: .mark(.green))
+        for id in [first, second] {
+            cards.update(id) { $0.conversation = CardConversation(draft: "未发草稿") }
+        }
+        let review = ChapterMapReview(ChapterMap(review: snapshot.review, sections: snapshot.sections,
+            cards: cards, edits: .init(), supplements: false, current: false))
+        for scale: CGFloat in [0.15, 0.35, 1] {
+            let level = ChapterMapPresentation(scale: scale)
+            for (id, ordinal) in [(first, 1), (second, 2)] {
+                let card = try XCTUnwrap(review.map[id])
+                let label = review.cardHeaderLabel(card, level: level)
+                XCTAssertTrue(label.hasPrefix("第 1 页 · 本页第 \(ordinal) 处"), label)
+                if level.structureOnly { XCTAssertTrue(label.contains("同一个标题")) }
+                XCTAssertFalse(label.contains("未发草稿"))
+            }
+        }
+    }
+
     func testAccessibleRelationDescriptionDisambiguatesIdenticalTitlesAndReadsDirection() async throws {
         let snapshot = try await sample()
         let graph = snapshot.chapterMap(supplements: true)

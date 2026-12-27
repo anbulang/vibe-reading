@@ -173,9 +173,17 @@ struct OrganizationReview: Sendable {
             return .source(.text(heading))
         case .passage(let source, let anchor):
             let live = try outline(at: anchor.page)
+            // 改名后尚未重整，实时小节用新章名显示，提炼依据仍须对应存档中的完整原范围。
+            let indexedSource: ChapterOutline.Source
+            if usesLiveCards, live.chapterVerified, index.bookID == book.id, index.pages == live.chapter.pages,
+               let prior = source.beforeChapterRename(from: index, to: live.chapter.title) {
+                indexedSource = prior
+            } else {
+                indexedSource = source
+            }
             guard (!usesLiveCards || live.sources.contains(source)), source.contains(anchor), live.matches(anchor),
                   source.heading?.canLocate(in: live.document, bookID: book.id) != false,
-                  index.sections.contains(where: { $0.source == source }) else { throw OrganizationStoreError.outdated }
+                  index.sections.contains(where: { $0.source == indexedSource }) else { throw OrganizationStoreError.outdated }
             return .source(.text(anchor))
         case .card(let shown):
             let current = try checkedCard(shown, cards: cards)
