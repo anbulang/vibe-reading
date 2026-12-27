@@ -621,3 +621,172 @@ extension OrganizationAdoptionTests {
         XCTAssertEqual(try Data(contentsOf: file), original)
     }
 }
+
+extension OrganizationAdoptionTests {
+    func testReplacedInkCannotOpenFromOldSnapshot() async throws {
+        let review = try await sample()
+        let first = try await sampleInk(review).copy
+        let second = try InkAttachment.copy(validatedStrokes: [sampleStroke(160)], page: first.page, geometry: first.geometry)
+        var record = ReaderRecord()
+        let cardID = try record.cards.upsert(text("Water", in: review.book), action: .mark(.yellow))
+        let otherID = try record.cards.upsert(text("water", in: review.book), action: .mark(.green))
+        record.cards.update(cardID) { $0.attachments = [first, second] }
+        let old = OrganizationReview.Location.attachment(try XCTUnwrap(record.cards[cardID]), second)
+        let original = try await review.destination(old, cards: record.cards)
+        XCTAssertEqual(original, .source(.ink(second.page, second.region)))
+
+        func rejectOldCopy(_ reason: String) async throws {
+            do {
+                _ = try await review.destination(old, cards: record.cards)
+                XCTFail(reason)
+            } catch OrganizationStoreError.outdated {}
+        }
+        record.cards.update(cardID) { $0.attachments.removeLast() }
+        try await rejectOldCopy("已移除的第二份副本不能打开")
+        record.cards.update(otherID) { $0.attachments = [second] }
+        try await rejectOldCopy("同页另一张卡上的副本不能替代原卡")
+        record.cards.update(otherID) { $0.attachments = [] }
+        var replacement = second
+        replacement.id = UUID()
+        record.cards.update(cardID) { $0.attachments = [first, replacement] }
+        try await rejectOldCopy("同位置新副本不能沿用旧入口")
+        record.cards.update(cardID) { $0.attachments = [replacement] }
+        let updated = try XCTUnwrap(record.cards[cardID])
+        let current = try await review.destination(.attachment(updated, replacement), cards: record.cards)
+        XCTAssertEqual(current, .source(.ink(replacement.page, replacement.region)))
+        XCTAssertEqual(record.cards[cardID]?.attachments, [replacement])
+    }
+}
+
+extension OrganizationAdoptionTests {
+    func testSameWordAndHandwritingRequireOriginalCardAndChapter() async throws {
+        let review = try await localReview(lines: ["1.1 One\nWater and Water."])
+        let first = try text("Water", in: review.book)
+        let last = try text("Water", in: review.book, options: .backwards)
+        var cards = ChapterCards()
+        let a = cards.upsert(first, action: .mark(.green))
+        let b = cards.upsert(last, action: .mark(.blue))
+        XCTAssertNotEqual(a, b)
+        let candidate = try await sampleInk(review)
+        let copy = candidate.copy
+        let preview = try await review.destination(.candidate(candidate), cards: cards)
+        XCTAssertEqual(preview, .source(.ink(copy.page, copy.region)))
+        cards.update(b) { $0.attachments = [copy] }
+        let shown = try XCTUnwrap(cards[b])
+        let current = try await review.destination(.card(shown), cards: cards)
+        XCTAssertEqual(current, .card(b, .text(last)))
+        cards.update(b) { $0.source = .text(first) }
+        cards.update(a) { $0.source = .text(last) }
+        for target in [OrganizationReview.Location.card(shown), .attachment(shown, copy)] {
+            do {
+                _ = try await review.destination(target, cards: cards)
+                XCTFail("同页同词的另一处不能冒充原选段")
+            } catch OrganizationStoreError.outdated {}
+        }
+    }
+
+    func testAttachmentAndItsOwningCardMustBothBeInTheChapter() async throws {
+        let review = try await sample()
+        let copy = try await sampleInk(review).copy
+        let external = InkAttachment(page: .init(bookID: review.book.id, index: 2), region: copy.region,
+                                     geometry: copy.geometry, drawingData: copy.drawingData)
+        var cards = ChapterCards()
+        let a = try cards.upsert(text("Water", in: review.book), action: .mark(.blue))
+        let b = try cards.upsert(text("Other", in: review.book, page: 2), action: .mark(.green))
+        cards.update(a) { $0.attachments = [external] }
+        cards.update(b) { $0.attachments = [copy] }
+        for (id, attachment) in [(a, external), (b, copy)] {
+            let card = try XCTUnwrap(cards[id])
+            do {
+                _ = try await review.destination(.attachment(card, attachment), cards: cards)
+                XCTFail("不得从本章跳到外章附件或外章原卡")
+            } catch OrganizationStoreError.outdated {}
+        }
+    }
+
+    func testMapTitleIsAtomicAndOnlyChangesTheOriginalTitle() async throws {
+        let review = try await sample()
+        var original = ReaderRecord()
+        original.revision = 1
+        let id = try original.cards.upsert(text("Water", in: review.book), action: .mark(.blue))
+        let copy = try await sampleInk(review).copy
+        original.cards.update(id) {
+            $0.note = "  备注原样保留  "
+            $0.conversation.append(.reader, text: "原问题", quote: "Water")
+            $0.conversation.draft = "草稿"
+            $0.attachments = [copy]
+        }
+        _ = try await store.saveRecord(original, for: review.book.id)
+        var projected = try XCTUnwrap(original.cards[id])
+        projected.chat = nil
+        let change = OrganizationReview.Change.cardTitle(projected, "  新标题 \n")
+        let failing = ReaderStore(root: root) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        do {
+            _ = try await failing.commitReview(review, original: original, change: change)
+            XCTFail("失败必须报告")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        let pending = await failing.hasPending
+        XCTAssertFalse(pending)
+        let untouched = try await store.loadRecord(review.book.id)
+        XCTAssertEqual(untouched?.cards, original.cards)
+        let saved = try await store.commitReview(review, original: original, change: change)
+        var expected = original.cards
+        expected.update(id) { $0.customTitle = "新标题" }
+        XCTAssertEqual(saved.cards, expected)
+        let reloaded = try await store.loadRecord(review.book.id)
+        XCTAssertEqual(reloaded?.cards, expected)
+        do {
+            _ = try await store.commitReview(review, original: saved, change: .cardTitle(projected, "覆盖新题"))
+            XCTFail("旧标题已被改动")
+        } catch OrganizationStoreError.outdated {}
+    }
+}
+
+extension OrganizationAdoptionTests {
+    func testFreshSessionRejectsOldOutputLocationBeforeSwitchingBooks() async throws {
+        let review = try await sample()
+        let other = try await library.importPDF(from: makeBook(lines: ["Still reading"]).url)
+        let reopened = BookLibrary(root: root)
+        do {
+            _ = try await reopened.organizationBook(id: review.book.id, origin: review.archive.origin)
+            XCTFail("同一文件的旧会话不能直接跳转")
+        } catch OrganizationStoreError.outdated {}
+        let fresh = try await reopened.organizationArchive(for: review.book.id)
+        let valid = try await reopened.organizationBook(id: review.book.id, origin: fresh.origin)
+        XCTAssertEqual(valid.id, review.book.id)
+        let current = try await reopened.current()
+        XCTAssertEqual(current?.id, other.id)
+    }
+}
+
+extension OrganizationAdoptionTests {
+    func testRepairWithIdenticalFileDoesNotReactivateOldLocationAndDamagedPreviewStaysReadable() async throws {
+        let review = try await sample()
+        let id = review.book.id
+        let chapterFile = review.book.url.deletingLastPathComponent().appending(path: "chapters.json")
+        let valid = try Data(contentsOf: chapterFile)
+        let damaged = Data("corrupt".utf8)
+        try damaged.write(to: chapterFile, options: .atomic)
+        let archive = try await library.organizationArchive(for: id)
+        XCTAssertTrue(archive.isReadOnly)
+        let book = try await library.organizationBook(id: id, origin: archive.origin)
+        let preview = OrganizationReview(book: book, archive: archive, pages: review.pages)
+        XCTAssertFalse(preview.canEdit)
+        let source = try XCTUnwrap(preview.edition?.materials.sections.first?.source)
+        let location = try await preview.destination(.section(source), cards: .init())
+        XCTAssertEqual(location, .source(.text(try XCTUnwrap(source.heading))))
+        XCTAssertEqual(try Data(contentsOf: chapterFile), damaged)
+
+        try valid.write(to: chapterFile, options: .atomic)
+        let repaired = try await library.organizationArchive(for: id)
+        XCTAssertEqual(repaired.origin.chapterRevision, review.archive.origin.chapterRevision)
+        for stale in [review.archive.origin, archive.origin] {
+            do {
+                _ = try await library.organizationBook(id: id, origin: stale)
+                XCTFail("恢复原目录仍需重新核对旧会话")
+            } catch OrganizationStoreError.outdated {}
+        }
+        let current = try await library.organizationBook(id: id, origin: repaired.origin)
+        XCTAssertEqual(current.chapters, review.book.chapters)
+    }
+}

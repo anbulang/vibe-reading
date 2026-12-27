@@ -99,11 +99,7 @@ extension ReaderSession {
 
     func editCard(_ id: UUID, title: String, note: String) {
         guard let card = editableCard(id) else { return }
-        func cleaned(_ text: String) -> String? {
-            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : value
-        }
-        let title = cleaned(title), note = cleaned(note)
+        let title = ReadingCard.cleanedField(title), note = ReadingCard.cleanedField(note)
         guard title != card.customTitle || note != card.note else { return }
         record.cards.update(id) {
             $0.customTitle = title

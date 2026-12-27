@@ -56,6 +56,15 @@ extension BookLibrary {
     }
 }
 
+extension ChapterMaterials.Card {
+    // 删掉手写卡首份附件会同时改变定位来源。先比对存档的首份，再过滤剩余附件。
+    func matchesInkSource(of card: ReadingCard) -> Bool {
+        guard card.source.text == nil else { return true }
+        guard let first = attachmentIDs.first else { return false }
+        return first == card.attachments.first?.id
+    }
+}
+
 extension OrganizationReview {
     func previewRecord(in store: ReaderStore) async throws -> ReaderRecord? {
         let loaded = try await BookRecord(for: book.id) { id in try await store.loadForOpening(id) }
@@ -79,7 +88,8 @@ extension OrganizationReview {
             section.cards = saved.cards.compactMap { item in
                 guard let card = cards[item.id], card.source.page.bookID == book.id,
                       saved.source.pages.contains(card.source.page.index),
-                      card.source.text.map(saved.source.contains) != false else { return nil }
+                      card.source.text.map(saved.source.contains) != false,
+                      item.matchesInkSource(of: card) else { return nil }
                 let messages = Set(card.conversation.messages.map(\.id))
                 let copies = Set(card.attachments.filter { pages.contains($0.page.index) }.map(\.id))
                 return .init(id: item.id, needsReview: true, attachmentIDs: item.attachmentIDs.filter(copies.contains),

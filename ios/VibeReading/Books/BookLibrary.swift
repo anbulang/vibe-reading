@@ -230,9 +230,11 @@ actor BookLibrary {
     /// 材料预览只读取目标书，不更新续读标识或最近阅读顺序。
     func organizationBook(id: String, origin: OrganizationArchive.Origin) throws -> Book {
         let latest = try organizationArchive(for: id)
-        guard origin.entryID == latest.origin.entryID, origin.source == latest.origin.source,
-              origin.chapterRevision == latest.origin.chapterRevision,
-              origin.chapterLoadFailed == latest.origin.chapterLoadFailed,
+        // 损坏目录每读一次都会换会话。只允许同一导入、同一原件继续只读回看。
+        let damagedPreview = origin.chapterLoadFailed && latest.isReadOnly
+            && origin.entryID == latest.origin.entryID && origin.source == latest.origin.source
+            && origin.chapterRevision == latest.origin.chapterRevision
+        guard origin.matchesSource(latest.origin) || damagedPreview,
               let item = try shelf().first(where: { $0.id == id }) else { throw OrganizationStoreError.outdated }
         var book = try existingBook(id: id, title: item.title)
         book.applyRename(item)

@@ -32,7 +32,8 @@ private struct OrganizationFile: Codable {
             let latest = record.latest
             let pages = latest.materials.pages
             guard ranges.insert(pages).inserted, !pages.isEmpty, pages.lowerBound >= 0,
-                  pages.upperBound <= (pageCount ?? .max) else { throw LibraryError.damaged }
+                  pages.upperBound <= (pageCount ?? .max),
+                  record.mapEdits?.valid(in: latest.materials) != false else { throw LibraryError.damaged }
             if case let .running(task) = record.status {
                 guard task.bookID == bookID, task.pages == pages, task.version == latest.version,
                       task.chapterRevision == latest.chapterRevision else { throw LibraryError.damaged }
@@ -43,7 +44,8 @@ private struct OrganizationFile: Codable {
                       index.bookID == bookID, index.pages == pages,
                       !index.sections.isEmpty, unique(index.sections), unique(index.sections.flatMap(\.cards)),
                       unique(edition.items), index.sections.allSatisfy({ valid($0.source, in: index) }),
-                      edition.items.allSatisfy({ $0.references(index) }) else { throw LibraryError.damaged }
+                      edition.items.allSatisfy({ $0.references(index) }),
+                      OrganizationRelation.valid(edition.relations, in: index) else { throw LibraryError.damaged }
             }
         }
     }

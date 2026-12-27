@@ -75,6 +75,11 @@ struct ReadingCard: Codable, Equatable, Identifiable, Sendable {
         return highlight
     }
 
+    static func cleanedField(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
     mutating func mark(_ color: HighlightColor) {
         highlight = color
         if highlightPreference == .removed { highlightPreference = nil }

@@ -3,7 +3,7 @@ import UIKit
 import PDFKit
 
 enum SamplePDF {
-    @MainActor static func make(pages: Int = 3, outline: Bool = true) throws -> Data {
+    @MainActor static func make(pages: Int = 3, outline: Bool = true, map: Bool = false) throws -> Data {
         let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { renderer in
             for index in 0..<pages {
                 renderer.beginPage()
@@ -44,10 +44,16 @@ enum SamplePDF {
                 cg.setLineWidth(0.55)
                 cg.setStrokeColor(UIColor.systemGray3.cgColor)
                 cg.strokeLineSegments(between: [CGPoint(x: 66,y: 66), CGPoint(x: 546,y: 66)])
-                ("\(i / 2 + 1).\(i % 2 + 1)" as NSString).draw(at: CGPoint(x: 66, y: 101), withAttributes: [
-                    .font: UIFont(name: "Georgia-Bold", size: 25)!, .foregroundColor: teal
-                ])
-                line(headings[i], 130, 100, 26, bold: true)
+                let number = "\(i / 2 + 1).\(i % 2 + 1)"
+                if map {
+                    // 节号与标题一次绘制，避免提取文字时被拆成两行。
+                    line("\(number) \(headings[i])", 66, 100, 26, bold: true)
+                } else {
+                    (number as NSString).draw(at: CGPoint(x: 66, y: 101), withAttributes: [
+                        .font: UIFont(name: "Georgia-Bold", size: 25)!, .foregroundColor: teal
+                    ])
+                    line(headings[i], 130, 100, 26, bold: true)
+                }
                 line(firstLines[i], 66, 171, 17)
                 line(secondLines[i], 66, 202, 17)
                 line(thirdLines[i], 66, 233, 17)

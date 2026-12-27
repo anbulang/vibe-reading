@@ -36,6 +36,11 @@ struct ChapterMaterials: Codable, Equatable, Sendable {
     let chapterVerified: Bool
     let sections: [Section]
 
+    static func hasContentBesidesTitle(_ card: ReadingCard, attachments: [UUID], messages: [Message]) -> Bool {
+        card.acceptedSupplement != nil || card.highlight != nil || card.note?.libraryNameKey.isEmpty == false
+            || !attachments.isEmpty || !messages.isEmpty
+    }
+
     static func make(outline: ChapterOutline, cards: ChapterCards) -> Self {
         let chapter = outline.chapter
         func inChapter(_ page: PageKey) -> Bool {
@@ -48,8 +53,8 @@ struct ChapterMaterials: Codable, Equatable, Sendable {
             let attachments = card.attachments.filter { inChapter($0.page) && $0.valid }.map(\.id)
             let located = card.source.text.map(outline.matches) ?? true
             let messages = history(card, outline: outline, located: located)
-            guard card.acceptedSupplement != nil || card.highlight != nil || card.note?.libraryNameKey.isEmpty == false
-                || card.customTitle?.libraryNameKey.isEmpty == false || !attachments.isEmpty || !messages.isEmpty else { continue }
+            guard card.customTitle?.libraryNameKey.isEmpty == false
+                || hasContentBesidesTitle(card, attachments: attachments, messages: messages) else { continue }
 
             let index: Int?
             switch card.source {

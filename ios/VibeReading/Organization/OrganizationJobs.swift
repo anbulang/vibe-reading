@@ -38,7 +38,7 @@ extension BookLibrary {
     func finishOrganization(for book: Book, origin: OrganizationArchive.Origin,
                             attempt: OrganizationArchive.Attempt, result: OrganizationCloud.Result) throws -> OrganizationArchive {
         var disk = try checkedOrganization(for: book, origin: origin)
-        guard disk.finish(attempt, items: result.items, partial: result.partial)
+        guard disk.finish(attempt, items: result.items, partial: result.partial, relations: result.relations)
         else { throw OrganizationStoreError.outdated }
         try saveOrganization(disk, for: book)
         return try checkedOrganization(for: book, origin: origin)

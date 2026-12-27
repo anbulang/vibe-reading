@@ -66,6 +66,15 @@ struct CardActions: View {
     }
 }
 
+struct CardTitleField: View {
+    @Binding var title: String
+
+    var body: some View {
+        TextField("给这张卡起个名字", text: $title)
+            .accessibilityIdentifier("card.title")
+    }
+}
+
 struct CardEditor: View {
     let session: ReaderSession
     let card: ReadingCard
@@ -87,8 +96,7 @@ struct CardEditor: View {
     var body: some View {
         Form {
             Section("标题") {
-                TextField("给这张卡起个名字", text: $title)
-                    .accessibilityIdentifier("card.title")
+                CardTitleField(title: $title)
             }
             Section("我的备注") {
                 TextEditor(text: $note)
