@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-28 03:30（Asia/Shanghai）
+最后更新：2026-12-28 03:52（Asia/Shanghai）
 更新者：Codex
 交接基线：`04ec980`（含 #13 的 #14 工作区。本轮脑图分支为 `codex/chapter-map-ad`）
 
@@ -22,13 +22,17 @@
 
 [#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) 由 iPad 在选段所在章检索，读者授权后将书目信息、选段及相关段落发给 DeepSeek。原 PDF 保留在本机。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)、[使用说明](README.md#在原卡问书)及[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 
-**当前工作 [#14 输出工作区](https://github.com/anbulang/vibe-reading/issues/14)。** 独立分支 `codex/14-output-workspace` 从 #13 基线 `36d8692` 开始，已同步主线 [PR #24](https://github.com/anbulang/vibe-reading/pull/24) 的章名与页内朗读顺序修正。已接入[讲解与回看](README.md#用自己的话讲一章)。[设计](docs/superpowers/specs/2026-12-28-output-workspace-design.md)经机主确认，已完成[六步开发和定向检查](docs/superpowers/plans/2026-12-28-output-workspace.md)，独立审查后的修正见 `4aaa988`。本轮未推送、未更新 GitHub 勾选。#15 只预留按次关联的身份，未接入评分、转写、反馈或自动改图。
+**当前工作 · [章节脑图 A 和 D](docs/superpowers/specs/2026-12-28-chapter-map-ad-design.md)。** 选定的完整材料和讲解线索已在本地分支 `codex/chapter-map-ad` 实施。四项改动均经独立审查。可对照[选定原稿和 Mac 离屏样例](docs/design/2026-12-28/chapter-map-ad/README.md)。基于下面的 #14 输出工作区，未推送。
+
+**[#14 输出工作区](https://github.com/anbulang/vibe-reading/issues/14)。** 独立分支 `codex/14-output-workspace` 从 #13 基线 `36d8692` 开始，已同步主线 [PR #24](https://github.com/anbulang/vibe-reading/pull/24) 的章名与页内朗读顺序修正。已接入[讲解与回看](README.md#用自己的话讲一章)。[设计](docs/superpowers/specs/2026-12-28-output-workspace-design.md)经机主确认，已完成[六步开发和定向检查](docs/superpowers/plans/2026-12-28-output-workspace.md)，独立审查后的修正见 `4aaa988`。本轮未推送、未更新 GitHub 勾选。#15 只预留按次关联的身份，未接入评分、转写、反馈或自动改图。
 
 **[#13 二维卡片脑图](https://github.com/anbulang/vibe-reading/issues/13)。** 已完成[八项实施](docs/superpowers/plans/2026-12-26-chapter-mind-map.md)、逐项审查、[整分支复审](docs/research/2026-12-26-chapter-mind-map.md#整分支审查与复验)和[干净构建](docs/research/2026-12-26-chapter-mind-map.md#最终干净构建)。[PR #24](https://github.com/anbulang/vibe-reading/pull/24) 已整合 [PR #23](https://github.com/anbulang/vibe-reading/pull/23) 的导航和书库操作。[合并前复验](docs/research/2026-12-26-chapter-mind-map.md#pr-合并前复验)记录了改名与回跳修正。合并状态以 PR 为准，设备与服务验收继续由 #13 跟踪。
 
 **[#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** [PR #22](https://github.com/anbulang/vibe-reading/pull/22) 已合入主线。已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。真机与真实服务待验收。
 
 ## 已完成
+
+- 2026-12-28 03:52　已完成[工具与读卡](ios/VibeReading/App/ChapterMapCanvas.swift)。讲解时优先放大当前已展开的起点，单独查看材料时仍从可见原卡开始。已通过第四步独立审查。
 
 - 2026-12-28 03:30　[完整卡面与讲解线索](ios/VibeReading/App/ChapterMapCardFace.swift)已分开。短句和同文标题收短，独立关键词可保留。无标题提问卡在概览中的显示和朗读一致。独立审查发现的两项问题均已修正并复核。
 
@@ -304,7 +308,7 @@
 
 ## 下一步
 
-**脑图视觉。** 继续按[计划](docs/superpowers/plans/2026-12-28-chapter-map-ad.md)核对窄窗工具、展开材料与读卡定位，再复审全分支。折叠箭头对比度和带手写附件的摘录标识待核对。
+**脑图视觉。** 按[计划](docs/superpowers/plans/2026-12-28-chapter-map-ad.md)复核整组改动，重点检查缩小时的信息、来源标识和折叠箭头。
 
 **#14 后续。** 继续以 MVP 为先。真机走查恢复后，用隔离样书验证首笔、连写后立即退出、切模式、录音、只录画面、授权中取消、系统终止共享、后台保存和原声回放。对照[六项边界](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)。后续 #15 按每次完成讲解的身份核对反馈来源，阅读选文和书写优化另排。
 
@@ -454,7 +458,7 @@
 
 ## 验证与限制
 
-**A 与 D。** Mac 定向 127 项通过，通用 iOS 测试包已编译。自制章节亮色、暗色和窄栏下 12 组讲解线索图逐字节一致。未验证设备语音、手势和异步墨迹加载。
+**A 与 D。** Mac Debug、Release 定向各通过 130 项，通用 iOS 无签名测试包编译成功。已核对 29 个布局和 12 组线索对照，见[验证记录](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#四项独立审查后的验证)。界面测试未运行，真机和真实服务待验。
 
 - 2026-12-28 01:37 [#14 本轮验证](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)在 `4aaa988` 对应源码上使用 Mac 临时书库、合成 PDF、笔画和可控回调，定向 40/40 通过。通用 iPad Debug 应用、单元和界面测试包编译成功。产物声明麦克风用途，无相机与照片库权限。未运行界面测试、模拟器、真机或全量回归。真实录音和录屏未验证。
 
