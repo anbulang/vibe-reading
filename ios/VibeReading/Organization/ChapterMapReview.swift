@@ -49,6 +49,11 @@ struct ChapterMapReview: Sendable {
         return "第 \(card.source.page.index + 1) 页\(order) · \(card.section.source.title)"
     }
 
+    // 缩略卡整体朗读。普通卡只替换页码的朗读，保留其余内容。
+    func cardHeaderLabel(_ card: ChapterMap.Card, level: ChapterMapPresentation) -> String {
+        level.structureOnly ? "\(position(card)) · \(card.canvasTitle)" : position(card)
+    }
+
     func relationLabel(_ link: ChapterMapLayout.Relation) -> String {
         func endpoint(_ id: UUID) -> String {
             guard let card = map[id] else { return "原卡待核对" }
@@ -70,6 +75,10 @@ struct ChapterMapReview: Sendable {
 }
 
 extension ChapterMap.Card {
+    var canvasTitle: String {
+        original.customTitle ?? original.acceptedSupplement?.title ?? source.title
+    }
+
     struct Line: Identifiable {
         let message: ChapterMaterials.Message
         let text: String

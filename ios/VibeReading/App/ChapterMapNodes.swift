@@ -148,7 +148,8 @@ struct ChapterMapNodes: View {
             }
         case .card(let id):
             if let card = scene.map[id] {
-                MapCardFace(card: card, paper: paper, level: level)
+                MapCardFace(card: card, paper: paper, level: level,
+                            headerLabel: review.cardHeaderLabel(card, level: level))
                     .nodeAction("map.card", node, in: scene, perform: perform)
             }
         }
@@ -266,6 +267,7 @@ private struct MapCardFace: View {
     let card: ChapterMap.Card
     let paper: Color
     let level: ChapterMapPresentation
+    let headerLabel: String
 
     private var tint: Color {
         switch card.original.displayHighlight {
@@ -280,12 +282,11 @@ private struct MapCardFace: View {
 
     var body: some View {
         if level.structureOnly {
-            let heading = card.original.customTitle ?? card.original.acceptedSupplement?.title ?? card.source.title
             VStack(spacing: 6) {
                 let icon = card.source.text == nil ? "pencil.line" : (card.original.acceptedSupplement == nil ? "text.quote" : "sparkles")
                 Image(systemName: icon).font(.system(size: min(level.sectionFont, 40)))
                 if level.showCardTitles {
-                    Text(heading).font(.system(size: level.sectionFont * 0.85, weight: .medium)).lineLimit(1)
+                    Text(card.canvasTitle).font(.system(size: level.sectionFont * 0.85, weight: .medium)).lineLimit(1)
                 }
             }
             .padding(.horizontal, 10)
@@ -293,7 +294,7 @@ private struct MapCardFace: View {
             .background(tint.opacity(0.28))
             .background(paper)
             .clipShape(.rect(cornerRadius: 15))
-            .accessibilityLabel("第 \(card.source.page.index + 1) 页 · \(heading)")
+            .accessibilityLabel(headerLabel)
         } else {
             detail
         }
@@ -310,6 +311,7 @@ private struct MapCardFace: View {
                 Text(supplement == nil ? (handwritten ? "我的手写" : "原书摘录") : "AI 补充 · 已采纳")
                 Spacer(minLength: 2)
                 Text("第 \(card.source.page.index + 1) 页")
+                    .accessibilityLabel(headerLabel)
             }
             .font(.system(size: 14, weight: .medium)).lineLimit(1)
             .padding(.horizontal, 12).frame(height: 32)
