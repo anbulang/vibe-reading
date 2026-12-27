@@ -13,7 +13,6 @@ struct ChapterMapNodes: View {
     @Environment(\.colorScheme) private var scheme
 
     private var style: ChapterMapStyle { .init(guided: guide != nil, scheme: scheme) }
-    private var paper: Color { style.paper }
     private var level: ChapterMapPresentation { .init(scale: viewport.scale) }
     private var visible: CGRect {
         CGRect(origin: viewport.canvasPoint(.zero), size: viewport.canvasDelta(viewport.size))
@@ -41,10 +40,13 @@ struct ChapterMapNodes: View {
             ForEach(layout.branches, id: \.to) { branch in
                 let node = branch.to
                 if let rect = layout.frames[node], rect.intersects(area) {
-                    part(branch, frame: rect, tones: tones)
+                    let face = part(branch, frame: rect, tones: tones)
                         .frame(width: rect.width, height: rect.height)
-                        .clipped()
-                        .projected(rect, through: viewport)
+                    if case .card = node {
+                        face.projected(rect, through: viewport)
+                    } else {
+                        face.clipped().projected(rect, through: viewport)
+                    }
                 }
             }
             if !dragging {
@@ -98,29 +100,17 @@ struct ChapterMapNodes: View {
                 .foregroundStyle(style.title)
             }
         case .card(let id):
-            if let card = scene.map[id] {
-                if let guide {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("第 \(card.source.page.index + 1) 页", systemImage: card.original.attachments.isEmpty
-                              ? (card.original.acceptedSupplement == nil ? "bookmark" : "sparkles") : "pencil.line")
-                            .font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
-                        Text(guide.clue(id)).font(.system(size: level.structureOnly ? 26 : 19, weight: .semibold))
-                            .lineLimit(3)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .background(selected == id ? Color.accentColor.opacity(0.11) : paper, in: .rect(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14)
-                        .stroke(selected == id ? Color.accentColor : .secondary.opacity(0.25),
-                                lineWidth: selected == id ? 4 : 1))
-                    .nodeAction("output.clue", node, in: scene, perform: perform)
-                    .accessibilityLabel(guide.spokenClue(id))
-                    .accessibilityAddTraits(selected == id ? .isSelected : [])
-                } else {
-                    MapCardFace(card: card, paper: paper, level: level,
-                                headerLabel: review.cardHeaderLabel(card, level: level))
-                        .nodeAction("map.card", node, in: scene, perform: perform)
+            if let guide {
+                if let clue = guide.cardClue(id) {
+                    MapClueFace(clue: clue, style: style, level: level, selected: selected == id)
+                        .nodeAction("output.clue", node, in: scene, perform: perform)
+                        .accessibilityLabel(clue.spoken)
+                        .accessibilityAddTraits(selected == id ? .isSelected : [])
                 }
+            } else if let card = scene.map[id] {
+                MapCardFace(content: ChapterMapCardContent(card), style: style, level: level,
+                            headerLabel: review.cardHeaderLabel(card, level: level))
+                    .nodeAction("map.card", node, in: scene, perform: perform)
             }
         }
     }
@@ -227,99 +217,5 @@ private extension View {
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(id)
             .accessibilityAction { action() }
-    }
-}
-
-private struct MapCardFace: View {
-    let card: ChapterMap.Card
-    let paper: Color
-    let level: ChapterMapPresentation
-    let headerLabel: String
-
-    private var tint: Color {
-        switch card.original.displayHighlight {
-        case .yellow: .yellow
-        case .pink: .pink
-        case .green: .green
-        case .blue: .blue
-        case .aurora: .purple
-        case nil: .teal
-        }
-    }
-
-    var body: some View {
-        if level.structureOnly {
-            VStack(spacing: 6) {
-                let icon = card.source.text == nil ? "pencil.line" : (card.original.acceptedSupplement == nil ? "text.quote" : "sparkles")
-                Image(systemName: icon).font(.system(size: min(level.sectionFont, 40)))
-                if level.showCardTitles {
-                    Text(card.canvasTitle).font(.system(size: level.sectionFont * 0.85, weight: .medium)).lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(tint.opacity(0.28))
-            .background(paper)
-            .clipShape(.rect(cornerRadius: 15))
-            .accessibilityLabel(headerLabel)
-        } else {
-            detail
-        }
-    }
-
-    private var detail: some View {
-        let original = card.original
-        let supplement = original.acceptedSupplement
-        let title = original.customTitle ?? supplement?.title
-        let handwritten = card.source.text == nil
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Image(systemName: handwritten ? "pencil.line" : "text.quote")
-                Text(supplement == nil ? (handwritten ? "我的手写" : "原书摘录") : "AI 补充 · 已采纳")
-                Spacer(minLength: 2)
-                Text("第 \(card.source.page.index + 1) 页")
-                    .accessibilityLabel(headerLabel)
-            }
-            .font(.system(size: 14, weight: .medium)).lineLimit(1)
-            .padding(.horizontal, 12).frame(height: 32)
-            .background(tint.opacity(0.22))
-
-            VStack(alignment: .leading, spacing: 5) {
-                if let title {
-                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                }
-                if let quote = card.source.text?.quote, title != quote {
-                    Text(quote)
-                        .font(.system(size: 16))
-                        .lineLimit(title != nil && original.note != nil ? 1 : (title == nil && original.note == nil ? 3 : 2))
-                }
-                if let note = original.note {
-                    Text("备注 · \(note)").font(.system(size: 14)).lineLimit(1)
-                        .foregroundStyle(.secondary).layoutPriority(1)
-                }
-                if handwritten {
-                    Text(original.attachments.first?.recognizedText.map { "手写识别 · \($0)" } ?? "点开查看原迹")
-                        .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(original.note == nil ? 2 : 1)
-                }
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    if card.groupingNeedsReview { Text("待核对").foregroundStyle(.orange) }
-                    if !card.entry.attachmentIDs.isEmpty {
-                        Label("\(card.entry.attachmentIDs.count)", systemImage: "pencil.tip")
-                    }
-                    if !card.entry.messages.isEmpty {
-                        Label("\(card.entry.messages.count) 条", systemImage: "bubble.left")
-                    }
-                    if !card.entry.unansweredIDs.isEmpty { Text("未答") }
-                    Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right")
-                }
-                .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-        }
-        .background(paper)
-        .clipShape(.rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.26)))
     }
 }

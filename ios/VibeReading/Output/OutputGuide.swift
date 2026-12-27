@@ -24,7 +24,26 @@ struct OutputGuide: Sendable {
     let review: ChapterMapReview
     let candidates: [UUID]
     private let version: String
-    private let clues: [UUID: String]
+
+    /// 讲解卡和朗读共用这一份安全输入，不持有原卡或完整材料。
+    struct Clue: Sendable {
+        let source: ChapterMapCardSource
+        let text: String
+        let page: Int
+        let position: String
+
+        var heading: String {
+            switch source {
+            case .accepted: "已采纳"
+            case .handwriting: "已收录"
+            default: source.rawValue
+            }
+        }
+
+        var spoken: String { "\(position) · \(heading) · \(text)" }
+    }
+
+    private let clues: [UUID: Clue]
     var first: UUID? { candidates.first }
 
     init(snapshot: OrganizationSnapshot) {
@@ -35,32 +54,46 @@ struct OutputGuide: Sendable {
         review = ChapterMapReview(projection)
         version = snapshot.review.edition?.version ?? "local"
         var ranked = [[UUID]](repeating: [], count: 4)
-        var labels: [UUID: String] = [:]
+        var labels: [UUID: Clue] = [:]
         for card in projection.cards {
             let value = card.original
-            guard value.acceptedSupplement == nil else {
-                labels[card.id] = "AI 补充"
-                continue
+            let source: ChapterMapCardSource
+            let label: String
+            if value.acceptedSupplement != nil {
+                source = .accepted
+                label = "AI 补充"
+            } else {
+                let question = card.lastCollectedQuestion
+                let hasInk = !value.attachments.isEmpty
+                if hasInk { ranked[0].append(card.id) }
+                else if value.note?.isEmpty == false { ranked[1].append(card.id) }
+                else if question != nil { ranked[2].append(card.id) }
+                else if value.displayHighlight != nil { ranked[3].append(card.id) }
+
+                if let question {
+                    source = .question
+                    label = question
+                } else if let title = value.customTitle.flatMap(ReadingCard.cleanedField) {
+                    source = hasInk ? .handwritingTitle : .excerptTitle
+                    label = title
+                } else {
+                    source = hasInk ? .handwriting : .excerpt
+                    label = hasInk ? "我的手绘" : value.source.title
+                }
             }
-            let question = card.dialogue().last { $0.message.kind == .question }?.text
-            if !value.attachments.isEmpty { ranked[0].append(card.id) }
-            else if value.note?.isEmpty == false { ranked[1].append(card.id) }
-            else if question != nil { ranked[2].append(card.id) }
-            else if value.displayHighlight != nil { ranked[3].append(card.id) }
-            let label = question ?? value.customTitle ?? (value.attachments.isEmpty ? value.source.title : "我的手绘")
             let singleLine = label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let limit = question == nil ? 16 : 44
-            labels[card.id] = String(singleLine.prefix(limit)) + (singleLine.count > limit ? "…" : "")
+            let limit = source == .question ? 44 : 16
+            let text = String(singleLine.prefix(limit)) + (singleLine.count > limit ? "…" : "")
+            labels[card.id] = Clue(source: source, text: text, page: value.source.page.index + 1,
+                                   position: review.position(card))
         }
         clues = labels
         candidates = ranked.flatMap { $0 }
     }
 
-    func clue(_ id: UUID?) -> String { id.flatMap { clues[$0] } ?? map.title }
-    func spokenClue(_ id: UUID) -> String {
-        guard let card = map[id] else { return map.title }
-        return "\(review.position(card)) · \(clue(id))"
-    }
+    func cardClue(_ id: UUID) -> Clue? { clues[id] }
+    func clue(_ id: UUID?) -> String { id.flatMap { clues[$0]?.text } ?? map.title }
+    func spokenClue(_ id: UUID) -> String { clues[id]?.spoken ?? map.title }
 
     func restored(_ id: UUID?) -> UUID? { id.flatMap { candidates.contains($0) ? $0 : nil } }
 
