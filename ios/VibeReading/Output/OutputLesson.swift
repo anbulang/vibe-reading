@@ -211,6 +211,7 @@ struct OutputEditor {
         var current = hint
         current.time = max(0, time)
         take.hints.append(current)
+        take.duration = max(take.duration, current.time)
     }
 
     mutating func type(_ text: String, at time: Int) {
