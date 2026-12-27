@@ -649,6 +649,49 @@ extension ChapterMapStoreTests {
         } catch OrganizationStoreError.outdated {}
     }
 
+    func testRenamingChapterKeepsThemeForUnplacedInkAddedAfterOrganization() async throws {
+        let (shown, _, anchor) = try await markedIntroduction(lines: ["2.1 One\nAlpha.\n2.2 Two\nBeta."])
+        let saved = try XCTUnwrap(shown.edition?.materials)
+        XCTAssertEqual(saved.sections.compactMap(\.source.heading).count, 2)
+        let id = UUID()
+        let copy = ink(10, in: shown.book)
+        cards.insert(.init(id: id, source: .ink(copy.page, copy.region), inkCopies: [copy]))
+        try await saveCards(shown.book)
+        let current = try await shown.sections(cards: cards)
+        let key = try XCTUnwrap(map(shown, current: false)[id]?.section)
+        XCTAssertTrue(current.contains { $0.source == key.source && $0.source.needsReview })
+        XCTAssertFalse(saved.sections.contains { $0.source == key.source })
+        let shift = CGSize(width: 51, height: -12)
+        try await edit(.createTheme(key, title: "本页手写", card: id), shown, current: false)
+        try await edit(.offset(.section(key), shift), shown, current: false)
+        let assigned = try await reload(shown)
+        let theme = try XCTUnwrap(assigned.mapEdits.assignments[id])
+        try await edit(.expanded(.group(theme), false), assigned, current: false)
+        try await edit(.offset(.group(theme), shift), assigned, current: false)
+
+        var draft = ChapterDraft(book: shown.book)
+        try draft.apply(.update(title: "新章名", firstPage: 1), at: 0)
+        let renamed = try await library.saveChapters(draft, for: shown.book)
+        let archive = try await library.organizationArchive(for: renamed.id)
+        let preview = OrganizationReview(book: renamed, archive: archive, pages: shown.pages)
+        let fresh = try await enhance(preview, items: [])
+        let reopened = try await reload(fresh, in: BookLibrary(root: root))
+        for review in [preview, reopened] {
+            let sections = try await review.sections(cards: cards)
+            let graph = ChapterMap(review: review, sections: sections, cards: cards, edits: review.mapEdits,
+                                   supplements: true, current: review.canEdit)
+            let card = try XCTUnwrap(graph[id])
+            XCTAssertEqual(card.section.source.title, "新章名")
+            XCTAssertEqual(card.groupID.kind, theme.kind)
+            XCTAssertEqual(graph.offsets[.section(card.section)], shift)
+            XCTAssertEqual(graph.offsets[.group(card.groupID)], shift)
+            XCTAssertEqual(graph.groups.first { $0.id == card.groupID }?.expanded, false)
+            let page = try await review.destination(.section(card.section.source), cards: cards)
+            XCTAssertEqual(page, .page(copy.page))
+            try await rejectPassage(card.section.source, anchor, in: review)
+        }
+    }
+
     func testResetToUnverifiedChapterDoesNotMovePersonalThemeIntoUnverifiedPages() async throws {
         let (shown, id, anchor) = try await markedIntroduction(lines: ["Alpha and Beta."])
         let key = try XCTUnwrap(map(shown)[id]?.section)

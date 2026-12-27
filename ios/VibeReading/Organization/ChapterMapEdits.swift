@@ -114,12 +114,18 @@ extension ChapterMapEdits {
             let source = section.source
             guard let prior = source.beforeChapterRename(from: old, to: title) else { continue }
             let before = SectionKey(source: prior)
-            if saved.contains(before) { replacements[before] = SectionKey(source: source) }
+            // 整理后才新增的手写或跨节选段，可能只在实时材料中生成整页待核对组。
+            let unplacedPage = source.needsReview && source.depth == 0 && source.pages.count == 1
+                && old.pages.contains(source.pages) && source.startOffset == 0 && source.endOffset == nil
+                && !section.cards.isEmpty && section.cards.allSatisfy(\.needsReview)
+            if saved.contains(before) || unplacedPage { replacements[before] = SectionKey(source: source) }
         }
         guard !replacements.isEmpty else { return }
 
         func group(_ id: GroupID) -> GroupID {
-            GroupID(section: replacements[id.section] ?? id.section, kind: id.kind)
+            // 实时组只承接手动归组和布局。提炼及其决定必须有原索引中的完整范围。
+            if case .ai = id.kind, !saved.contains(id.section) { return id }
+            return GroupID(section: replacements[id.section] ?? id.section, kind: id.kind)
         }
         func move<Key: Hashable, Value>(_ entries: inout [Key: Value], using replace: (Key) -> Key) {
             for (key, value) in entries {
