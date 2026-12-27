@@ -20,9 +20,7 @@ struct OutputHome: Sendable {
     var single: OrganizationRoute? { rows.count == 1 ? rows.first?.route : nil }
 
     var continuation: Row? {
-        let active = rows.filter { $0.updatedAt != nil }
-        let drafts = active.filter(\.isDraft)
-        return (drafts.isEmpty ? active : drafts).max { ($0.updatedAt ?? .distantPast) < ($1.updatedAt ?? .distantPast) }
+        rows.filter(\.isDraft).max { ($0.updatedAt ?? .distantPast) < ($1.updatedAt ?? .distantPast) }
     }
 
     var recent: Row? {

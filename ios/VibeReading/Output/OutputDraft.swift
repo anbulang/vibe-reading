@@ -1,0 +1,122 @@
+import Foundation
+import Observation
+
+/// 保存的是某一代快照。旧请求只交回磁盘版本号，不能把仍在输入的编辑器换回旧版。
+@MainActor @Observable
+final class OutputDraft {
+    enum Status { case empty, pending, saved, failed }
+    private(set) var status: Status
+    private(set) var editor: OutputEditor
+    private(set) var finalizing = false
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var persisted = 0
+    @ObservationIgnored private var debounce: Task<Void, Never>?
+    @ObservationIgnored private var flight: Task<Bool, Never>?
+    private let write: @MainActor (OutputArchive) async throws -> OutputArchive
+
+    init(archive: OutputArchive, write: @escaping @MainActor (OutputArchive) async throws -> OutputArchive) {
+        editor = OutputEditor(archive: archive)
+        status = archive.draft == nil ? .empty : .saved
+        self.write = write
+    }
+
+    var reviewing: OutputTake? { editor.reviewing }
+    var archive: OutputArchive { editor.archive }
+
+    func begin(_ start: OutputEditor.Start) {
+        guard !finalizing, generation == persisted else { return }
+        editor.begin(start)
+        status = .empty
+    }
+
+    func edit(_ change: (inout OutputEditor) -> Void) {
+        guard !finalizing, reviewing == nil else { return }
+        let mattered = editor.hasExpression
+        let count = editor.current.steps.count
+        let hints = editor.current.hints.count
+        let clips = editor.current.clips.count
+        let gaps = editor.current.gaps.count
+        let prior = editor.view
+        change(&editor)
+        guard mattered || editor.hasExpression else { return }
+        guard count != editor.current.steps.count || prior != editor.view || hints != editor.current.hints.count ||
+                clips != editor.current.clips.count || gaps != editor.current.gaps.count else { return }
+        generation += 1
+        status = .pending
+        debounce?.cancel()
+        debounce = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            _ = await self?.flush()
+        }
+    }
+
+    @discardableResult
+    func flush() async -> Bool {
+        debounce?.cancel()
+        debounce = nil
+        while generation != persisted || flight != nil {
+            if let existing = flight {
+                if !(await existing.value) { return false }
+                continue
+            }
+            let revision = generation
+            let snapshot = editor.archive
+            let saving = Task {
+                defer { flight = nil }
+                do {
+                    let saved = try await write(snapshot)
+                    editor.persisted(saved.revision)
+                    persisted = revision
+                    if revision == generation { status = saved.draft == nil ? .empty : .saved }
+                    return true
+                } catch {
+                    status = .failed
+                    return false
+                }
+            }
+            flight = saving
+            if !(await saving.value) { return false }
+        }
+        return true
+    }
+
+    func finish(at time: Int) async -> Bool { await close(at: time) }
+    func discard() async -> Bool { await close(at: nil) }
+
+    private func close(at time: Int?) async -> Bool {
+        guard !finalizing, reviewing == nil else { return false }
+        finalizing = true
+        defer { finalizing = false }
+        guard await flush() else { return false }
+        var proposal = editor
+        if let time {
+            guard proposal.finish(at: time) != nil else { return false }
+        } else { proposal.discard() }
+        do {
+            status = .pending
+            let saved = try await write(proposal.archive)
+            editor = OutputEditor(archive: saved)
+            status = .empty
+            return true
+        } catch {
+            // 失败时保留编辑器原件，重试或继续输入都以旧磁盘版本为准。
+            status = .failed
+            return false
+        }
+    }
+}
+
+extension OutputArchive {
+    func lineage(of take: OutputTake) -> [OutputTake] {
+        var result = [take]
+        var parent = take.parentID
+        var visited: Set<UUID> = [take.id]
+        while let id = parent, visited.insert(id).inserted,
+              let inherited = completed.last(where: { $0.id == id }) {
+            result.append(inherited)
+            parent = inherited.parentID
+        }
+        return result.reversed()
+    }
+}
