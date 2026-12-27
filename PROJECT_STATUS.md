@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-28 03:52（Asia/Shanghai）
+最后更新：2026-12-28 04:14（Asia/Shanghai）
 更新者：Codex
 交接基线：`04ec980`（含 #13 的 #14 工作区。本轮脑图分支为 `codex/chapter-map-ad`）
 
@@ -31,6 +31,8 @@
 **[#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** [PR #22](https://github.com/anbulang/vibe-reading/pull/22) 已合入主线。已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。真机与真实服务待验收。
 
 ## 已完成
+
+- 2026-12-28 04:14　整分支审查和限定复核结束。`b17174e` 修正附手绘的摘录来源、全景过密、折叠箭头、倍率用例和返回讲解时的临时折叠，覆盖拖动后的最终避让。已刷新[六张自制样例](docs/design/2026-12-28/chapter-map-ad/README.md)。
 
 - 2026-12-28 03:52　已完成[工具与读卡](ios/VibeReading/App/ChapterMapCanvas.swift)。讲解时优先放大当前已展开的起点，单独查看材料时仍从可见原卡开始。已通过第四步独立审查。
 
@@ -308,7 +310,7 @@
 
 ## 下一步
 
-**脑图视觉。** 按[计划](docs/superpowers/plans/2026-12-28-chapter-map-ad.md)复核整组改动，重点检查缩小时的信息、来源标识和折叠箭头。
+**脑图视觉。** `codex/chapter-map-ad` 保留在本地，基于 #14 的 `04ec980`。没有待处理的审查阻塞。真机可用且获准后按[验收步骤](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#真机待验)核对实笔、触摸、VoiceOver、异步笔迹、返回讲解及大章操作。
 
 **#14 后续。** 继续以 MVP 为先。真机走查恢复后，用隔离样书验证首笔、连写后立即退出、切模式、录音、只录画面、授权中取消、系统终止共享、后台保存和原声回放。对照[六项边界](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)。后续 #15 按每次完成讲解的身份核对反馈来源，阅读选文和书写优化另排。
 
@@ -458,7 +460,7 @@
 
 ## 验证与限制
 
-**A 与 D。** Mac Debug、Release 定向各通过 130 项，通用 iOS 无签名测试包编译成功。已核对 29 个布局和 12 组线索对照，见[验证记录](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#四项独立审查后的验证)。界面测试未运行，真机和真实服务待验。
+**A 与 D。** `b17174e` 的 Mac Debug、Release 定向测试各通过 135 项。通用 iOS 无签名 Debug 测试构建和 Release 构建成功。已核对 35 组离屏布局、245 个按钮位置和 12 组线索对照，详见[最终验证](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#最终验证)。iOS 用例只编译，未使用模拟器、iPad 或真实服务。
 
 - 2026-12-28 01:37 [#14 本轮验证](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)在 `4aaa988` 对应源码上使用 Mac 临时书库、合成 PDF、笔画和可控回调，定向 40/40 通过。通用 iPad Debug 应用、单元和界面测试包编译成功。产物声明麦克风用途，无相机与照片库权限。未运行界面测试、模拟器、真机或全量回归。真实录音和录屏未验证。
 
