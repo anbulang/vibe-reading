@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-28 01:20（Asia/Shanghai）
+最后更新：2026-12-28 01:37（Asia/Shanghai）
 更新者：Codex
 交接基线：`db05c1f`（本次同步的 #13 主线版本，每次接手时重新核对当前分支）
 
@@ -22,7 +22,7 @@
 
 [#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) 由 iPad 在选段所在章检索，读者授权后将书目信息、选段及相关段落发给 DeepSeek。原 PDF 保留在本机。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)、[使用说明](README.md#在原卡问书)及[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 
-**当前工作 [#14 输出工作区](https://github.com/anbulang/vibe-reading/issues/14)。** 独立分支 `codex/14-output-workspace` 从 #13 基线 `36d8692` 开始，已同步主线 [PR #24](https://github.com/anbulang/vibe-reading/pull/24) 的章名与页内朗读顺序修正。已接入[讲解与回看](README.md#用自己的话讲一章)。[设计](docs/superpowers/specs/2026-12-28-output-workspace-design.md)经机主确认，按[六步计划](docs/superpowers/plans/2026-12-28-output-workspace.md)推进。本轮未推送、未更新 GitHub 勾选。#15 只预留按次关联的身份，未接入评分、转写、反馈或自动改图。
+**当前工作 [#14 输出工作区](https://github.com/anbulang/vibe-reading/issues/14)。** 独立分支 `codex/14-output-workspace` 从 #13 基线 `36d8692` 开始，已同步主线 [PR #24](https://github.com/anbulang/vibe-reading/pull/24) 的章名与页内朗读顺序修正。已接入[讲解与回看](README.md#用自己的话讲一章)。[设计](docs/superpowers/specs/2026-12-28-output-workspace-design.md)经机主确认，已完成[六步开发和定向检查](docs/superpowers/plans/2026-12-28-output-workspace.md)，独立审查后的修正见 `4aaa988`。本轮未推送、未更新 GitHub 勾选。#15 只预留按次关联的身份，未接入评分、转写、反馈或自动改图。
 
 **[#13 二维卡片脑图](https://github.com/anbulang/vibe-reading/issues/13)。** 已完成[八项实施](docs/superpowers/plans/2026-12-26-chapter-mind-map.md)、逐项审查、[整分支复审](docs/research/2026-12-26-chapter-mind-map.md#整分支审查与复验)和[干净构建](docs/research/2026-12-26-chapter-mind-map.md#最终干净构建)。[PR #24](https://github.com/anbulang/vibe-reading/pull/24) 已整合 [PR #23](https://github.com/anbulang/vibe-reading/pull/23) 的导航和书库操作。[合并前复验](docs/research/2026-12-26-chapter-mind-map.md#pr-合并前复验)记录了改名与回跳修正。合并状态以 PR 为准，设备与服务验收继续由 #13 跟踪。
 
@@ -30,6 +30,7 @@
 
 ## 已完成
 
+- 2026-12-28 01:37 处理 #14 独立审查发现的问题。录屏启动中取消要等系统确认停止，流中断后等待可用文件，取消等待不计时。连写未收齐末笔时保留画布。交叉回看复用原编辑器，旧稿清空后能重做，放弃时只清理本次新增且未被引用的媒体。删书确认说明同时删除讲解和录制。补讲只加空白不生成新版本。
 - 2026-12-28 01:17 完成 #14 主体与整章合成演练。入口按章去重、手写与键入切换、主动录音或应用内录屏、草稿恢复、补讲与重讲分开保存。旧目录只延续已有讲解，回放保留参考提示的时间和出处。
 
 - 2026-12-28 00:51　#13 整合书库、目录和跳页操作。只改章名后，导言和无小标题正文保留个人主题、位置、折叠与提炼决定，重新整理前仍能核对原书。整理后新增的同页跨节材料也保留人工布局。原卡的辅助功能标签加入页内顺序。见 [PR #24](https://github.com/anbulang/vibe-reading/pull/24)。
@@ -295,7 +296,7 @@
 
 ## 下一步
 
-**#14 后续。** 继续以 MVP 为先。真机走查恢复后，用隔离样书验证首笔、切模式、录音、只录画面、系统终止共享、后台保存和原声回放。对照[六项边界](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)。后续 #15 按每次完成讲解的身份核对反馈来源，阅读选文和书写优化另排。
+**#14 后续。** 继续以 MVP 为先。真机走查恢复后，用隔离样书验证首笔、连写后立即退出、切模式、录音、只录画面、授权中取消、系统终止共享、后台保存和原声回放。对照[六项边界](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)。后续 #15 按每次完成讲解的身份核对反馈来源，阅读选文和书写优化另排。
 
 **#13 二维卡片脑图。** 按[五项对照](docs/research/2026-12-26-chapter-mind-map.md#按五项要求复核)保留设备与服务缺口。继续不占用 iPad。获准后在独立验证版走查[同词、跨页与个人连线](docs/research/2026-12-26-chapter-mind-map.md#待真机的离线走查)，核对两端精确高亮、改名后提炼回跳、笔迹与待核对手写归组、分屏、缩放拖动、VoiceOver 和大章性能。另验真实服务的推断依据和 OCR，不代勾 GitHub 条目。
 
@@ -443,7 +444,7 @@
 
 ## 验证与限制
 
-- 2026-12-28 01:17 [#14 本轮验证](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)使用 Mac 临时书库、合成 PDF 和笔画，定向 25/25 通过。通用 iPad Debug 测试包编译成功。新增输出界面用例和受影响的材料入口仅编译，未运行。录制使用状态和文件级测试，未实录。
+- 2026-12-28 01:37 [#14 本轮验证](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)在 `4aaa988` 对应源码上使用 Mac 临时书库、合成 PDF、笔画和可控回调，定向 40/40 通过。通用 iPad Debug 应用、单元和界面测试包编译成功。产物声明麦克风用途，无相机与照片库权限。未运行界面测试、模拟器、真机或全量回归。真实录音和录屏未验证。
 
 - 2026-12-28 00:51　#13 从 `a160a9d` 干净导出，Mac Debug、Release 各通过 548 项。通用 iPad 无签名 Debug 测试包（834 单元、91 界面）和 Release 应用构建成功，iOS 测试未执行。[复验记录](docs/research/2026-12-26-chapter-mind-map.md#pr-合并前复验)含样书回跳、辅助功能文本与关键路径重复测试。未占用 iPad，未使用模拟器或真实服务。
 

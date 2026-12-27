@@ -43,7 +43,7 @@
 
 ### Task 2: 存储和首页路由
 
-**Files:** 新建 `Output/OutputStore.swift`、`Output/OutputHome.swift`、`Library/OutputStoreTests.swift`，按需更新 `Organization/OrganizationArchive.swift` 与 `Organization/OrganizationCatalog.swift`。
+**Files:** 新建 `Output/OutputStore.swift`、`Output/OutputHome.swift`、`Library/OutputStoreTests.swift`，按需更新 `Organization/OrganizationArchive.swift` 与 `Organization/OrganizationCatalog.swift`。同时在 `Books/BookLibrary.swift` 核对清空后可续写的原稿身份。
 
 **Interfaces:** `BookLibrary.loadOutput(_:)` 和 `saveOutput(_:)` 输入 `OutputScope` 或 `OutputArchive`，返回核验后的 `OutputArchive`。用 `OutputHome` 按 `OrganizationRoute` 汇总最新草稿、最近整理与各书章节。系统产生文件名，验证来源路径、书目实例和写入版本。
 
@@ -55,7 +55,7 @@
 
 ### Task 3: 录音、录屏和中断
 
-**Files:** 新建 `Output/OutputRecording.swift`、`App/OutputRecorder.swift`、`App/OutputScreenCapture.swift`、`Cloud/OutputRecordingTests.swift`，修改 `VibeReading/Info.plist`。
+**Files:** 新建 `Output/OutputRecording.swift`、`Output/OutputScreenRequest.swift`、`App/OutputRecorder.swift`、`App/OutputScreenCapture.swift`、`Cloud/OutputRecordingTests.swift`，修改 `VibeReading/Info.plist`。
 
 **Interfaces:** `OutputRecording` 区分空闲、准备、录制、暂停与收尾，`OutputRecorder` 以单次 token 保护回调。录制服务产生带类型、起点和实际时长的 `OutputClip`。不能用上一轮的结束回调停止新片段。
 
@@ -91,13 +91,13 @@
 
 ### Task 6: 最短整章演练与交接
 
-**Files:** 新建 `Cloud/OutputJourneyTests.swift`，更新受影响的输出入口用例、`README.md`、`docs/product/mvp-v0.3.md`、本计划和 `PROJECT_STATUS.md`。
+**Files:** 新建 `Cloud/OutputJourneyTests.swift`，更新 `Books/LibraryBatch.swift`、`App/LibraryBatchView.swift` 与 `VibeReadingUITests/LibraryJourneyTests.swift` 的删书范围，核对受影响的输出入口用例、`README.md`、`docs/product/mvp-v0.3.md`、本计划和 `PROJECT_STATUS.md`。
 
 **Interfaces:** 用合成章节调用前五项的实际 API，冷启动重读并与原卡、章末材料作对照。
 
 - [x] **Step 1** 写 `testChapterDraftReopenSupplementAndRetell`，核对表达不污染原卡和整理请求，两次完成与空白重讲不混淆。对发现的真实缺口先补失败断言。
 - [x] **Step 2** 只跑 #14 的 `Output(Lesson|Store|Recording|Guide|Draft|Journey)Tests` 及改动直接涉及的入口。
-- [ ] **Step 3** 确认通用 iPad 编译，验证相关链接和 `git diff --check`。独立审查本次差异，有实质问题按相同定向范围修正。
+- [x] **Step 3** 确认通用 iPad 编译，验证相关链接和 `git diff --check`。独立审查本次差异，有实质问题按相同定向范围修正。
 - [x] **Step 4** 按已执行结果逐项标注。记录待真机与 #15 边界，提交「记录输出工作区的使用与验证边界」。
 
 ## 本轮验证
@@ -113,15 +113,19 @@
 | 续讲与完成 | 存储空间不足、重导、并发输入、失败重试、离开时长剔除 | 后台打断、真实设备抬笔立即返回 |
 | 再讲一点与重讲 | 继承原稿、空白退出、独立历史、损坏原笔迹、按时点恢复、读者原卡及整理输入未变 | 历次记录的点击和播放，#15 后续按讲解 ID 关联反馈 |
 
-Mac 使用自制 PDF、临时书库和合成笔画。`OutputLessonTests` 7 项、`OutputStoreTests` 5 项、录制、引导、保存和整章演练各 3 项，加上原有章节入口 1 项，共 25 项通过，0 失败。复查使用以下命令。将 `scratch` 指向本轮临时目录。
+独立审查后补充了回归用例。旧系统取消待授权的录屏，迟到的成功回调必须先停止再丢弃。采集流和媒体文件分别结束，文件写完或等到超时才处理片段。连写时按未交付的笔数等待，超时保留现场，不能提前完成。用可控回调验证了这些顺序。
+
+拆章后允许清空再写原草稿，交叉回看时复用同章编辑器。补讲只加空白不建版本。确认放弃无需先写入已失败的修改，撤回成功才清理未引用的片段。单书与批量删除均提示历次讲解、录音、录屏也会删除。
+
+Mac 使用自制 PDF、临时书库、合成笔画和测试录制器。讲解模型 10 项、草稿 7 项、存储 6 项、录制 7 项、引导 4 项、整章演练 3 项，另有跨书入口、同页卡片朗读顺序和改章名保留脑图各 1 项，共 40 项通过，0 失败。复查使用以下命令。将 `scratch` 指向本轮临时目录。
 
 ```sh
 swift test --package-path ios --disable-swift-testing --scratch-path "$scratch/mac" --jobs 3 \
-  --filter 'Output(Lesson|Store|Recording|Guide|Draft|Journey)Tests|OrganizationAdoptionTests.testOutputCatalogCountsChaptersAndDoesNotMakeAnotherBookCurrent'
+  --filter 'Output(Lesson|Store|Recording|Guide|Draft|Journey)Tests|OrganizationAdoptionTests.testOutputCatalogCountsChaptersAndDoesNotMakeAnotherBookCurrent|ChapterMapReviewTests.testCanvasCardHeaderDistinguishesSameWordBySourceOrderAtEveryZoom|ChapterMapStoreTests.testRenamingChapterWithoutHeadingsKeepsPersonalThemeAndDecisions'
 xcodegen generate --spec ios/project.yml
 xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$scratch/ipad" -jobs 3 \
   CODE_SIGNING_ALLOWED=NO build-for-testing
 ```
 
-通用 iPad App 和两种测试包编译成功。核对了产物的麦克风用途，没有声明相机或照片库权限。两条新增界面用例与原脑图入口用例只完成编译。存储测试的片段使用临时字节文件，无法据此判断真实音视频质量或可播放性。
+通用 iPad App 和两种测试包编译成功。核对了产物的麦克风用途，没有声明相机或照片库权限。两条新增界面用例和受影响的材料、脑图及删书用例仅编译。存储测试的片段使用临时字节文件，无法据此判断真实音视频质量或可播放性。
