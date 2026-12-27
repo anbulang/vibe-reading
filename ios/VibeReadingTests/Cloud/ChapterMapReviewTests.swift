@@ -485,7 +485,9 @@ extension ChapterMapReviewTests {
             let level = ChapterMapPresentation(scale: scale)
             for (id, ordinal) in [(first, 1), (second, 2)] {
                 let card = try XCTUnwrap(review.map[id])
-                let label = review.cardHeaderLabel(card, level: level)
+                let label = level.structureOnly
+                    ? ChapterMapCardContent(card).overviewLabel(at: review.position(card))
+                    : review.cardHeaderLabel(card, level: level)
                 XCTAssertTrue(label.hasPrefix("第 1 页 · 本页第 \(ordinal) 处"), label)
                 if level.structureOnly { XCTAssertTrue(label.contains("同一个标题")) }
                 XCTAssertFalse(label.contains("未发草稿"))
@@ -648,6 +650,35 @@ extension ChapterMapReviewTests {
             XCTAssertEqual(face.page, 2)
             XCTAssertNil(face.highlight)
             XCTAssertTrue(face.unanswered)
+        }
+    }
+}
+
+extension ChapterMapReviewTests {
+    func testUntitledQuestionOverviewReadsTheDisplayedQuestionAtItsOwnPosition() async throws {
+        let snapshot = try await sample()
+        var cards = snapshot.cards
+        let id = try XCTUnwrap(cards.items.first?.id)
+        cards.update(id) {
+            $0.customTitle = nil
+            $0.conversation = .init()
+            $0.conversation.append(.reader, text: "如何区分两次出现？", quote: "Alpha")
+            $0.conversation.append(.assistant, text: "按位置区分", quote: "Alpha")
+            $0.conversation.draft = "未发送"
+        }
+        let map = try faces(in: snapshot, cards: cards)
+        let card = try XCTUnwrap(map[id])
+        let review = ChapterMapReview(map)
+        let content = ChapterMapCardContent(card)
+        let level = ChapterMapPresentation(scale: 0.4)
+        XCTAssertTrue(level.structureOnly && level.showCardTitles)
+        XCTAssertEqual(content.overviewHeading, "如何区分两次出现？")
+        let spoken = content.overviewLabel(at: review.position(card))
+        XCTAssertTrue(spoken.hasPrefix("第 1 页 · 本页第 1 处"), spoken)
+        XCTAssertTrue(spoken.contains("我的提问"), spoken)
+        XCTAssertTrue(spoken.contains("如何区分两次出现？"), spoken)
+        for hidden in ["Alpha", "按位置区分", "未发送"] {
+            XCTAssertFalse(spoken.contains(hidden), spoken)
         }
     }
 }

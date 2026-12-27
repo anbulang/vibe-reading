@@ -96,7 +96,7 @@ struct MapCardFace: View {
             }
             .font(.system(size: min(30, level.sectionFont * 0.8), weight: .medium))
             .foregroundStyle(style.secondary)
-            if level.showCardTitles, let heading = content.title ?? content.text {
+            if level.showCardTitles, let heading = content.overviewHeading {
                 Text(heading)
                     .font(.system(size: level.sectionFont * 0.88, weight: .bold))
                     .lineLimit(1)
@@ -105,7 +105,8 @@ struct MapCardFace: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityLabel("\(headerLabel) · \(content.source.rawValue)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(headerLabel)
     }
 
     private var detail: some View {

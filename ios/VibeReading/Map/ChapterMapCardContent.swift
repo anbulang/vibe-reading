@@ -32,6 +32,12 @@ struct ChapterMapCardContent {
     let attachmentCount, messageCount: Int
     let unanswered, needsReview: Bool
 
+    var overviewHeading: String? { title ?? text }
+
+    func overviewLabel(at position: String) -> String {
+        [position, source.rawValue, overviewHeading].compactMap { $0 }.joined(separator: " · ")
+    }
+
     init(_ card: ChapterMap.Card) {
         let original = card.original
         let supplement = original.acceptedSupplement

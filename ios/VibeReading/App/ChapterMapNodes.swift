@@ -108,8 +108,10 @@ struct ChapterMapNodes: View {
                         .accessibilityAddTraits(selected == id ? .isSelected : [])
                 }
             } else if let card = scene.map[id] {
-                MapCardFace(content: ChapterMapCardContent(card), style: style, level: level,
-                            headerLabel: review.cardHeaderLabel(card, level: level))
+                let content = ChapterMapCardContent(card)
+                let header = level.structureOnly ? content.overviewLabel(at: review.position(card))
+                    : review.cardHeaderLabel(card, level: level)
+                MapCardFace(content: content, style: style, level: level, headerLabel: header)
                     .nodeAction("map.card", node, in: scene, perform: perform)
             }
         }
