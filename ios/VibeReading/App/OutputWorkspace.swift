@@ -180,7 +180,9 @@ struct OutputWorkspace: View {
 
     private var clues: some View {
         @Bindable var surface = session.surface
-        return OutputGuideView(guide: session.guide, generation: generation, view: $surface.view, materials: {
+        @Bindable var lesson = session
+        return OutputGuideView(guide: session.guide, generation: generation, view: $surface.view,
+                               temporary: $lesson.folds.temporary, materials: {
             narrowMap = false
             materials()
         }, reference: session.reference)

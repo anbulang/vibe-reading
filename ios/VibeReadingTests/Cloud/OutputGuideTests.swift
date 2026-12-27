@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import VibeReading
 
@@ -60,6 +61,80 @@ final class OutputGuideTests: CloudPDFTestCase {
             XCTAssertFalse(guide.spokenClue(id).contains(word))
         }
     }
+
+    func testExcerptWithInkFromAnotherPageKeepsSourcePositionAndPriority() throws {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nThe answer is 42."])
+        var cards = ChapterCards()
+        let first = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        let id = try cards.upsert(text("The answer is 42.", in: book, page: 1), action: .mark(.green))
+        let rect = CGRect(x: 1, y: 1, width: 12, height: 12)
+        cards.update(id) {
+            $0.attachments = [InkAttachment(page: .init(bookID: book.id, index: 0), region: rect,
+                geometry: .init(canvasToPage: .identity, crop: rect, rotation: 0),
+                drawingData: Data([1]), recognizedText: "隐藏识别")]
+        }
+        let unnamed = try makeGuide(book, cards: cards)
+        XCTAssertEqual(unnamed.cardClue(id)?.source, .excerpt)
+        XCTAssertEqual(unnamed.clue(id), "The answer…")
+        XCTAssertEqual(unnamed.candidates, [id, first])
+
+        cards.update(id) { $0.customTitle = "发现盲点" }
+        let guide = try makeGuide(book, cards: cards, relations: [.manual(.support, from: id, to: first)])
+        let clue = try XCTUnwrap(guide.cardClue(id))
+        XCTAssertEqual(guide.candidates, [id, first])
+        XCTAssertEqual(clue.source, .excerptTitle)
+        XCTAssertEqual(clue.page, 2)
+        XCTAssertTrue(clue.spoken.hasPrefix("第 2 页"))
+        XCTAssertTrue(clue.spoken.contains("摘录 · 我的标题 · 发现盲点"))
+        let link = try XCTUnwrap(ChapterMapScene(map: guide.map).layout.relations.first)
+        let spoken = guide.review.relationLabel(link, guide: guide)
+        XCTAssertTrue(spoken.contains(clue.spoken))
+        XCTAssertFalse(spoken.contains("隐藏"))
+        XCTAssertFalse(spoken.contains("42"))
+    }
+
+    #if os(iOS)
+    // 比较同次离屏渲染，免维护字体或系统图标的固定截图。
+    func testDistantCardsKeepSourcesAndSelectionWithoutTextOrAttachmentCounts() throws {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nBeta."])
+        var cards = ChapterCards()
+        let a = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        let b = try cards.upsert(text("Beta", in: book, page: 1), action: .mark(.green))
+        let rect = CGRect(x: 1, y: 1, width: 12, height: 12)
+        cards.update(b) {
+            $0.attachments = [InkAttachment(page: $0.source.page, region: rect,
+                geometry: .init(canvasToPage: .identity, crop: rect, rotation: 0), drawingData: Data([1]))]
+        }
+        let guide = try makeGuide(book, cards: cards)
+        let size = try XCTUnwrap(ChapterMapScene(map: guide.map).layout.frames[.card(a)]).size
+        func pixels(_ face: some View) throws -> Data {
+            let renderer = ImageRenderer(content: face.frame(width: size.width, height: size.height))
+            return try XCTUnwrap(renderer.uiImage?.pngData())
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let split = ChapterMapStyle(guided: true, scheme: scheme)
+            let full = ChapterMapStyle(guided: false, scheme: scheme)
+            for scale: CGFloat in [0.139, 0.279, 0.28] {
+                let level = ChapterMapPresentation(scale: scale)
+                func card(_ id: UUID) throws -> Data {
+                    let face = ChapterMapCardContent(try XCTUnwrap(guide.map[id]))
+                    return try pixels(MapCardFace(content: face, style: full, level: level, headerLabel: ""))
+                }
+                func clue(_ value: OutputGuide.Clue, selected: Bool = false) throws -> Data {
+                    try pixels(MapClueFace(clue: value, style: split, level: level, selected: selected))
+                }
+                let first = try XCTUnwrap(guide.cardClue(a))
+                let second = try XCTUnwrap(guide.cardClue(b))
+                XCTAssertEqual(try card(a) == card(b), scale < 0.28)
+                XCTAssertEqual(try clue(first) == clue(second), scale < 0.28)
+                XCTAssertNotEqual(try clue(first), try clue(first, selected: true))
+                let sources: [ChapterMapCardSource] = [.excerpt, .accepted, .question, .handwriting]
+                let icons = try sources.map { try clue(.init(source: $0, text: "同文", page: 1, position: "")) }
+                XCTAssertEqual(Set(icons).count, 4)
+            }
+        }
+    }
+    #endif
 
     func testShortCluesAndAdoptedAIRevealNeitherRemainderNorAnswer() throws {
         let passage = "Alpha beta gamma delta epsilon zeta secret."
@@ -150,7 +225,7 @@ final class OutputGuideTests: CloudPDFTestCase {
     }
 
     private func makeGuide(_ book: Book, cards: ChapterCards = .init(),
-                           relations: [ChapterMapEdits.RelationEdit] = []) throws -> OutputGuide {
+                           relations: [ChapterMapEdits.RelationEdit] = [], collapsed: Int? = nil) throws -> OutputGuide {
         let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
         let materials = ChapterMaterials.make(outline: outline, cards: cards)
         let origin = try OrganizationArchive.Origin(entryID: UUID(), chapterLoadFailed: false,
@@ -158,6 +233,7 @@ final class OutputGuideTests: CloudPDFTestCase {
             revision: nil, session: UUID())
         var archive = OrganizationArchive(origin: origin, contents: .init(bookID: book.id))
         _ = archive.begin(materials, version: "v1", for: book, automatic: false, send: false)
+        if let collapsed { archive.adjust(.init(expanded: false), section: materials.sections[collapsed], in: materials) }
         if !relations.isEmpty {
             try archive.setMapEdits(.init(relations: relations), for: materials.pages)
         }
@@ -228,6 +304,75 @@ final class OutputGuideTests: CloudPDFTestCase {
         XCTAssertEqual(input.viewport.scale, 1)
         input.begin(at: CGPoint(x: 140, y: 110), in: scene)
         XCTAssertEqual(input.end(in: scene), .select(.node(.card(second))))
+    }
+
+    func testGuideFoldsSurviveMaterialsRoundTripAtTheSameVisibleCardWithoutEditingTheMap() throws {
+        let words = (0..<6).map { "word\($0)" }
+        let book = try makeBook(lines: (0..<8).map { "3.\($0 + 1) Topic \($0 + 1)\n" + words.joined(separator: " ") })
+        var cards = ChapterCards()
+        for page in 0..<8 {
+            for word in words {
+                _ = try cards.upsert(text(word, in: book, page: page), action: .mark(.green))
+            }
+        }
+        let guide = try makeGuide(book, cards: cards)
+        XCTAssertEqual(guide.map.sections.count, 8)
+        let root = ChapterMap.Node.section(guide.map.sections[0].key)
+        let selected = guide.candidates[13]
+        let target = ChapterMap.Node.card(selected)
+        var folds = OutputGuide.Folds(guide, selected: guide.first)
+        folds.temporary[root] = false
+        folds.temporary = guide.revealing(selected, in: folds.temporary)
+        let before = ChapterMapScene(map: guide.map, temporary: folds.temporary)
+        let size = CGSize(width: 280, height: 465)
+        var input = ChapterMapInteraction(bounds: before.layout.bounds, size: size)
+        input.readable(in: before, preferredCardID: selected)
+        let center = input.viewport.outputCenter
+
+        let updated = try makeGuide(book, cards: cards)
+        folds.refresh(updated)
+        let restored = ChapterMapScene(map: updated.map, temporary: folds.temporary)
+        var view = ChapterMapViewport(bounds: restored.layout.bounds, size: size)
+        view.focus(on: center, scale: input.viewport.scale)
+        let rect = try XCTUnwrap(restored.layout.frames[target])
+        XCTAssertEqual(view.screenPoint(.init(x: rect.midX, y: rect.midY)), CGPoint(x: 140, y: 232.5))
+        XCTAssertEqual(restored.hit(view.outputCenter), .select(.node(target)))
+        XCTAssertEqual(restored.expanded[root], false)
+        let material = ChapterMapScene(map: updated.map)
+        XCTAssertEqual(material.expanded[root], true)
+        XCTAssertNotEqual(material.hit(center), .select(.node(target)))
+        let fresh = OutputGuide.Folds(updated, selected: selected)
+        XCTAssertEqual(ChapterMapScene(map: updated.map, temporary: fresh.temporary).expanded[root], true)
+    }
+
+    func testGuideRevealsOnlyOnFirstSelectionOrChangeAndRespectsMaterialEdits() throws {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nBeta."])
+        var cards = ChapterCards()
+        let first = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        let last = try cards.upsert(text("Beta", in: book, page: 1), action: .mark(.green))
+        let guide = try makeGuide(book, cards: cards, collapsed: 0)
+        let section = ChapterMap.Node.section(guide.map.sections[0].key)
+        let group = ChapterMap.Node.group(try XCTUnwrap(guide.map[first]?.groupID))
+        var folds = OutputGuide.Folds(guide, selected: first)
+        XCTAssertNotNil(ChapterMapScene(map: guide.map, temporary: folds.temporary).layout.frames[.card(first)])
+        folds.temporary[section] = false
+        folds.temporary[group] = false
+        folds.refresh(guide)
+        let returned = ChapterMapScene(map: guide.map, temporary: folds.temporary)
+        XCTAssertEqual(returned.expanded[section], false)
+        XCTAssertEqual(returned.expanded[group], false)
+        folds.temporary = guide.revealing(last, in: folds.temporary)
+        XCTAssertNil(ChapterMapScene(map: guide.map, temporary: folds.temporary).layout.frames[.card(first)])
+        folds.temporary = guide.revealing(first, in: folds.temporary)
+        XCTAssertNotNil(ChapterMapScene(map: guide.map, temporary: folds.temporary).layout.frames[.card(first)])
+
+        let changed = try makeGuide(book, cards: cards, collapsed: 1)
+        folds.temporary = guide.revealing(last, in: folds.temporary)
+        folds.refresh(changed)
+        let edited = ChapterMapScene(map: changed.map, temporary: folds.temporary)
+        XCTAssertNil(edited.layout.frames[.card(last)], "完整材料中主动收起的小节优先")
+        XCTAssertTrue(changed.map.sections[0].expanded)
+        XCTAssertFalse(guide.map.sections[0].expanded)
     }
 
     func testMapPositionAfterNarrowWindowAndPaperScale() throws {

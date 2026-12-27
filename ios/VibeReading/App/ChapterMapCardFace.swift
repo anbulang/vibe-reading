@@ -24,6 +24,26 @@ private struct MapCardPaper: View {
     }
 }
 
+/// 远景只画来源和选择状态，文字与附件数留给放大或朗读。
+private struct MapSourceSymbol: View {
+    let source: ChapterMapCardSource
+    let style: ChapterMapStyle
+    var selected = false
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Image(systemName: source.icon)
+                .font(.system(size: 82, weight: .medium))
+                .foregroundStyle(style.guided ? style.pencil : style.secondary)
+            if selected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 64, weight: .semibold))
+                    .foregroundStyle(style.pencil)
+            }
+        }
+    }
+}
+
 /// 线索卡不接收完整卡片、会话或图谱。选择标志与朗读沿用同一来源。
 struct MapClueFace: View {
     let clue: OutputGuide.Clue
@@ -32,8 +52,22 @@ struct MapClueFace: View {
     let selected: Bool
 
     var body: some View {
+        Group {
+            if level.showCardTitles {
+                caption
+            } else {
+                MapSourceSymbol(source: clue.source, style: style, selected: selected)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .clipped()
+        .background(MapCardPaper(style: style, selected: selected))
+        .accessibilityElement(children: .ignore)
+    }
+
+    private var caption: some View {
         let compact = level.structureOnly
-        VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 Image(systemName: clue.source.icon)
                     .font(.system(size: compact ? 25 : 20, weight: .medium))
@@ -61,10 +95,6 @@ struct MapClueFace: View {
         }
         .padding(.horizontal, 17).padding(.vertical, 12)
         .foregroundStyle(style.secondary)
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .clipped()
-        .background(MapCardPaper(style: style, selected: selected))
-        .accessibilityElement(children: .ignore)
     }
 }
 
@@ -76,7 +106,11 @@ struct MapCardFace: View {
 
     var body: some View {
         Group {
-            if level.structureOnly {
+            if !level.showCardTitles {
+                MapSourceSymbol(source: content.source, style: style)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(headerLabel)
+            } else if level.structureOnly {
                 overview
             } else {
                 detail
@@ -96,7 +130,7 @@ struct MapCardFace: View {
             }
             .font(.system(size: min(30, level.sectionFont * 0.8), weight: .medium))
             .foregroundStyle(style.secondary)
-            if level.showCardTitles, let heading = content.overviewHeading {
+            if let heading = content.overviewHeading {
                 Text(heading)
                     .font(.system(size: level.sectionFont * 0.88, weight: .bold))
                     .lineLimit(1)

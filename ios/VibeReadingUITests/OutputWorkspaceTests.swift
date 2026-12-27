@@ -38,7 +38,8 @@ final class OutputWorkspaceTests: XCTestCase {
     }
 
     func testGuidedZoomAndMaterialsReturnToTheSameClueWithoutSavingAnEmptyDraft() {
-        let app = launch("fresh", extra: ["-vr-map"])
+        // 百分号、数字和空格由地区决定，本用例按简体中文地区核对缩放。
+        let app = launch("fresh", extra: ["-vr-map", "-AppleLocale", "zh_CN"])
         let output = app.buttons["reader.output"]
         let ready = NSPredicate(format: "value CONTAINS %@ OR value CONTAINS %@", "已整理", "部分整理")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: output)], timeout: 12), .completed)

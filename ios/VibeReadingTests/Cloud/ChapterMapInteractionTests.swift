@@ -480,6 +480,30 @@ extension ChapterMapInteractionTests {
         }
     }
 
+    func testDisclosureAndCardSymbolsStayVisibleOnBothBackgrounds() throws {
+        let map = try sample().map
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func luminance(_ ink: Color) -> Float {
+                let rgb = ink.resolve(in: environment)
+                return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+            }
+            func contrast(_ symbol: Color, over paper: Color) -> Float {
+                let a = luminance(symbol), b = luminance(paper)
+                return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            }
+            for guided in [false, true] {
+                let style = ChapterMapStyle(guided: guided, scheme: scheme)
+                for tone in style.branches(in: map).values {
+                    XCTAssertGreaterThanOrEqual(contrast(tone.ink, over: style.canvas), 3)
+                }
+                XCTAssertGreaterThanOrEqual(contrast(style.secondary, over: style.paper), 3)
+                XCTAssertGreaterThanOrEqual(contrast(style.pencil, over: style.paper), 3)
+            }
+        }
+    }
+
     func testBothModesKeepDirectionOriginAndReadableInkWhenZoomedOrDark() throws {
         let links = try ChapterMapScene(map: linkedSnapshot().chapterMap(supplements: true)).layout.relations
         XCTAssertEqual(links.count, 3)

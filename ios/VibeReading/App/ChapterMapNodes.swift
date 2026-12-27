@@ -76,7 +76,7 @@ struct ChapterMapNodes: View {
                 let trailing = style.guided && !level.structureOnly
                     && branch.stroke.currentPoint == CGPoint(x: frame.maxX, y: frame.midY)
                 HStack(spacing: 0) {
-                    disclosure(node, ink: style.guided ? tone.line : tone.ink, size: 19)
+                    disclosure(node, ink: tone.ink, size: 19)
                     MapSectionHeading(section: section, scene: scene, style: style, tone: tone,
                                       level: level, trailingLead: trailing)
                         .nodeAction("map.section", node, in: scene, perform: perform)

@@ -439,6 +439,31 @@ extension ChapterMapLayoutTests {
         }
     }
 
+    func testDropReroutesWhenACardBlocksBothHeaderCurveAndOriginalElbow() throws {
+        let sample = try chapter(Array(repeating: 1, count: 8))
+        let map = sample.map()
+        let first = ChapterMap.Node.section(map.sections[0].key)
+        let card = ChapterMap.Node.card(map.cards[1].id)
+        var edits = ChapterMapEdits(offsets: [first: .init(width: -40, height: 240)])
+        let start = sample.map(edits)
+        let initial = ChapterMapLayout(map: start)
+        let frame = try XCTUnwrap(initial.frames[card])
+        let delta = CGSize(width: -90 - frame.midX, height: 225 - frame.midY)
+        let preview = ChapterMapLayout(map: start, dragging: card, by: delta)
+        let obstacle = try XCTUnwrap(preview.frames[card])
+        let original = try XCTUnwrap(initial.branches.first { $0.to == first })
+        let elbow = CGMutablePath()
+        elbow.addLines(between: original.points)
+        for path in [original.stroke, elbow] {
+            let ink = path.copy(strokingWithWidth: 2, lineCap: .round, lineJoin: .round, miterLimit: 1)
+            XCTAssertTrue(ink.intersects(CGPath(rect: obstacle, transform: nil)))
+        }
+        edits.offsets[card] = delta
+        let dropped = ChapterMapLayout(map: sample.map(edits))
+        XCTAssertEqual(dropped.frames[card], obstacle)
+        try checkBranchClearance(dropped)
+    }
+
     func testDraggedHeaderUsesPreviewGeometryAndAvoidsATagAcrossItsNewCurve() throws {
         let sample = try chapter([1, 1])
         let map = sample.map()

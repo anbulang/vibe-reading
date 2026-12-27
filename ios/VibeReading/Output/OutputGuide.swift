@@ -64,21 +64,21 @@ struct OutputGuide: Sendable {
                 label = "AI 补充"
             } else {
                 let question = card.lastCollectedQuestion
-                let hasInk = !value.attachments.isEmpty
-                if hasInk { ranked[0].append(card.id) }
+                if !value.attachments.isEmpty { ranked[0].append(card.id) }
                 else if value.note?.isEmpty == false { ranked[1].append(card.id) }
                 else if question != nil { ranked[2].append(card.id) }
                 else if value.displayHighlight != nil { ranked[3].append(card.id) }
 
+                let handwritten = value.source.text == nil
                 if let question {
                     source = .question
                     label = question
                 } else if let title = value.customTitle.flatMap(ReadingCard.cleanedField) {
-                    source = hasInk ? .handwritingTitle : .excerptTitle
+                    source = handwritten ? .handwritingTitle : .excerptTitle
                     label = title
                 } else {
-                    source = hasInk ? .handwriting : .excerpt
-                    label = hasInk ? "我的手绘" : value.source.title
+                    source = handwritten ? .handwriting : .excerpt
+                    label = handwritten ? "我的手绘" : value.source.title
                 }
             }
             let text = Self.shortClue(label, source: source, quote: value.source.text?.quote)
@@ -156,6 +156,31 @@ struct OutputGuide: Sendable {
     func matches(_ hint: OutputHint) -> Bool {
         if let id = hint.cardID, map[id] == nil { return false }
         return self.hint(hint.cardID).version == hint.version
+    }
+
+    /// 当前讲解的临时折叠与相机一起恢复。新讲解才自动展开起点，不写入材料或草稿。
+    struct Folds {
+        var temporary: [ChapterMap.Node: Bool]
+        private var saved: [ChapterMap.Node: Bool]
+
+        init(_ guide: OutputGuide, selected: UUID?) {
+            temporary = guide.revealing(selected, in: [:])
+            saved = Self.expansion(in: guide.map)
+        }
+
+        mutating func refresh(_ guide: OutputGuide) {
+            let next = Self.expansion(in: guide.map)
+            // 读者在完整材料中改过的分支以新布局为准，其他分支继续沿用本次讲解的选择。
+            temporary = temporary.filter { node, _ in next[node] != nil && next[node] == saved[node] }
+            saved = next
+        }
+
+        private static func expansion(in map: ChapterMap) -> [ChapterMap.Node: Bool] {
+            var values: [ChapterMap.Node: Bool] = [:]
+            for section in map.sections { values[.section(section.key)] = section.expanded }
+            for group in map.groups { values[.group(group.id)] = group.expanded }
+            return values
+        }
     }
 
     func revealing(_ id: UUID?, in expanded: [ChapterMap.Node: Bool]) -> [ChapterMap.Node: Bool] {

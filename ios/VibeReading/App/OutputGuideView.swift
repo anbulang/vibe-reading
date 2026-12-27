@@ -5,10 +5,10 @@ struct OutputGuideView: View {
     let guide: OutputGuide
     let generation: UUID
     @Binding var view: OutputViewState
+    @Binding var temporary: [ChapterMap.Node: Bool]
     let materials: () -> Void
     let reference: (OutputHint) -> Void
     @State private var input = ChapterMapInteraction()
-    @State private var temporary: [ChapterMap.Node: Bool] = [:]
     @State private var scene: ChapterMapScene?
     @State private var hintVisible = false
     @State private var restored = false
@@ -83,11 +83,9 @@ struct OutputGuideView: View {
         }
         .background(Color(uiColor: .systemBackground))
         .task(id: request) { [request] in
-            let expanding = !restored || pendingFocus != nil
-                ? guide.revealing(selected, in: request.expansion) : request.expansion
             let map = guide.map
             let next = await Task.detached(priority: .userInitiated) {
-                ChapterMapScene(map: map, temporary: expanding)
+                ChapterMapScene(map: map, temporary: request.expansion)
             }.value
             guard !Task.isCancelled, request == self.request else { return }
             scene = next

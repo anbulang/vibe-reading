@@ -9,6 +9,7 @@ final class OutputSession {
     let recorder: OutputRecorder
     private(set) var surface: OutputSurface
     private(set) var guide: OutputGuide
+    var folds: OutputGuide.Folds
     private(set) var legacy: Bool
     private(set) var busy = false
     var notice: String?
@@ -29,7 +30,9 @@ final class OutputSession {
         self.draft = draft
         recorder = OutputRecorder(library: library, scope: archive.scope)
         clock = OutputClock(elapsed: draft.editor.elapsed)
-        surface = try Self.surface(draft, guide: guide, fresh: archive.draft == nil)
+        let initial = try Self.surface(draft, guide: guide, fresh: archive.draft == nil)
+        surface = initial
+        folds = .init(guide, selected: initial.view.cardID)
         connect()
         recorder.time = { [weak self] in self?.startTimeline() ?? 0 }
         recorder.receive = { [weak self] clip, start in
@@ -87,6 +90,7 @@ final class OutputSession {
     }
 
     func replaceGuide(_ updated: OutputGuide, legacy: Bool) {
+        folds.refresh(updated)
         guide = updated
         self.legacy = legacy
         if let old = surface.view.cardID, guide.restored(old) == nil {
@@ -113,6 +117,7 @@ final class OutputSession {
     private func resetPaper(fresh: Bool) {
         do {
             surface = try Self.surface(draft, guide: guide, fresh: fresh)
+            folds = .init(guide, selected: surface.view.cardID)
             clock = OutputClock(elapsed: 0)
             connect()
         } catch { notice = "无法恢复原笔迹，已保留之前的讲解。" }
