@@ -74,6 +74,10 @@ struct OrganizationArchive: Sendable, Equatable {
 
         mutating func select(_ local: Edition) {
             guard !latest.matches(local) else { return }
+            let next = local.materials
+            if next.chapterVerified, next.bookID == latest.materials.bookID, next.pages == latest.materials.pages {
+                mapEdits?.followChapterRename(from: latest.materials, to: next.chapter, sections: next.sections)
+            }
             // 回到已成功的版本可直接复用。连续失败的本地版不能挤掉上次成功的整理。
             if let saved = previous, saved.enhanced, saved.matches(local) {
                 previous = latest

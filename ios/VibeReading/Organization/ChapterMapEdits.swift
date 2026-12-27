@@ -96,6 +96,46 @@ extension ChapterMapEdits.RelationEdit {
 }
 
 extension ChapterMapEdits {
+    // 已确认的同一章内，无小标题的范围借章名显示。只替换这一项，仍逐一比对原文范围和可信度。
+    mutating func followChapterRename(from old: ChapterMaterials, to title: String,
+                                      sections: [ChapterMaterials.Section]) {
+        guard old.chapterVerified, old.chapter != title else { return }
+        let saved = Set(old.sections.map { SectionKey(source: $0.source) })
+        var replacements: [SectionKey: SectionKey] = [:]
+        for section in sections {
+            let source = section.source
+            guard source.heading == nil, source.title == title else { continue }
+            let before = SectionKey(source: .init(title: old.chapter, pages: source.pages, startOffset: source.startOffset,
+                                                  endOffset: source.endOffset, heading: nil, depth: source.depth,
+                                                  needsReview: source.needsReview))
+            if saved.contains(before) { replacements[before] = SectionKey(source: source) }
+        }
+        guard !replacements.isEmpty else { return }
+
+        func group(_ id: GroupID) -> GroupID {
+            GroupID(section: replacements[id.section] ?? id.section, kind: id.kind)
+        }
+        func move<Key: Hashable, Value>(_ entries: inout [Key: Value], using replace: (Key) -> Key) {
+            for (key, value) in entries {
+                let target = replace(key)
+                // 旧档可能已在两个章名下分别做过调整。保留两份，以目标章名下的明确决定为准。
+                guard target != key, entries[target] == nil else { continue }
+                entries[target] = value
+                entries[key] = nil
+            }
+        }
+        move(&groups, using: group)
+        move(&summaries, using: group)
+        assignments = assignments.mapValues(group)
+        move(&offsets) { node in
+            switch node {
+            case .section(let key): .section(replacements[key] ?? key)
+            case .group(let id): .group(group(id))
+            case .card: node
+            }
+        }
+    }
+
     static func validOffset(_ value: CGSize) -> Bool {
         // 限制极端坐标，给画布合并节点边界、缩放及取整留出余量。
         abs(value.width) <= 1_000_000 && abs(value.height) <= 1_000_000
