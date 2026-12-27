@@ -95,8 +95,16 @@ extension ChapterMapEdits.RelationEdit {
     }
 }
 
+extension ChapterOutline.Source {
+    // 无小标题的范围借章名显示。只换回旧章名，是否确实存在这个范围仍由调用方核对。
+    func beforeChapterRename(from old: ChapterMaterials, to title: String) -> Self? {
+        guard old.chapterVerified, old.chapter != title, heading == nil, self.title == title else { return nil }
+        return Self(title: old.chapter, pages: pages, startOffset: startOffset, endOffset: endOffset,
+                    heading: nil, depth: depth, needsReview: needsReview)
+    }
+}
+
 extension ChapterMapEdits {
-    // 已确认的同一章内，无小标题的范围借章名显示。只替换这一项，仍逐一比对原文范围和可信度。
     mutating func followChapterRename(from old: ChapterMaterials, to title: String,
                                       sections: [ChapterMaterials.Section]) {
         guard old.chapterVerified, old.chapter != title else { return }
@@ -104,10 +112,8 @@ extension ChapterMapEdits {
         var replacements: [SectionKey: SectionKey] = [:]
         for section in sections {
             let source = section.source
-            guard source.heading == nil, source.title == title else { continue }
-            let before = SectionKey(source: .init(title: old.chapter, pages: source.pages, startOffset: source.startOffset,
-                                                  endOffset: source.endOffset, heading: nil, depth: source.depth,
-                                                  needsReview: source.needsReview))
+            guard let prior = source.beforeChapterRename(from: old, to: title) else { continue }
+            let before = SectionKey(source: prior)
             if saved.contains(before) { replacements[before] = SectionKey(source: source) }
         }
         guard !replacements.isEmpty else { return }

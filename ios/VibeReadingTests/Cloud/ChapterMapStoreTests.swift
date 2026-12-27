@@ -580,7 +580,7 @@ extension ChapterMapStoreTests {
     }
 
     private func checkRename(lines: [String]) async throws {
-        let (shown, id, _) = try await markedIntroduction(lines: lines)
+        let (shown, id, original) = try await markedIntroduction(lines: lines)
         let graph = try map(shown)
         let key = try XCTUnwrap(graph[id]?.section)
         let mark = try XCTUnwrap(graph.summaries.first)
@@ -605,6 +605,15 @@ extension ChapterMapStoreTests {
         XCTAssertEqual(preview[id]?.groupID.kind, theme.kind)
         XCTAssertEqual(preview.summaries.map(\.decision), [.revised("我的理解"), .rejected])
         XCTAssertFalse(preview.summaries.contains(where: \.canDecide))
+        let summary = try XCTUnwrap(ChapterMapReview(preview).summaries.first)
+        let source = summary.id.section.source
+        let anchor = try XCTUnwrap(summary.original.anchors.first)
+        var wrong = anchor
+        wrong.rects[0].origin.x += 20
+        try await rejectPassage(source, wrong, in: review)
+        try await rejectPassage(key.source, anchor, in: review)
+        let destination = try await review.destination(.passage(source, anchor), cards: cards)
+        XCTAssertEqual(destination, .source(.text(original)))
         try await reject(.decide(mark.id, .rejected), assigned)
         _ = try await enhance(review, items: response(review, order: [2, 1]).items)
 
@@ -625,10 +634,23 @@ extension ChapterMapStoreTests {
         XCTAssertEqual(group.cardIDs, [id])
         XCTAssertFalse(group.expanded)
         XCTAssertEqual(restored.offsets[.group(group.id)], shift)
+        var history = reopened
+        history.previous = true
+        try await rejectPassage(source, anchor, in: history)
+        let historical = try await history.destination(.passage(key.source, anchor), cards: cards)
+        XCTAssertEqual(historical, .source(.text(original)))
+    }
+
+    private func rejectPassage(_ source: ChapterOutline.Source, _ anchor: TextAnchor,
+                               in review: OrganizationReview, line: UInt = #line) async throws {
+        do {
+            _ = try await review.destination(.passage(source, anchor), cards: cards)
+            XCTFail("不能沿用范围或原文失配的出处", line: line)
+        } catch OrganizationStoreError.outdated {}
     }
 
     func testResetToUnverifiedChapterDoesNotMovePersonalThemeIntoUnverifiedPages() async throws {
-        let (shown, id, _) = try await markedIntroduction(lines: ["Alpha and Beta."])
+        let (shown, id, anchor) = try await markedIntroduction(lines: ["Alpha and Beta."])
         let key = try XCTUnwrap(map(shown)[id]?.section)
         try await edit(.createTheme(key, title: "我的主题", card: id), shown)
         var draft = ChapterDraft(book: shown.book)
@@ -638,6 +660,7 @@ extension ChapterMapStoreTests {
         let review = OrganizationReview(book: book, archive: archive, pages: shown.pages)
         let local = try materials(review)
         XCTAssertFalse(local.chapterVerified)
+        try await rejectPassage(XCTUnwrap(local.sections.first?.source), anchor, in: review)
         _ = archive.begin(local, version: "未确认", for: book, automatic: false, send: false)
         try await library.saveOrganization(archive, for: book)
         let next = try await reload(review, in: BookLibrary(root: root))
