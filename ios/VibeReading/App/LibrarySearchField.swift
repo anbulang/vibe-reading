@@ -55,7 +55,7 @@ struct LibrarySearchField: View {
     }
 }
 
-struct LibraryTools: View {
+struct LibraryTools<ImportMenu: View>: View {
     let width: CGFloat
     let count: Int
     let searching: Bool
@@ -63,6 +63,9 @@ struct LibraryTools: View {
     @FocusState.Binding var focused: Bool
     @Binding var sort: LibrarySort
     @Binding var layout: LibraryLayout
+    let selecting: Bool
+    let select: () -> Void
+    @ViewBuilder let importMenu: () -> ImportMenu
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expanded = false
 
@@ -71,8 +74,29 @@ struct LibraryTools: View {
                                       expanded: expanded || focused, query: query)
     }
 
+    // 可用宽度按书目栏计算。分屏时将操作独立成行，避免挤掉搜索词和视图切换。
+    private var separateActions: Bool { width < 660 || typeSize > .xLarge }
+
+    private var selectButton: some View {
+        Button(action: select) {
+            Text("选择")
+                .font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("library.select")
+    }
+
     var body: some View {
         VStack(spacing: 4) {
+            if !selecting && separateActions {
+                HStack {
+                    selectButton
+                    Spacer()
+                    importMenu()
+                }
+            }
             if placement == .expanded {
                 HStack(spacing: 12) {
                     LibrarySearchField(query: $query, focused: $focused)
@@ -91,9 +115,10 @@ struct LibraryTools: View {
                 }
             }
             HStack(spacing: width < 440 ? 6 : 12) {
+                if !selecting && !separateActions { selectButton }
                 if placement == .inline {
                     LibrarySearchField(query: $query, focused: $focused)
-                        .frame(width: min(292, width * 0.35))
+                        .frame(width: min(292, width * 0.32))
                 } else if placement == .button {
                     Button { expanded = true } label: {
                         Image(systemName: "magnifyingglass")
@@ -117,6 +142,7 @@ struct LibraryTools: View {
                 LibrarySortMenu(sort: $sort)
                 LibraryLayoutPicker(layout: $layout)
                     .frame(width: 104)
+                if !selecting && !separateActions { importMenu() }
             }
         }
         .padding(.horizontal, width < 440 ? 12 : 20)

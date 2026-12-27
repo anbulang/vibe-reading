@@ -6,7 +6,7 @@ struct ReaderSettingsView: View {
     let didSave: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var narrowForm = false
     @State private var root: String
     @State private var model: String
     @State private var key = ""
@@ -36,6 +36,10 @@ struct ReaderSettingsView: View {
                 deleteSection(credential)
             }
         }
+        // iPad 的 540 点表单也可能标为 compact。用窗口实际宽度决定是否换行，
+        // 让横屏输入模型名称时，下一行密钥仍留在键盘上方。
+        .onGeometryChange(for: Bool.self) { $0.size.width < 420 } action: { narrowForm = $0 }
+        .interactiveDismissDisabled(changed)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
@@ -43,17 +47,8 @@ struct ReaderSettingsView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button { dismiss() } label: {
-                    if changed {
-                        Text("取消")
-                    } else {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.left").fontWeight(.semibold)
-                            Text("返回")
-                        }
-                    }
-                }
-                .accessibilityIdentifier("cloud.done")
+                Button(changed ? "取消" : "完成") { dismiss() }
+                    .accessibilityIdentifier("cloud.done")
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") { save() }
@@ -132,13 +127,21 @@ struct ReaderSettingsView: View {
     }
 
     private func settingRow(_ title: String, icon: String, @ViewBuilder input: () -> some View) -> some View {
-        let stacked = sizeClass == .compact || typeSize.isAccessibilitySize
+        let stacked = narrowForm || typeSize.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                              : AnyLayout(HStackLayout(spacing: 16))
         return layout {
-            Label(title, systemImage: icon)
-                .fixedSize(horizontal: !stacked, vertical: true)
+            // Form 中的 Label 会把标题压成仅图标的窄列，横屏键盘弹出后密钥行被挤到屏外。
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(title)
+            }
+            .fixedSize(horizontal: !stacked, vertical: true)
             input()
+                .textFieldStyle(.plain)
                 .multilineTextAlignment(stacked ? .leading : .trailing)
                 .accessibilityLabel(title)
         }

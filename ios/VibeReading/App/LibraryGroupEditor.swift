@@ -34,6 +34,7 @@ struct LibraryGroupEditor: View {
 
     var body: some View {
         editor(route)
+            .interactiveDismissDisabled(saving || detail != nil || route != .manage)
             .navigationDestination(item: $detail) { editor($0) }
     }
 
@@ -321,7 +322,7 @@ private struct GroupBooksEditor: View {
             }
             if catalog.books.isEmpty {
                 ContentUnavailableView("书库还没有书", systemImage: "books.vertical",
-                                       description: Text("在书库添加 PDF 后，可以在这里选择书籍。"))
+                                       description: Text("在书库导入 PDF 后，可以在这里选择书籍。"))
             } else if matches.isEmpty {
                 ContentUnavailableView {
                     Label("没有匹配的书", systemImage: "magnifyingglass")

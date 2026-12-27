@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // 并排阅读沿用原宽度。窄屏从原文找卡时，卡片靠在点选行的另一端，保留整行菜单空间。
 struct CardPanelLayout {
@@ -62,13 +61,18 @@ struct ReaderScreen: View {
     #endif
 
     private enum Page: Hashable {
-        case reading, chapters, editCard(UUID), settings, output(OrganizationRoute?)
+        case reading, editCard(UUID), output(OrganizationRoute?)
+    }
+
+    private enum Window: Identifiable {
+        case chapters, settings
+        var id: Self { self }
     }
 
     @State private var started = false
     @State private var readerHost = PDFReaderHost()
     @State private var path: [Page] = []
-    @State private var choosingBook = false
+    @State private var window: Window?
 
     var body: some View {
         Group {
@@ -81,6 +85,16 @@ struct ReaderScreen: View {
                 }
             } else {
                 ProgressView("正在恢复阅读…")
+            }
+        }
+        .sheet(item: $window) { window in
+            ManagementWindow {
+                switch window {
+                case .settings:
+                    ReaderSettingsView(settings: session.cloudSettings)
+                case .chapters:
+                    if let book = session.book { ChapterManager(session: session, book: book) }
+                }
             }
         }
         .task {
@@ -108,7 +122,7 @@ struct ReaderScreen: View {
             session.syncPreferences()
         }
         .alert("阅读提示", isPresented: Binding(
-            get: { started && (path.isEmpty || path.last == .reading) && session.message != nil },
+            get: { started && window == nil && (path.isEmpty || path.last == .reading) && session.message != nil },
             set: { if !$0 { session.message = nil } }
         )) {
             Button("知道了", role: .cancel) { session.message = nil }
@@ -127,16 +141,12 @@ struct ReaderScreen: View {
         case .output(let route):
             OrganizationOutput(session: session, route: route, select: { path.append(.output($0)) },
                                showSettings: openSettings, showReader: { path = [.reading] })
-        case .settings:
-            ReaderSettingsView(settings: session.cloudSettings)
         case .reading:
             if let book = session.book {
                 readingPage(book)
                     .navigationBarBackButtonHidden()
                     .toolbar(.hidden, for: .navigationBar)
             }
-        case .chapters:
-            if let book = session.book { ChapterManager(session: session, book: book) }
         case .editCard(let id):
             if let card = session.record.cards[id] {
                 CardEditor(session: session, card: card)
@@ -184,20 +194,6 @@ struct ReaderScreen: View {
         )) {
             CloudConfirmationView(session: session)
         }
-        .fileImporter(isPresented: $choosingBook, allowedContentTypes: [.pdf]) { result in
-            switch result {
-            case .success(let url): Task { await session.load(url) }
-            case .failure(let error):
-                if (error as? CocoaError)?.code != .userCancelled { session.message = "文件暂时无法读取，请再试一次。" }
-            }
-        }
-        .alert("阅读记录无法恢复", isPresented: Binding(
-            get: { session.pendingReadOnlyImport != nil },
-            set: { if !$0 { session.pendingReadOnlyImport = nil } }
-        ), presenting: session.pendingReadOnlyImport) { url in
-            Button("取消", role: .cancel) { }
-            Button("只读打开") { Task { await session.load(url, allowReadOnly: true) } }
-        } message: { _ in Text(LibraryError.damagedRecord.localizedDescription) }
     }
 
     private func prepareToLeaveReader() {
@@ -217,7 +213,7 @@ struct ReaderScreen: View {
             guard session.canNavigate, session.attachmentPreview == nil else { return }
             prepareToLeaveReader()
         }
-        path.append(.settings)
+        window = .settings
     }
 
     private func libraryButton(compact: Bool) -> some View {
@@ -245,20 +241,21 @@ struct ReaderScreen: View {
     private func header(_ book: Book) -> some View {
         ViewThatFits(in: .horizontal) {
             bar(book, compact: false).padding(.horizontal, 16)
-            bar(book, compact: true).padding(.horizontal, 4)
+            bar(book, compact: true)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.horizontal, 4)
         }
         .frame(minHeight: 58)
         .background(Color(uiColor: .systemBackground))
     }
 
     private func bar(_ book: Book, compact: Bool) -> some View {
-        HStack(spacing: compact ? 1 : 12) {
+        HStack(spacing: compact ? 0 : 12) {
             libraryButton(compact: compact)
             Menu {
-                Button("打开其他 PDF", systemImage: "folder") { choosingBook = true }
                 Button("管理章节", systemImage: "list.bullet.rectangle") {
                     prepareToLeaveReader()
-                    path.append(.chapters)
+                    window = .chapters
                 }
                 .accessibilityIdentifier("chapters.manage")
                 .disabled(!session.canManageChapters)
@@ -276,8 +273,6 @@ struct ReaderScreen: View {
                         .disabled(!session.canManageChapters || status == .running)
                     }
                 }
-                Button("设置", systemImage: "gearshape", action: openSettings)
-                    .accessibilityIdentifier("reader.settings")
                 Section(book.title) {
                     ForEach(book.chapters) { chapter in
                         Button {
@@ -300,23 +295,22 @@ struct ReaderScreen: View {
                 }
                 .foregroundStyle(Color(uiColor: .label)).frame(minWidth: 44, minHeight: 44)
             }
-            .disabled(!session.canNavigate)
-            .accessibilityLabel("目录与文件")
+            .disabled(!session.canNavigate || session.attachmentPreview != nil)
+            .accessibilityLabel("目录")
             .accessibilityIdentifier("book.chapters")
-            Spacer(minLength: 4)
+            Spacer(minLength: compact ? 0 : 4)
             if session.canReportSaved {
-                Text(compact ? "✓" : "已保存")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .accessibilityLabel("已保存")
-                    .accessibilityIdentifier("reader.saved")
+                ViewThatFits(in: .horizontal) {
+                    Text(compact ? "✓" : "已保存")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityLabel("已保存")
+                        .accessibilityIdentifier("reader.saved")
+                    // 极窄窗口优先保留页码、输出和手写工具的点击区域。
+                    if compact { Color.clear.frame(width: 0, height: 0) }
+                }
             }
             modePicker(compact: compact)
-            if !compact {
-                Text("\(session.page + 1) / \(book.pageCount)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                    #if DEBUG
-                    .accessibilityIdentifier(DebugFixture.scrollMarker(session))
-                    #endif
-            }
+            PageJumpButton(session: session, book: book, compact: compact)
             if let chapter = session.outputChapter {
                 OrganizationPrompt(chapter: chapter, status: session.organization.status(for: chapter),
                                    compact: compact, current: chapter == session.chapter) {

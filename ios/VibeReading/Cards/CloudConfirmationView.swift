@@ -89,8 +89,10 @@ struct CloudConfirmationView: View {
                     Button("取消") { session.cloudConfirmation = nil }.accessibilityIdentifier("cloud.cancel")
                 }
             }
-            .navigationDestination(isPresented: $configuring) {
-                ReaderSettingsView(settings: session.cloudSettings) { session.refreshCloudConfirmation(prompt) }
+            .sheet(isPresented: $configuring) {
+                ManagementWindow {
+                    ReaderSettingsView(settings: session.cloudSettings) { session.refreshCloudConfirmation(prompt) }
+                }
             }
             .alert("请核对 AI 与模型设置", isPresented: .init(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
                 Button("知道了", role: .cancel) {}

@@ -179,10 +179,20 @@ enum ChapterRetrieval {
         return chosen.compactMap { item in
             guard let page = pdf.page(at: item.page), NSMaxRange(item.range) <= page.numberOfCharacters,
                   let selection = page.selection(for: item.range), selection.string == item.text else { return nil }
-            let lines = selection.selectionsByLine().map { $0.bounds(for: page) }
-            guard let source = TextAnchor.make(page: PageKey(bookID: anchor.page.bookID, index: item.page),
+            let parts = selection.selectionsByLine()
+            let lines = parts.map { $0.bounds(for: page) }
+            guard var source = TextAnchor.make(page: PageKey(bookID: anchor.page.bookID, index: item.page),
                                                ranges: [item.range], rects: lines, quote: item.text, source: item.text),
-                  !source.needsReview, source.matches(page) else { return nil }
+                  source.matches(page) else { return nil }
+            // PDFKit 可能把同一行上标后的句号单列。仅当末段是紧邻的句末标点、
+            // 其余行框无歧义时接纳；原始换行、字符范围和行框全部保留。
+            if source.needsReview {
+                guard lines.count >= 2, let mark = parts.last?.string, isSentenceMark(mark),
+                      item.text.hasSuffix(mark), adjacentMark(lines[lines.count - 2], lines[lines.count - 1]),
+                      TextAnchor.make(page: source.page, ranges: source.ranges, rects: Array(lines.dropLast()),
+                                      quote: item.text, source: item.text)?.needsReview == false else { return nil }
+                source.needsReview = false
+            }
             return source
         }
     }
@@ -269,6 +279,16 @@ enum ChapterRetrieval {
     }
 
     // PDFKit 的换行也可能是排版折行。仅连接相邻、未结句的两行，引用仍使用含换行的原始范围。
+    private static func isSentenceMark(_ text: String) -> Bool {
+        text.count == 1 && "。！？.!?".contains(text)
+    }
+
+    private static func adjacentMark(_ before: CGRect, _ after: CGRect) -> Bool {
+        let height = min(before.height, after.height)
+        return abs(before.midY - after.midY) < 0.3 * height &&
+            (-0.25 * height...height).contains(after.minX - before.maxX)
+    }
+
     private static func split(_ text: String, on page: PDFPage, index: Int, headings: Headings) -> [Passage] {
         var result = [Passage]()
         func append(_ range: Range<String.Index>) {
@@ -297,7 +317,7 @@ enum ChapterRetrieval {
                                       text: value, words: terms(match), repetitionKey: key))
             }
         }
-        func continues(_ previous: Range<String.Index>, into next: Range<String.Index>) -> Bool {
+        func continues(_ previous: Range<String.Index>, into next: Range<String.Index>, mark: Bool = false) -> Bool {
             guard !next.isEmpty, let last = text[previous].lastIndex(where: { !$0.isWhitespace }),
                   !"。！？.!?".contains(text[last]) else { return false }
             // characterBounds(at:) 的字形序号可能跳过换行符，按选区获取行框。
@@ -306,6 +326,10 @@ enum ChapterRetrieval {
                   let before = page.selection(for: a)?.bounds(for: page),
                   let after = page.selection(for: b)?.bounds(for: page) else { return false }
             let advance = before.midY - after.midY
+            if mark {
+                if adjacentMark(before, after) { return true }
+                guard advance >= 0.7 * before.height, abs(after.minX - before.minX) <= before.height else { return false }
+            }
             return advance > 0 && advance <= 2 * max(before.height, after.height)
         }
         var paragraph: Range<String.Index>?
@@ -314,6 +338,13 @@ enum ChapterRetrieval {
             if Task.isCancelled { stop = true; return }
             // 章题、书目信息和独立页码不是可补充的正文，也不能充当未提供的正文。
             let line = text[range].trimmingCharacters(in: headingMargins)
+            if line.isEmpty, let previous = paragraph, let prior = priorLine,
+               isSentenceMark(String(text[range])), continues(prior, into: range, mark: true) {
+                append(previous.lowerBound..<range.upperBound)
+                paragraph = nil
+                priorLine = nil
+                return
+            }
             // 纯数字或分数也可能是折行的正文，只在页首、页末或有明确页码标记时排除。
             let edge = range.lowerBound == text.startIndex || enclosing.upperBound == text.endIndex
             let isPageLabel = resemblesPageLabel(line) &&

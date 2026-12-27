@@ -409,9 +409,9 @@ final class LibraryImportTests: LibraryTestCase {
         let detail = report.detail(for: unavailable)
         XCTAssertTrue(detail.contains("已有书"))
         XCTAssertTrue(detail.contains("副本不可用"))
-        XCTAssertTrue(detail.contains("「添加 PDF」→「打开一本」"))
+        XCTAssertTrue(detail.contains("「导入」→「打开一本」"))
         XCTAssertFalse(detail.contains("欢迎页"))
-        XCTAssertTrue(detail.contains("打开其他 PDF"))
+        XCTAssertFalse(detail.contains("打开其他 PDF"))
         XCTAssertEqual(report.imported.map(\.fileName), ["新书.pdf"])
         XCTAssertFalse(fm.fileExists(atPath: old.url.path))
         do {
@@ -419,8 +419,8 @@ final class LibraryImportTests: LibraryTestCase {
             XCTFail("副本缺失时不能直接从书库打开")
         } catch {
             let message = LibraryError.openingMessage(error)
-            XCTAssertTrue(message.contains("「添加 PDF」→「打开一本」"))
-            XCTAssertTrue(message.contains("打开其他 PDF"))
+            XCTAssertTrue(message.contains("「导入」→「打开一本」"))
+            XCTAssertFalse(message.contains("打开其他 PDF"))
         }
         let repaired = try await library.importPDF(from: source)
         XCTAssertEqual(repaired.id, old.id)
