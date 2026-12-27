@@ -57,6 +57,11 @@ struct OutputGuide: Sendable {
     }
 
     func clue(_ id: UUID?) -> String { id.flatMap { clues[$0] } ?? map.title }
+    func spokenClue(_ id: UUID) -> String {
+        guard let card = map[id] else { return map.title }
+        return "\(review.position(card)) · \(clue(id))"
+    }
+
     func restored(_ id: UUID?) -> UUID? { id.flatMap { candidates.contains($0) ? $0 : nil } }
 
     func next(after id: UUID?) -> UUID? {

@@ -19,7 +19,8 @@ final class OutputSurface: NSObject, PKCanvasViewDelegate, UITextViewDelegate, U
     }
     private(set) var canUndo = false
     private(set) var canRedo = false
-    private(set) var writing = false
+    private var delivery = OutputInkDelivery()
+    var writing: Bool { !delivery.ready }
     private(set) var offset: CGFloat = 0
     @ObservationIgnored var onView: (OutputViewState) -> Void = { _ in }
     @ObservationIgnored var onDraw: (PKDrawing) -> Void = { _ in }
@@ -27,8 +28,6 @@ final class OutputSurface: NSObject, PKCanvasViewDelegate, UITextViewDelegate, U
     @ObservationIgnored private var size = CGSize.zero
     @ObservationIgnored private var applying = false
     @ObservationIgnored private var last: PKDrawing
-    @ObservationIgnored private var awaitingStroke = false
-    @ObservationIgnored private var countBeforeStroke = 0
 
     init(view: OutputViewState, drawing: PKDrawing, typed: String) {
         self.view = view
@@ -43,6 +42,7 @@ final class OutputSurface: NSObject, PKCanvasViewDelegate, UITextViewDelegate, U
         canvas.drawing = drawing
         canvas.undoManager?.removeAllActions()
         canvas.delegate = self
+        canvas.drawingGestureRecognizer.addTarget(self, action: #selector(trackCancellation))
         canvas.accessibilityIdentifier = "output.paper"
         canvas.addInteraction(UIPencilInteraction(delegate: self))
         text.backgroundColor = .clear
@@ -112,22 +112,27 @@ final class OutputSurface: NSObject, PKCanvasViewDelegate, UITextViewDelegate, U
     }
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-        writing = true
-        countBeforeStroke = last.strokes.count
-        awaitingStroke = !view.erasing
+        delivery.begin(eraser: canvasView.tool is PKEraserTool)
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-        writing = false
         capture()
+        delivery.end()
+    }
+
+    @objc private func trackCancellation() {
+        let state = canvas.drawingGestureRecognizer.state
+        guard state == .cancelled || (state == .failed && delivery.writing) else { return }
+        capture()
+        delivery.cancel()
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { capture() }
 
     private func capture() {
         let drawing = canvas.drawing
-        if drawing.strokes.count > countBeforeStroke { awaitingStroke = false }
         if last != drawing {
+            delivery.capture(added: drawing.strokes.count - last.strokes.count)
             last = drawing
             onDraw(drawing)
             extend(to: offset)
@@ -149,14 +154,16 @@ final class OutputSurface: NSObject, PKCanvasViewDelegate, UITextViewDelegate, U
     func textViewDidChange(_ textView: UITextView) { onType(textView.text) }
 
     /// 等待抬笔后的 PencilKit 异步交付，再取一次真实画布，不能只依赖上一次 delegate 通知。
-    func settle() async {
+    func settle() async -> Bool {
         text.resignFirstResponder()
-        for _ in 0..<20 where awaitingStroke || writing {
+        capture()
+        for _ in 0..<20 {
+            if delivery.ready { break }
             try? await Task.sleep(for: .milliseconds(16))
             capture()
         }
-        capture()
         onType(text.text)
+        return delivery.ready
     }
 }
 

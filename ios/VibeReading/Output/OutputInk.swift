@@ -1,5 +1,33 @@
 import PencilKit
 
+struct OutputInkDelivery {
+    private(set) var writing = false
+    private var earlierMissing = 0
+    private var currentMissing = false
+    var ready: Bool { !writing && earlierMissing == 0 && !currentMissing }
+
+    mutating func begin(eraser: Bool) {
+        if currentMissing { earlierMissing += 1 }
+        currentMissing = !eraser
+        writing = true
+    }
+
+    // PencilKit 可以一次交回多笔，也可以在下一次落笔后才交回上一笔。
+    mutating func capture(added: Int) {
+        guard added > 0 else { return }
+        if added > earlierMissing { currentMissing = false }
+        earlierMissing = max(0, earlierMissing - added)
+    }
+
+    mutating func end() { writing = false }
+
+    mutating func cancel() {
+        writing = false
+        currentMissing = false
+    }
+}
+
+
 struct OutputInkIndex {
     private struct Stamp: Hashable {
         let seed: UInt32

@@ -47,7 +47,7 @@ private struct OutputFile: Codable {
                 else { throw OutputStoreError.damaged }
                 time = step.time
             }
-            guard board == take.board, !take.clips.isEmpty || (!board.isEmpty && board != initial)
+            guard board == take.board, !take.clips.isEmpty || board.expressesChange(from: initial)
             else { throw OutputStoreError.damaged }
             boards[take.id] = board
         }
@@ -125,7 +125,12 @@ extension BookLibrary {
             if let old = disk.draft {
                 guard old.id == changing.id, old.parentID == changing.parentID,
                       changing.clips.starts(with: old.clips) else { throw OutputStoreError.outdated }
-            } else if try outputChapter(scope, in: source) == nil { throw OutputStoreError.outdated }
+            } else if try outputChapter(scope, in: source) == nil {
+                guard let previous = emptiedOutputDrafts[scope], previous.revision == disk.revision,
+                      previous.id == changing.id, previous.parent == changing.parentID else {
+                    throw OutputStoreError.outdated
+                }
+            }
         }
         var archive = proposed
         archive.removeUnusedInk()
@@ -133,7 +138,8 @@ extension BookLibrary {
             guard archive.ink[id] == bytes else { throw OutputStoreError.outdated }
         }
         if archive == disk { return disk }
-        archive.revision = UUID()
+        let revision = UUID()
+        archive.revision = revision
         let file = OutputFile(format: 1, archive: archive)
         _ = try file.checked(for: scope)
         let oldClips = Set(disk.takes.flatMap(\.clips).map(\.id))
@@ -146,13 +152,30 @@ extension BookLibrary {
         let data = try encoder.encode(file)
         try Task.checkCancellation()
         try writeOutput(data, folder.appending(path: "lesson.plist"))
-        // 只有放弃草稿且新清单落盘成功后，才回收本次新增的片段。
-        if changing == nil {
-            for clip in disk.draft?.clips ?? [] {
-                let url = folder.appending(path: clip.fileName)
-                if (try? AtomicFiles.checkType(url, .typeRegular)) == true { try? FileManager.default.removeItem(at: url) }
-            }
+        if changing == nil, let old = disk.draft {
+            emptiedOutputDrafts[scope] = (revision, old.id, old.parentID)
+        } else {
+            emptiedOutputDrafts[scope] = nil
+        }
+        if changing == nil, let old = disk.draft {
+            removeClips(old.clips, from: folder, keeping: archive)
         }
         return archive
+    }
+
+    // 明确放弃时，新片段可能早于草稿自动保存。清单写入成功、版本和归属仍一致才回收。
+    func releaseDiscardedOutput(_ take: OutputTake, after saved: OutputArchive) {
+        guard let disk = try? loadOutput(saved.scope), disk.revision == saved.revision, disk.draft == nil,
+              let folder = try? outputDirectory(saved.scope, create: false) else { return }
+        if emptiedOutputDrafts[saved.scope]?.id == take.id { emptiedOutputDrafts[saved.scope] = nil }
+        removeClips(take.clips, from: folder, keeping: disk)
+    }
+
+    private func removeClips(_ clips: [OutputClip], from folder: URL, keeping archive: OutputArchive) {
+        let used = Set(archive.takes.flatMap(\.clips).map(\.id))
+        for clip in clips where !used.contains(clip.id) {
+            let url = folder.appending(path: clip.fileName)
+            if (try? AtomicFiles.checkType(url, .typeRegular)) == true { try? FileManager.default.removeItem(at: url) }
+        }
     }
 }

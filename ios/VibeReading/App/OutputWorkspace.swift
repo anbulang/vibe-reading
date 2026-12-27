@@ -29,6 +29,9 @@ struct OutputWorkspace: View {
                         .frame(minHeight: 44).disabled(!recorder.state.idle).accessibilityIdentifier("output.retry")
                 }.font(.subheadline).padding(.horizontal)
             }
+            if let message = session.inkNotice {
+                Text(message).font(.subheadline).padding(.horizontal).accessibilityIdentifier("output.pendingInk")
+            }
             if let note = session.notice ?? recorder.notice {
                 HStack {
                     Text(note).font(.subheadline)
@@ -93,7 +96,7 @@ struct OutputWorkspace: View {
             }
             Spacer(minLength: 0)
             if !reviewing {
-                if draft.status == .saved || draft.status == .pending {
+                if !session.surface.writing && (draft.status == .saved || draft.status == .pending) {
                     Text(draft.status == .saved ? "已保存" : "保存中…").font(.caption)
                         .foregroundStyle(.secondary).accessibilityIdentifier("output.save")
                 }
@@ -135,7 +138,8 @@ struct OutputWorkspace: View {
         if reviewing && !session.legacy {
             Button("从头讲一遍", systemImage: "arrow.counterclockwise") { session.begin(.retell) }
                 .accessibilityIdentifier("output.retell")
-        } else if !reviewing && (draft.editor.hasExpression || !recorder.state.idle) {
+        } else if !reviewing && (draft.editor.hasExpression || !recorder.state.idle ||
+                                 draft.status == .failed || session.inkNotice != nil) {
             Button("放弃本次草稿", systemImage: "trash", role: .destructive) { discard = true }
                 .accessibilityIdentifier("output.discard")
         }
@@ -213,7 +217,9 @@ struct OutputRecordingControls: View {
     var body: some View {
         let state = recorder.state
         HStack(spacing: 10) {
-            if state.pending != nil {
+            if recorder.cancelling {
+                ProgressView("正在取消录屏…").controlSize(.small)
+            } else if state.pending != nil {
                 ProgressView().controlSize(.small)
                 Text("等待系统确认…")
                 Spacer()

@@ -69,7 +69,7 @@ struct ChapterMapNodes: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(link.origin.tone.opacity(0.65)))
                         .mapAction("map.relation") { perform(.select(.relation(link.id))) }
                         .accessibilityLabel(guide.map {
-                            "\($0.clue(link.from))，\(link.kind.reading)，\($0.clue(link.to))"
+                            "\($0.spokenClue(link.from))，\(link.kind.reading)，\($0.spokenClue(link.to))"
                         } ?? review.relationLabel(link))
                         .projected(link.label, through: viewport)
                     }
@@ -167,6 +167,7 @@ struct ChapterMapNodes: View {
                         .stroke(selected == id ? Color.accentColor : .secondary.opacity(0.25),
                                 lineWidth: selected == id ? 4 : 1))
                     .nodeAction("output.clue", node, in: scene, perform: perform)
+                    .accessibilityLabel(guide.spokenClue(id))
                     .accessibilityAddTraits(selected == id ? .isSelected : [])
                 } else {
                     MapCardFace(card: card, paper: paper, level: level,

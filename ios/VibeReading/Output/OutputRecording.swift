@@ -84,9 +84,9 @@ struct OutputRecording: Equatable, Sendable {
         return true
     }
 
-    mutating func stop(pause: Bool, at time: Int) -> Segment? {
+    mutating func stop(pause: Bool, at time: @autoclosure () -> Int) -> Segment? {
         guard case .running(let item) = phase else { return nil }
-        phase = .closing(item, until: time, pause: pause)
+        phase = .closing(item, until: time(), pause: pause)
         return item
     }
 

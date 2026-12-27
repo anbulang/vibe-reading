@@ -2,6 +2,106 @@ import XCTest
 @testable import VibeReading
 
 final class OutputDraftTests: OutputFixture {
+    func testDiscardOfUnsavedClipRemovesOnlyThisTakeAfterSuccess() async throws {
+        let library = BookLibrary(root: root)
+        let (_, scope) = try await prepare(library)
+        var editor = OutputEditor(archive: .init(scope: scope))
+        let old = OutputClip(kind: .audio, start: 0, duration: 190)
+        let original = try await library.outputMediaURL(for: scope, clip: old, creating: true)
+        try Data([1]).write(to: original)
+        editor.append(old)
+        _ = editor.finish(at: 190)
+        let saved = try await library.saveOutput(editor.archive)
+        let draft = OutputDraft(archive: saved, library: library)
+        XCTAssertTrue(draft.begin(.supplement))
+        let addition = OutputClip(kind: .screen, start: 0, duration: 110)
+        let extra = try await library.outputMediaURL(for: scope, clip: addition, creating: true)
+        try Data([2]).write(to: extra)
+        draft.edit { $0.append(addition) }
+        let discarded = await draft.discard()
+        XCTAssertTrue(discarded)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extra.path))
+        let restored = try await library.loadOutput(scope)
+        XCTAssertEqual(restored, saved)
+    }
+
+    func testDiscardWaitsForInFlightWriteAndDoesNotResaveNextEdit() async throws {
+        let library = BookLibrary(root: root)
+        let (_, scope) = try await prepare(library)
+        var held: CheckedContinuation<Void, Never>?
+        var written: [String] = []
+        let draft = OutputDraft(archive: .init(scope: scope)) { value in
+            written.append(value.draft?.board.text ?? "已清空")
+            if written.count == 1 { await withCheckedContinuation { held = $0 } }
+            return try await library.saveOutput(value)
+        }
+        draft.edit { $0.type("已提交", at: 0) }
+        let save = Task { await draft.flush() }
+        while held == nil { await Task.yield() }
+        draft.edit { $0.type("即将撤回", at: 1) }
+        let discard = Task { await draft.discard() }
+        while !draft.finalizing { await Task.yield() }
+        held?.resume()
+        _ = await save.value
+        let success = await discard.value
+        XCTAssertTrue(success)
+        let restored = try await library.loadOutput(scope)
+        XCTAssertNil(restored.draft)
+        XCTAssertEqual(written, ["已提交", "已清空"])
+    }
+
+    func testClearedLegacyDraftCanContinueOnlyInSameTake() async throws {
+        let library = BookLibrary(root: root)
+        let (book, scope) = try await prepare(library)
+        var editor = OutputEditor(archive: .init(scope: scope))
+        editor.type("拆章之前", at: 0)
+        let initial = try await library.saveOutput(editor.archive)
+        var chapters = ChapterDraft(book: book)
+        try chapters.apply(.split(title: "下半段", firstPage: 3), at: 0)
+        _ = try await library.saveChapters(chapters, for: book)
+        let draft = OutputDraft(archive: initial) { try await library.saveOutput($0) }
+        draft.edit { $0.type("", at: 10) }
+        let cleared = await draft.flush()
+        XCTAssertTrue(cleared)
+        let blank = try await library.loadOutput(scope)
+        XCTAssertNil(blank.draft)
+        var unrelated = OutputEditor(archive: blank)
+        unrelated.type("另一个旧章新稿", at: 0)
+        try await expectStale(unrelated.archive, library)
+        draft.edit { $0.type("继续原稿", at: 50) }
+        let saved = await draft.flush()
+        XCTAssertTrue(saved)
+        let restored = try await library.loadOutput(scope)
+        XCTAssertEqual(restored.draft?.id, initial.draft?.id)
+        XCTAssertEqual(restored.draft?.board.text, "继续原稿")
+        let finished = await draft.finish(at: 52)
+        XCTAssertTrue(finished)
+        XCTAssertEqual(draft.reviewing?.id, initial.draft?.id)
+    }
+
+    func testDiscardSkipsUnsavablePendingChange() async throws {
+        let library = BookLibrary(root: root)
+        let (_, scope) = try await prepare(library)
+        let draft = OutputDraft(archive: .init(scope: scope)) { value in
+            if value.draft?.board.text == "尚未能落盘" { throw CocoaError(.fileWriteOutOfSpace) }
+            return try await library.saveOutput(value)
+        }
+        draft.edit { $0.type("先保存", at: 0) }
+        _ = await draft.flush()
+        draft.edit { $0.type("尚未能落盘", at: 15) }
+        let failed = await draft.flush()
+        XCTAssertFalse(failed)
+        let discarded = await draft.discard()
+        XCTAssertTrue(discarded)
+        let again = await draft.flush()
+        XCTAssertTrue(again)
+        XCTAssertEqual(draft.status, .empty)
+        let disk = try await library.loadOutput(scope)
+        XCTAssertNil(disk.draft)
+        XCTAssertTrue(disk.completed.isEmpty)
+    }
+
     func testSecondEditDuringSaveIsNotMarkedSavedByFirstWrite() async throws {
         let library = BookLibrary(root: root)
         let (_, scope) = try await prepare(library)

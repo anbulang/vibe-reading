@@ -10,6 +10,10 @@ final class OutputDraft {
     private(set) var finalizing = false
     private enum Retry { case finish(Int), discard }
     private var failedAction: Retry?
+    var retryingDiscard: Bool {
+        if case .discard = failedAction { return true }
+        return false
+    }
     var retryTitle: String {
         switch failedAction {
         case .finish: "重试完成"
@@ -22,6 +26,14 @@ final class OutputDraft {
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var flight: Task<Bool, Never>?
     private let write: @MainActor (OutputArchive) async throws -> OutputArchive
+
+    @ObservationIgnored private var cleanup: (@MainActor (OutputTake, OutputArchive) async -> Void)?
+
+    convenience init(archive: OutputArchive, library: BookLibrary) {
+        self.init(archive: archive) { try await library.saveOutput($0) }
+        cleanup = { take, saved in await library.releaseDiscardedOutput(take, after: saved) }
+    }
+
 
     init(archive: OutputArchive, write: @escaping @MainActor (OutputArchive) async throws -> OutputArchive) {
         editor = OutputEditor(archive: archive)
@@ -70,6 +82,7 @@ final class OutputDraft {
         debounce?.cancel()
         debounce = nil
         while generation != persisted || flight != nil {
+            if finalizing && retryingDiscard { return false }
             if let existing = flight {
                 if !(await existing.value) { return false }
                 continue
@@ -111,7 +124,14 @@ final class OutputDraft {
         finalizing = true
         defer { finalizing = false }
         failedAction = time.map(Retry.finish) ?? .discard
-        guard await flush() else { return false }
+        if time != nil {
+            guard await flush() else { return false }
+        } else {
+            // 等已在写的版本交回修订号。用户明确放弃的改动无须先保存成功。
+            debounce?.cancel()
+            debounce = nil
+            _ = await flight?.value
+        }
         var proposal = editor
         if let time {
             guard proposal.finish(at: time) != nil else { return false }
@@ -119,7 +139,9 @@ final class OutputDraft {
         do {
             status = .pending
             let saved = try await write(proposal.archive)
+            if time == nil { await cleanup?(editor.current, saved) }
             editor = OutputEditor(archive: saved)
+            persisted = generation
             failedAction = nil
             status = .empty
             return true

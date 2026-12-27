@@ -39,7 +39,13 @@ struct OutputViewState: Codable, Equatable, Sendable {
 struct OutputBoard: Codable, Equatable, Sendable {
     var ink: [UUID] = []
     var text = ""
-    var isEmpty: Bool { ink.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isEmpty: Bool { ink.isEmpty && trimmed.isEmpty }
+
+    // 仅在判断有无新增表达时忽略首尾留白，保存和回放仍保留原始排版。
+    func expressesChange(from initial: Self) -> Bool {
+        !isEmpty && (ink != initial.ink || trimmed != initial.trimmed)
+    }
 }
 
 /// 只记录明确查看资料的位置与版本，不把参考答案写进讲解。
@@ -178,9 +184,7 @@ struct OutputEditor {
     var current: OutputTake { take }
     var elapsed: Int { take.duration }
     var hasExpression: Bool {
-        if !take.clips.isEmpty { return true }
-        if take.board.isEmpty { return false }
-        return take.board != origin
+        !take.clips.isEmpty || take.board.expressesChange(from: origin)
     }
     var archive: OutputArchive {
         var result = document

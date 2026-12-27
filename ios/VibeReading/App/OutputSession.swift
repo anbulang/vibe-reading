@@ -13,6 +13,10 @@ final class OutputSession {
     private(set) var busy = false
     var notice: String?
     private var clock: OutputClock
+    private var awaitingLastStroke = false
+    var inkNotice: String? {
+        awaitingLastStroke && surface.writing ? "正在接收最后的笔迹，请稍后重试。" : nil
+    }
     private var suspended = false
     private var returning = false
 
@@ -21,7 +25,7 @@ final class OutputSession {
         self.scope = archive.scope
         self.guide = guide
         self.legacy = legacy
-        let draft = OutputDraft(archive: archive) { try await library.saveOutput($0) }
+        let draft = OutputDraft(archive: archive, library: library)
         self.draft = draft
         recorder = OutputRecorder(library: library, scope: archive.scope)
         clock = OutputClock(elapsed: draft.editor.elapsed)
@@ -119,6 +123,10 @@ final class OutputSession {
         busy = true
         defer { busy = false }
         let id = draft.editor.current.id
+        if !draft.retryingDiscard {
+            awaitingLastStroke = !(await surface.settle())
+            guard !awaitingLastStroke else { return }
+        }
         guard await draft.retry(), id != draft.editor.current.id, draft.reviewing == nil else { return }
         resetPaper(fresh: true)
     }
@@ -131,8 +139,16 @@ final class OutputSession {
         busy = true
         defer { busy = false }
         let closing = Task { await recorder.stop(interrupted: action == .background) }
-        if draft.reviewing == nil { await surface.settle() }
+        if draft.reviewing == nil, action != .discard {
+            _ = await surface.settle()
+        }
         await closing.value
+        awaitingLastStroke = draft.reviewing == nil && surface.writing && action != .discard
+        if awaitingLastStroke {
+            // 超时只保存已经收到的部分，不销毁画布或把讲解定稿。
+            await draft.flush()
+            return false
+        }
         switch action {
         case .leave, .background: return await draft.flush()
         case .finish:

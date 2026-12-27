@@ -33,6 +33,27 @@ class OutputFixture: LibraryTestCase {
 }
 
 final class OutputStoreTests: OutputFixture {
+    func testDeletionWarnsAndRemovesLocalLecturesAndMediaOnly() async throws {
+        for kind in ["讲解草稿", "历次讲解", "录音", "录屏", "原始 PDF 不受影响", "无法撤销"] {
+            XCTAssertTrue(LibraryDeletionReview.warning.contains(kind), kind)
+        }
+        let library = BookLibrary(root: root)
+        let (_, scope) = try await prepare(library)
+        let source = folder.appending(path: "自制讲解.pdf")
+        let original = try Data(contentsOf: source)
+        var editor = OutputEditor(archive: .init(scope: scope))
+        let clip = OutputClip(kind: .screen, start: 0, duration: 42)
+        let media = try await library.outputMediaURL(for: scope, clip: clip, creating: true)
+        try Data([42]).write(to: media)
+        editor.append(clip)
+        _ = editor.finish(at: 100)
+        _ = try await library.saveOutput(editor.archive)
+        let shelf = try await library.shelf()
+        _ = try await library.delete(try XCTUnwrap(shelf.first))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: media.deletingLastPathComponent().path))
+        XCTAssertEqual(try Data(contentsOf: source), original)
+    }
+
     func testColdOpenAndReimportRejectStaleSave() async throws {
         let library = BookLibrary(root: root)
         let (book, scope) = try await prepare(library)

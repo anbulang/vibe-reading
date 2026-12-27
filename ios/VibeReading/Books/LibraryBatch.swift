@@ -55,6 +55,8 @@ struct LibrarySelection: Sendable {
 
 /// 确认页与实际提交共用同一份完整书目，不在按下删除时重新解析当前结果。
 struct LibraryDeletionReview: Identifiable, Sendable {
+    static let warning = "将删除所选书籍的本机 PDF 副本、分组归属、阅读进度、手动分章、章节整理、卡片、对话、草稿和手写。讲解草稿、历次讲解、录音和录屏也会一并删除。原始 PDF 不受影响。此操作无法撤销。"
+
     let id = UUID()
     let books: [ShelfBook]
     let codes: [String: String]

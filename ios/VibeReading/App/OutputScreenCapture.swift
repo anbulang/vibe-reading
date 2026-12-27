@@ -17,13 +17,6 @@ enum OutputCaptureError: LocalizedError {
 }
 
 @MainActor
-protocol OutputScreenCapture: AnyObject {
-    func start(microphone: Bool) async throws -> Bool
-    func cancel()
-    func stop() async -> Bool
-}
-
-@MainActor
 func outputScreenCapture(file: URL, interrupted: @escaping @MainActor () -> Void) -> any OutputScreenCapture {
     #if compiler(>=6.4) && canImport(ScreenCaptureKit)
     if #available(iOS 27, *) { return AppScreenCapture(file: file, interrupted: interrupted) }
@@ -37,7 +30,7 @@ private final class ReplayScreenCapture: NSObject, OutputScreenCapture, RPScreen
     private let recorder = RPScreenRecorder.shared()
     private let file: URL
     private let interrupted: @MainActor () -> Void
-    private var cancelled = false
+    private var canDiscard = false
 
     init(file: URL, interrupted: @escaping @MainActor () -> Void) {
         self.file = file
@@ -56,10 +49,6 @@ private final class ReplayScreenCapture: NSObject, OutputScreenCapture, RPScreen
                     else { next.resume() }
                 }
             }
-            guard !cancelled else {
-                await withCheckedContinuation { next in recorder.discardRecording { next.resume() } }
-                throw CancellationError()
-            }
             return microphone && recorder.isMicrophoneEnabled
         } catch {
             if recorder.delegate === self { recorder.delegate = nil }
@@ -67,16 +56,30 @@ private final class ReplayScreenCapture: NSObject, OutputScreenCapture, RPScreen
         }
     }
 
-    func cancel() { cancelled = true }
+    // 已弹出的系统确认框没有撤回接口。OutputScreenRequest 持有本轮直至收到系统答复。
+    func cancelSelection() {}
 
-    func stop() async -> Bool {
+    func stop(saving: Bool) async -> Bool {
         guard recorder.delegate === self else { return false }
-        defer { recorder.delegate = nil }
+        defer { if recorder.delegate === self { recorder.delegate = nil } }
+        if !saving {
+            let stopped = await withCheckedContinuation { next in
+                recorder.stopRecording { _, error in next.resume(returning: error == nil) }
+            }
+            canDiscard = true
+            return stopped
+        }
         guard recorder.isRecording else { return false }
         do {
             try await recorder.stopRecording(withOutput: file)
             return true
         } catch { return false }
+    }
+
+    func discard() async {
+        guard canDiscard else { return }
+        canDiscard = false
+        await withCheckedContinuation { next in recorder.discardRecording { next.resume() } }
     }
 
     nonisolated func screenRecorder(_ screenRecorder: RPScreenRecorder,
@@ -99,7 +102,7 @@ private final class AppScreenCapture: NSObject, OutputScreenCapture, SCContentSh
     private var starting: CheckedContinuation<Bool, Error>?
     private var stopping: CheckedContinuation<Bool, Never>?
     private var microphone = false
-    private var ended: Bool?
+    private var seal = OutputScreenSeal()
     private var timeout: Task<Void, Never>?
 
     init(file: URL, interrupted: @escaping @MainActor () -> Void) {
@@ -149,48 +152,70 @@ private final class AppScreenCapture: NSObject, OutputScreenCapture, SCContentSh
         } catch { complete(false) }
     }
 
-    func cancel() {
-        guard starting != nil else { return }
-        stream?.stopCapture(completionHandler: nil)
+    func cancelSelection() {
+        // 选完应用后若系统正在开录，等待交回结果，由本轮请求负责停止、清理。
+        guard starting != nil, stream == nil else { return }
         complete(false, cancelled: true)
     }
 
-    func stop() async -> Bool {
-        if let ended { return ended }
+    func discard() async {
+        if (try? AtomicFiles.checkType(file, .typeRegular)) == true {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    func stop(saving: Bool) async -> Bool {
+        if let saved = seal.saved { return saved && !seal.interrupted }
         guard let stream, stopping == nil else { return false }
         return await withCheckedContinuation { next in
             stopping = next
-            // 关闭 stream 的回调可能先于文件封口，只以录制输出的回调为准。
-            timeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(8))
-                if !Task.isCancelled { self?.complete(false) }
-            }
-            stream.stopCapture { [weak self] error in
-                if error != nil { Task { @MainActor in self?.complete(false) } }
+            waitForFile()
+            if !seal.interrupted {
+                stream.stopCapture { [weak self] error in
+                    if error != nil { Task { @MainActor in self?.streamInterrupted() } }
+                }
             }
         }
     }
 
+    private func waitForFile() {
+        guard timeout == nil else { return }
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { self?.complete(false) }
+        }
+    }
+
+    private func streamInterrupted() {
+        // 收到流停止通知后，文件可能仍在写。保留 output，直到文件回调或等待超时。
+        guard seal.interrupt() else { return }
+        waitForFile()
+        if stopping == nil { interrupted() }
+    }
+
     private func complete(_ saved: Bool, cancelled: Bool = false) {
-        guard ended == nil else { return }
-        ended = saved
+        guard seal.finish(saved: saved) else { return }
         timeout?.cancel()
         picker.remove(self)
         picker.isActive = false
+        if !saved && !seal.interrupted { stream?.stopCapture(completionHandler: nil) }
         output = nil
         stream = nil
         if let pending = starting {
             starting = nil
-            if cancelled { pending.resume(throwing: CancellationError()) }
+            if saved {
+                pending.resume(returning: microphone)
+                interrupted()
+            } else if cancelled { pending.resume(throwing: CancellationError()) }
             else { pending.resume(throwing: OutputCaptureError.unavailable) }
         } else if let closing = stopping {
             stopping = nil
-            closing.resume(returning: saved)
+            closing.resume(returning: saved && !seal.interrupted)
         } else { interrupted() }
     }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-        Task { @MainActor [weak self] in self?.cancel() }
+        Task { @MainActor [weak self] in self?.cancelSelection() }
     }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter,
@@ -203,7 +228,7 @@ private final class AppScreenCapture: NSObject, OutputScreenCapture, SCContentSh
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        Task { @MainActor [weak self] in self?.complete(false) }
+        Task { @MainActor [weak self] in self?.streamInterrupted() }
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {

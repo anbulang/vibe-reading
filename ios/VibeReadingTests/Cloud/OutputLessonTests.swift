@@ -5,6 +5,86 @@ import XCTest
 final class OutputLessonTests: XCTestCase {
     private let scope = OutputScope(bookID: "window", entryID: UUID(), pages: 5..<9)
 
+    func testOverlappingRangeReturnsToOneEditorForSameBookEntry() {
+        let a = scope.route
+        let b = OrganizationRoute(bookID: a.bookID, pages: 5..<7, entryID: a.entryID)
+        let other = OrganizationRoute(bookID: a.bookID, pages: a.pages, entryID: UUID())
+        var path: [ReaderDestination] = [.reading, .output(a)]
+        path.showOutput(b)
+        XCTAssertEqual(path, [.reading, .output(a), .output(b)])
+        path.showOutput(a)
+        XCTAssertEqual(path, [.reading, .output(a)])
+        path.showOutput(other)
+        XCTAssertEqual(path, [.reading, .output(a), .output(other)])
+        var fromShelf: [ReaderDestination] = [.output(nil)]
+        fromShelf.showOutput(a)
+        fromShelf.showOutput(b)
+        fromShelf.showOutput(a)
+        XCTAssertEqual(fromShelf, [.output(nil), .output(a)])
+        // 刚打开书时章节整理在异步恢复，阅读页第一次进入可能还没有书目实例号。
+        let loading = OrganizationRoute(bookID: a.bookID, pages: a.pages, entryID: nil)
+        var early: [ReaderDestination] = [.reading, .output(loading), .output(b)]
+        early.showOutput(a)
+        XCTAssertEqual(early, [.reading, .output(loading)])
+        let different = OrganizationRoute(bookID: "other", pages: a.pages, entryID: a.entryID)
+        early.showOutput(different)
+        XCTAssertEqual(early.last, .output(different))
+    }
+
+    func testTwoDelayedStrokesWaitForBothAndIgnoreCancelledOrEmptyEraser() {
+        var ink = OutputInkDelivery()
+        ink.begin(eraser: false)
+        ink.end()
+        ink.begin(eraser: false)
+        ink.capture(added: 1)
+        ink.end()
+        for _ in 0..<25 { ink.capture(added: 0) }
+        XCTAssertFalse(ink.ready, "一笔迟到不能替另一笔签收，等待超时也不能完成")
+        ink.capture(added: 1)
+        XCTAssertTrue(ink.ready)
+        ink.begin(eraser: false)
+        ink.end()
+        ink.begin(eraser: false)
+        ink.cancel()
+        XCTAssertFalse(ink.ready, "取消本笔不能清除上一笔")
+        ink.capture(added: 1)
+        XCTAssertTrue(ink.ready)
+        ink.begin(eraser: true)
+        XCTAssertFalse(ink.ready)
+        ink.end()
+        XCTAssertTrue(ink.ready, "空擦没有新笔画")
+        ink.begin(eraser: false)
+        ink.end()
+        ink.begin(eraser: false)
+        ink.capture(added: 2)
+        XCTAssertFalse(ink.ready, "笔仍未离开")
+        ink.end()
+        XCTAssertTrue(ink.ready, "一份快照也可以交回两笔")
+    }
+
+
+    func testSupplementIgnoresWhitespaceOnInheritedInkButRetainsRealFormatting() throws {
+        var editor = OutputEditor(archive: .init(scope: scope))
+        editor.draw(PKDrawing(strokes: [stroke(20)]), at: 0)
+        let original = try XCTUnwrap(editor.finish(at: 10))
+        editor.begin(.supplement)
+        editor.type("  \n", at: 1)
+        XCTAssertNil(editor.archive.draft?.id)
+        XCTAssertFalse(editor.hasExpression)
+        guard !editor.hasExpression else { return }
+        XCTAssertNil(editor.finish(at: 2))
+        editor.type("  例子\n", at: 3)
+        let addition = try XCTUnwrap(editor.finish(at: 4))
+        XCTAssertEqual(addition.parentID, original.id)
+        XCTAssertEqual(addition.board.text, "  例子\n")
+        editor.begin(.supplement)
+        editor.type("例子   ", at: 1)
+        XCTAssertFalse(editor.hasExpression)
+        editor.append(.init(kind: .audio, start: 3, duration: 120))
+        XCTAssertTrue(editor.hasExpression)
+    }
+
+
     private func stroke(_ y: Int) -> PKStroke {
         let points = [0, 20, 42].map { x in
             PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: Double(x) / 100,

@@ -106,6 +106,8 @@ actor BookLibrary {
     let root: URL
     typealias Write = @Sendable (Data, URL) throws -> Void
     var organizationSessions: [String: UUID] = [:]
+    // 旧目录草稿撤销至空白后，只有原编辑器能在本次打开期间重做。
+    var emptiedOutputDrafts: [OutputScope: (revision: UUID, id: UUID, parent: UUID?)] = [:]
     let writeOrganization: Write
     let writeOutput: Write
     let writeChapters: Write

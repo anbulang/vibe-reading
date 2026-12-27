@@ -116,11 +116,6 @@ struct LibraryBatchGroupEditor: View {
     }
 }
 
-/// 单书和多选删除共用同一份范围说明。
-extension LibraryDeletionReview {
-    static let warning = "将删除所选书籍的本机 PDF 副本、分组归属、阅读进度、手动分章、卡片、对话、草稿和手写。原始 PDF 不受影响。此操作无法撤销。"
-}
-
 // 每次确认使用一份不可变快照，同一批书再次发起核对时也是新页面。
 extension LibraryDeletionReview: Hashable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }

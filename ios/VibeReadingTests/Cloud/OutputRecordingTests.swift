@@ -2,6 +2,69 @@ import XCTest
 @testable import VibeReading
 
 final class OutputRecordingTests: XCTestCase {
+    @MainActor
+    func testCancelLateScreenSuccessStopsOnceBeforeDiscardAndReleasesRecorder() async throws {
+        let capture = DeferredScreen()
+        let request = try XCTUnwrap(OutputScreenRequest(capture))
+        let starting = Task { try await request.start(microphone: true) }
+        while capture.answer == nil { await Task.yield() }
+        let first = Task { await request.close(discard: true) }
+        while !capture.cancelled { await Task.yield() }
+        let second = Task { await request.close(discard: true) }
+        XCTAssertNil(OutputScreenRequest(DeferredScreen()))
+        capture.answer?.resume(returning: true)
+        _ = await first.value
+        _ = await second.value
+        do { _ = try await starting.value; XCTFail("不能迟到开录") }
+        catch is CancellationError {}
+        XCTAssertEqual(capture.events, ["请求授权", "取消", "停止", "系统确认停止", "丢弃"])
+        XCTAssertNotNil(OutputScreenRequest(DeferredScreen()))
+    }
+
+    @MainActor
+    func testCancelledScreenPermissionWithoutStartNeverStopsAnotherRecorder() async throws {
+        let capture = DeferredScreen()
+        let request = try XCTUnwrap(OutputScreenRequest(capture))
+        let starting = Task { try await request.start(microphone: false) }
+        while capture.answer == nil { await Task.yield() }
+        let closing = Task { await request.close(discard: true) }
+        while !capture.cancelled { await Task.yield() }
+        capture.answer?.resume(throwing: CancellationError())
+        _ = await closing.value
+        _ = try? await starting.value
+        XCTAssertEqual(capture.events, ["请求授权", "取消"])
+        XCTAssertNotNil(OutputScreenRequest(DeferredScreen()))
+    }
+
+    func testStreamErrorWaitsForFileAndAcceptsExactlyOneSeal() throws {
+        var output = OutputScreenSeal()
+        XCTAssertTrue(output.interrupt())
+        XCTAssertNil(output.saved)
+        XCTAssertFalse(output.interrupt())
+        XCTAssertTrue(output.finish(saved: true))
+        XCTAssertEqual(output.saved, true)
+        XCTAssertTrue(output.interrupted)
+        XCTAssertFalse(output.finish(saved: false), "超时或错误不能覆盖已交回的原件")
+        var timeout = OutputScreenSeal()
+        XCTAssertTrue(timeout.interrupt())
+        XCTAssertTrue(timeout.finish(saved: false))
+        XCTAssertFalse(timeout.finish(saved: true))
+        XCTAssertEqual(timeout.saved, false)
+        var clean = OutputScreenSeal()
+        XCTAssertTrue(clean.finish(saved: true))
+        XCTAssertFalse(clean.interrupt())
+        XCTAssertFalse(clean.interrupted)
+    }
+
+    func testClosingUnstartedCaptureDoesNotStartPlaybackClock() throws {
+        var state = OutputRecording()
+        var clock = OutputClock(elapsed: 340)
+        _ = try XCTUnwrap(state.request(.screen))
+        state.end()
+        XCTAssertNil(state.stop(pause: false, at: clock.start(at: 15)))
+        XCTAssertEqual(clock.start(at: 85), 340, "首次真实表达前的等待不能录入讲解时间线")
+    }
+
     func testDeniedAndStaleCallbacksNeverRestart() throws {
         var state = OutputRecording()
         let denied = try XCTUnwrap(state.request(.audio))
@@ -59,4 +122,30 @@ final class OutputRecordingTests: XCTestCase {
         XCTAssertFalse(state.started(pending, microphone: true, at: 1400))
         XCTAssertTrue(state.idle)
     }
+}
+
+@MainActor
+private final class DeferredScreen: OutputScreenCapture {
+    var answer: CheckedContinuation<Bool, Error>?
+    private(set) var cancelled = false
+    private(set) var events: [String] = []
+
+    func start(microphone: Bool) async throws -> Bool {
+        events.append("请求授权")
+        return try await withCheckedThrowingContinuation { answer = $0 }
+    }
+
+    func cancelSelection() {
+        cancelled = true
+        events.append("取消")
+    }
+
+    func stop(saving: Bool) async -> Bool {
+        events.append(saving ? "保存" : "停止")
+        await Task.yield()
+        events.append("系统确认停止")
+        return true
+    }
+
+    func discard() async { events.append("丢弃") }
 }

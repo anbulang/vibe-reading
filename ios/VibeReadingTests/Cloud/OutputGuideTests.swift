@@ -3,6 +3,26 @@ import XCTest
 
 @MainActor
 final class OutputGuideTests: CloudPDFTestCase {
+    func testGuidedSpeechSeparatesRepeatedWordsWithoutExposingAnswers() throws {
+        let book = try makeBook(lines: ["2.1 Start\nAlpha beta Alpha."])
+        var cards = ChapterCards()
+        let second = try cards.upsert(text("Alpha", in: book, options: .backwards), action: .mark(.yellow))
+        let first = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        for id in [first, second] {
+            cards.update(id) {
+                $0.conversation.append(.assistant, text: "隐藏答案", quote: nil)
+                $0.conversation.draft = "隐藏草稿"
+            }
+        }
+        let guide = try makeGuide(book, cards: cards)
+        for (index, id) in [first, second].enumerated() {
+            let spoken = guide.spokenClue(id)
+            XCTAssertTrue(spoken.hasPrefix("第 1 页 · 本页第 \(index + 1) 处"), spoken)
+            XCTAssertTrue(spoken.contains("Alpha"))
+            XCTAssertFalse(spoken.contains("隐藏"))
+        }
+    }
+
     private func makeGuide(_ book: Book, cards: ChapterCards = .init()) throws -> OutputGuide {
         let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
         let materials = ChapterMaterials.make(outline: outline, cards: cards)

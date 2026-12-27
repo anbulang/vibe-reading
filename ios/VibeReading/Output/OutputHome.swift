@@ -1,5 +1,23 @@
 import Foundation
 
+enum ReaderDestination: Hashable {
+    case reading, editCard(UUID), output(OrganizationRoute?)
+}
+
+extension Array where Element == ReaderDestination {
+    mutating func showOutput(_ route: OrganizationRoute) {
+        // 从旧章看新章、再回到旧章时复用原工作区，避免两个编辑器各自持有旧修订号。
+        // 阅读页在整理存档恢复前可能先打开未带实例号的路由。两个已知但不同的实例绝不复用。
+        let opening = OrganizationRoute(bookID: route.bookID, pages: route.pages, entryID: nil)
+        if let index = lastIndex(of: .output(route)) ?? lastIndex(of: .output(opening)) {
+            removeSubrange((index + 1)...)
+        } else {
+            append(.output(route))
+        }
+    }
+}
+
+
 struct OutputHome: Sendable {
     struct Row: Identifiable, Sendable {
         let route: OrganizationRoute

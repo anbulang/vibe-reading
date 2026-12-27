@@ -60,9 +60,7 @@ struct ReaderScreen: View {
     @State private var session = ReaderSession()
     #endif
 
-    private enum Page: Hashable {
-        case reading, editCard(UUID), output(OrganizationRoute?)
-    }
+    private typealias Page = ReaderDestination
 
     private enum Window: Identifiable {
         case chapters, settings
@@ -139,7 +137,7 @@ struct ReaderScreen: View {
     @ViewBuilder private func destination(_ page: Page) -> some View {
         switch page {
         case .output(let route):
-            OrganizationOutput(session: session, route: route, select: { path.append(.output($0)) },
+            OrganizationOutput(session: session, route: route, select: { path.showOutput($0) },
                                showSettings: openSettings, showReader: { path = [.reading] })
         case .reading:
             if let book = session.book {
@@ -205,7 +203,9 @@ struct ReaderScreen: View {
     private func showOutput(_ chapter: Chapter) {
         guard session.canNavigate, session.attachmentPreview == nil, let book = session.book else { return }
         prepareToLeaveReader()
-        path.append(.output(.init(bookID: book.id, pages: chapter.pages)))
+        let archive = session.organization.archive
+        let entry = archive?.contents.bookID == book.id ? archive?.origin.entryID : nil
+        path.showOutput(.init(bookID: book.id, pages: chapter.pages, entryID: entry))
     }
 
     private func openSettings() {
