@@ -91,7 +91,66 @@ final class OutputGuideTests: CloudPDFTestCase {
         XCTAssertNil(guide.cardClue(UUID()))
     }
 
-    private func makeGuide(_ book: Book, cards: ChapterCards = .init()) throws -> OutputGuide {
+    func testShortSentencesStayIncompleteInCardsAndSpokenRelationEndpoints() throws {
+        let book = try makeBook(lines: ["2.1 Start\n答案是四十二。", "2.2 End\n水温达到九十度。"])
+        var cards = ChapterCards()
+        let first = try cards.upsert(text("答案是四十二。", in: book), action: .mark(.yellow))
+        let second = try cards.upsert(text("水温达到九十度。", in: book, page: 1), action: .mark(.green))
+        cards.update(second) { $0.customTitle = "水温达到九十度。" }
+        let guide = try makeGuide(book, cards: cards, relations: [.manual(.support, from: first, to: second)])
+        let link = try XCTUnwrap(ChapterMapScene(map: guide.map).layout.relations.first)
+        let spoken = guide.review.relationLabel(link, guide: guide)
+        XCTAssertTrue(spoken.contains("甲支持乙"))
+        for (id, answer) in [(first, "四十二"), (second, "九十度")] {
+            let clue = try XCTUnwrap(guide.cardClue(id))
+            XCTAssertFalse(clue.text.isEmpty)
+            XCTAssertFalse(guide.clue(id).contains(answer), guide.clue(id))
+            XCTAssertFalse(guide.spokenClue(id).contains(answer), guide.spokenClue(id))
+            XCTAssertFalse(spoken.contains(answer), spoken)
+            XCTAssertTrue(spoken.contains(clue.text))
+        }
+    }
+
+    func testExcerptElisionHidesWordsEvenWithoutAPeriodOrAtTheClueLimit() throws {
+        let book = try makeBook(lines: ["答案是四十二", "Alpha beta gamma.", "阈值",
+                                        "The answer is 42.", "The answer is 42"])
+        var cards = ChapterCards()
+        let first = try cards.upsert(text("答案是四十二", in: book), action: .mark(.pink))
+        let edge = try cards.upsert(text("Alpha beta gamma.", in: book, page: 1), action: .mark(.blue))
+        let word = try cards.upsert(text("阈值", in: book, page: 2), action: .mark(.green))
+        let punctuated = try cards.upsert(text("The answer is 42.", in: book, page: 3), action: .mark(.green))
+        let exact = try cards.upsert(text("The answer is 42", in: book, page: 4), action: .mark(.green))
+        cards.update(edge) { $0.customTitle = "Alpha beta gamma" }
+        let guide = try makeGuide(book, cards: cards)
+        XCTAssertFalse(guide.clue(first).contains("四十二"), guide.clue(first))
+        XCTAssertFalse(guide.clue(edge).contains("gamma"), guide.clue(edge))
+        XCTAssertEqual(guide.clue(word), "阈值")
+        for id in [punctuated, exact] {
+            XCTAssertEqual(guide.clue(id), "The answer…")
+            XCTAssertFalse(guide.clue(id).contains("42"), guide.clue(id))
+            XCTAssertFalse(guide.spokenClue(id).contains("42"), guide.spokenClue(id))
+        }
+        cards.update(first) { $0.customTitle = "我会怎样回答？" }
+        cards.update(edge) { $0.conversation.append(.reader, text: "三个字母怎样排序？", quote: nil) }
+        let changed = try makeGuide(book, cards: cards)
+        XCTAssertEqual(changed.clue(first), "我会怎样回答？")
+        XCTAssertEqual(changed.clue(edge), "三个字母怎样排序？")
+    }
+
+    func testShortChinesePhrasesRetainARecognizableBeginning() throws {
+        let long = "下一次换一种方式解决问题试试看。"
+        let book = try makeBook(lines: [long, "合书回想"])
+        var cards = ChapterCards()
+        let first = try cards.upsert(text(long, in: book), action: .mark(.blue))
+        let second = try cards.upsert(text("合书回想", in: book, page: 1), action: .mark(.pink))
+        let guide = try makeGuide(book, cards: cards)
+        XCTAssertTrue(guide.clue(first).hasPrefix("下一次换一种"), guide.clue(first))
+        XCTAssertFalse(guide.clue(first).contains("解决"))
+        XCTAssertEqual(guide.clue(second), "合书…")
+    }
+
+    private func makeGuide(_ book: Book, cards: ChapterCards = .init(),
+                           relations: [ChapterMapEdits.RelationEdit] = []) throws -> OutputGuide {
         let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
         let materials = ChapterMaterials.make(outline: outline, cards: cards)
         let origin = try OrganizationArchive.Origin(entryID: UUID(), chapterLoadFailed: false,
@@ -99,6 +158,9 @@ final class OutputGuideTests: CloudPDFTestCase {
             revision: nil, session: UUID())
         var archive = OrganizationArchive(origin: origin, contents: .init(bookID: book.id))
         _ = archive.begin(materials, version: "v1", for: book, automatic: false, send: false)
+        if !relations.isEmpty {
+            try archive.setMapEdits(.init(relations: relations), for: materials.pages)
+        }
         let review = OrganizationReview(book: book, archive: archive, pages: materials.pages)
         return OutputGuide(snapshot: .init(review: review, cards: cards, sections: materials.sections,
                            active: true, recordUnavailable: false, outdated: false, suggestionsCurrent: true))

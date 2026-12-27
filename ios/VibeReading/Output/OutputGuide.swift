@@ -81,14 +81,43 @@ struct OutputGuide: Sendable {
                     label = hasInk ? "我的手绘" : value.source.title
                 }
             }
-            let singleLine = label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let limit = source == .question ? 44 : 16
-            let text = String(singleLine.prefix(limit)) + (singleLine.count > limit ? "…" : "")
+            let text = Self.shortClue(label, source: source, quote: value.source.text?.quote)
             labels[card.id] = Clue(source: source, text: text, page: value.source.page.index + 1,
                                    position: review.position(card))
         }
         clues = labels
         candidates = ranked.flatMap { $0 }
+    }
+
+    /// 只截去句末标点仍会读出整句。短摘录只留前半，独立关键词可完整保留。
+    private static func shortClue(_ label: String, source: ChapterMapCardSource, quote: String?) -> String {
+        let line = label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let limit = source == .question ? 44 : 16
+        let body = line.trimmingCharacters(in: PDFText.headingMargins)
+        func words(_ text: String) -> String {
+            text.filter { !$0.isWhitespace && !$0.isPunctuation }
+        }
+        // 同文标题也按摘录处理。读者实际提出的问题和另写的标题保持原来的长度限制。
+        if let quote, body.count <= limit,
+           source == .excerpt || ((source == .excerptTitle || source == .handwritingTitle)
+                                  && words(line) == words(quote)) {
+            var ranges: [Range<String.Index>] = []
+            let fullRange = body.startIndex..<body.endIndex
+            body.enumerateSubstrings(in: fullRange, options: .byWords) { _, range, _, _ in
+                ranges.append(range)
+            }
+            if ranges == [fullRange], body == line, line == quote.libraryNameKey { return line }
+            guard ranges.count >= 2 else { return "这处摘录" }
+            // 中文按字控制披露量，英文用完整单词，避免只留下冠词或单字。
+            let end: String.Index
+            if body.unicodeScalars.contains(where: { $0.properties.isIdeographic }) {
+                end = body.index(body.startIndex, offsetBy: (body.count + 1) / 2)
+            } else {
+                end = ranges[ranges.count / 2 - 1].upperBound
+            }
+            return String(body[..<end]) + "…"
+        }
+        return String(line.prefix(limit)) + (line.count > limit ? "…" : "")
     }
 
     func cardClue(_ id: UUID) -> Clue? { clues[id] }
