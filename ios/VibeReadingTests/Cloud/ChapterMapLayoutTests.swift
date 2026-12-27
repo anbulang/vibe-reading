@@ -159,6 +159,7 @@ extension ChapterMapLayoutTests {
                                                  .manual(.example, from: a, to: b), .manual(.prerequisite, from: a, to: b)])
         let layout = ChapterMapLayout(map: sample.map(edits))
         checkGeometry(layout)
+        try checkBranchClearance(layout)
         XCTAssertEqual(Set(layout.relations.map(\.name)), ["对比", "支持", "举例", "前提"])
         for link in layout.relations {
             XCTAssertEqual(link.from, link.kind == .support ? b : a)
@@ -361,20 +362,137 @@ extension ChapterMapLayoutTests {
         for branch in layout.branches {
             let source = try branch.from.map { try XCTUnwrap(layout.frames[$0]) } ?? layout.topic
             let target = try XCTUnwrap(layout.frames[branch.to])
-            for (box, point) in [(source, branch.points.first), (target, branch.points.last)] {
-                let edge = try XCTUnwrap(point)
-                XCTAssertTrue(box.insetBy(dx: -0.1, dy: -0.1).contains(edge))
-                XCTAssertFalse(box.insetBy(dx: 0.1, dy: 0.1).contains(edge))
+            let route = CGMutablePath()
+            route.addLines(between: branch.points)
+            for path in [route as CGPath, branch.stroke] {
+                let moves = path.moves
+                let start = try XCTUnwrap(moves.first)
+                XCTAssertEqual(moves.count, 1)
+                for (box, edge) in [(source, start), (target, path.currentPoint)] {
+                    XCTAssertTrue(box.insetBy(dx: -0.1, dy: -0.1).contains(edge))
+                    XCTAssertFalse(box.insetBy(dx: 0.1, dy: 0.1).contains(edge))
+                }
+                let stroke = path.copy(strokingWithWidth: 2, lineCap: .butt, lineJoin: .round, miterLimit: 1)
+                func crosses(_ rect: CGRect) -> Bool {
+                    stroke.intersects(CGPath(rect: rect, transform: nil))
+                }
+                XCTAssertFalse(layout.frames.contains { node, frame in
+                    node != branch.from && node != branch.to && crosses(frame)
+                }, "分支穿过其他节点")
+                if branch.from != nil { XCTAssertFalse(crosses(layout.topic)) }
+                XCTAssertFalse(layout.relations.contains { crosses($0.label) }, "标签盖住分支")
+                XCTAssertTrue(layout.bounds.contains(path.boundingBoxOfPath))
             }
-            let path = CGMutablePath()
-            path.addLines(between: branch.points)
-            let stroke = path.copy(strokingWithWidth: 2, lineCap: .butt, lineJoin: .round, miterLimit: 1)
-            XCTAssertFalse(layout.frames.contains { node, frame in
-                node != branch.from && node != branch.to && stroke.intersects(CGPath(rect: frame, transform: nil))
-            }, "分支穿过其他节点")
-            XCTAssertFalse(layout.relations.contains { stroke.intersects(CGPath(rect: $0.label, transform: nil)) },
-                           "标签盖住分支")
-            XCTAssertTrue(branch.points.allSatisfy(layout.bounds.contains))
         }
+    }
+
+    func testFirstRowCurvesEnterBothHeadersFromAboveAndLaterBranchesTurnInTheGutter() throws {
+        let sample = try chapter([1, 1, 1, 1])
+        for map in [sample.map(), sample.map(collapse: 3)] {
+            let layout = ChapterMapLayout(map: map)
+            try checkBranchClearance(layout)
+            let roots = layout.branches.filter { $0.from == nil }
+            XCTAssertEqual(roots.count, 4)
+            for branch in roots.prefix(2) {
+                let header = try XCTUnwrap(layout.frames[branch.to])
+                XCTAssertEqual(branch.stroke.moves, [CGPoint(x: layout.topic.midX, y: layout.topic.maxY)])
+                XCTAssertEqual(branch.stroke.currentPoint, CGPoint(x: header.midX, y: header.minY))
+                XCTAssertTrue(branch.stroke.hasCurve(cubicOnly: true))
+            }
+            for branch in roots.dropFirst(2) {
+                XCTAssertTrue(branch.stroke.hasCurve())
+            }
+        }
+    }
+
+    func testSingleColumnHasRoundedTurnsToSubsectionsGroupsAndLeaves() throws {
+        let layout = ChapterMapLayout(map: try chapter([0, 2, 1], depths: [1, 2, 2]).map())
+        try checkBranchClearance(layout)
+        XCTAssertEqual(layout.branches.filter { $0.from == nil }.count, 1)
+        let children = layout.branches.filter { $0.from != nil }
+        XCTAssertEqual(children.count, 7)
+        for branch in children {
+            XCTAssertTrue(branch.stroke.hasCurve())
+        }
+    }
+
+    func testDraggedCardLeavesOnlyEnoughRoomForTheOriginalCorner() throws {
+        let sample = try chapter([0, 0, 1])
+        let map = sample.map()
+        let lower = ChapterMap.Node.section(map.sections[2].key)
+        let card = ChapterMap.Node.card(map.cards[0].id)
+        var edits = ChapterMapEdits(offsets: [lower: CGSize(width: -420, height: 320)])
+        let start = sample.map(edits)
+        let layout = ChapterMapLayout(map: start)
+        let header = try XCTUnwrap(layout.frames[lower])
+        let frame = try XCTUnwrap(layout.frames[card])
+        // 卡片右下角距竖干和横线各 1.5 点，折线能过，向内收圆会切到卡角。
+        let delta = CGSize(width: layout.topic.midX - 1.5 - frame.maxX, height: header.midY - 1.5 - frame.maxY)
+        edits.offsets[card] = delta
+        let preview = ChapterMapLayout(map: start, dragging: card, by: delta)
+        let saved = ChapterMapLayout(map: sample.map(edits))
+        for (name, state) in [("拖动预览", preview), ("保存布局", saved)] {
+            let branch = try XCTUnwrap(state.branches.first { $0.to == lower })
+            let obstacle = try XCTUnwrap(state.frames[card])
+            let ink = branch.stroke.copy(strokingWithWidth: 2, lineCap: .butt, lineJoin: .round, miterLimit: 1)
+            XCTAssertFalse(ink.intersects(CGPath(rect: obstacle, transform: nil)), name)
+        }
+    }
+
+    func testDraggedHeaderUsesPreviewGeometryAndAvoidsATagAcrossItsNewCurve() throws {
+        let sample = try chapter([1, 1])
+        let map = sample.map()
+        let first = ChapterMap.Node.section(map.sections[0].key)
+        let delta = CGSize(width: -40, height: 240)
+        let preview = ChapterMapLayout(map: map, dragging: first, by: delta)
+        let moved = ChapterMapLayout(map: sample.map(.init(offsets: [first: delta])))
+        let header = try XCTUnwrap(moved.frames[first])
+        for layout in [preview, moved] {
+            let branch = try XCTUnwrap(layout.branches.first { $0.to == first })
+            XCTAssertEqual(branch.stroke.currentPoint, CGPoint(x: header.midX, y: header.minY))
+            XCTAssertTrue(branch.stroke.hasCurve(cubicOnly: true))
+            try checkBranchClearance(layout)
+        }
+
+        // 将两张卡移到章题和首节之间，关系标签恰好挡在原来的曲线上。
+        let a = map.cards[0].id, b = map.cards[1].id
+        var edits = ChapterMapEdits(offsets: [first: delta], relations: [.manual(.support, from: a, to: b)])
+        for (id, x) in [(a, -820.0), (b, 560.0)] {
+            let card = try XCTUnwrap(moved.frames[.card(id)])
+            edits.offsets[.card(id)] = CGSize(width: x - card.midX, height: 230 - card.midY)
+        }
+        let blocked = ChapterMapLayout(map: sample.map(edits))
+        let label = try XCTUnwrap(blocked.relations.first?.label)
+        let original = try XCTUnwrap(moved.branches.first { $0.to == first }?.stroke)
+        let ink = original.copy(strokingWithWidth: 2, lineCap: .butt, lineJoin: .round, miterLimit: 1)
+        XCTAssertTrue(ink.intersects(CGPath(rect: label, transform: nil)))
+        try checkBranchClearance(blocked)
+
+        // 同一通道也可能被手动拖来的单张卡占据。
+        let card = try XCTUnwrap(moved.frames[.card(b)])
+        let shift = CGSize(width: -170 - card.midX, height: 230 - card.midY)
+        let obstructed = ChapterMapLayout(map: sample.map(.init(offsets: [first: delta, .card(b): shift])))
+        let obstacle = try XCTUnwrap(obstructed.frames[.card(b)])
+        XCTAssertTrue(ink.intersects(CGPath(rect: obstacle, transform: nil)))
+        try checkBranchClearance(obstructed)
+    }
+}
+
+private extension CGPath {
+    var moves: [CGPoint] {
+        var result: [CGPoint] = []
+        applyWithBlock { element in
+            if element.pointee.type == .moveToPoint { result.append(element.pointee.points[0]) }
+        }
+        return result
+    }
+
+    func hasCurve(cubicOnly: Bool = false) -> Bool {
+        var result = false
+        applyWithBlock { element in
+            let type = element.pointee.type
+            if type == .addCurveToPoint || (!cubicOnly && type == .addQuadCurveToPoint) { result = true }
+        }
+        return result
     }
 }

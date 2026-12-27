@@ -7,13 +7,19 @@ struct ChapterMapLayout: Sendable {
         let from: Node?
         let to: Node
         let points: [CGPoint]
+        var shape: Shape = .rounded
 
         // 初始分支沿水平和竖直留白走线。对移动后的斜段用包围框保守判断。
-        fileprivate func blocked(by obstacles: [CGRect], source: CGRect, target: CGRect) -> Bool {
+        fileprivate mutating func blocked(by obstacles: [CGRect], source: CGRect, target: CGRect) -> Bool {
             for (a, b) in zip(points, points.dropFirst()) {
                 let span = CGRect(x: min(a.x, b.x) - 1, y: min(a.y, b.y) - 1,
                                   width: abs(a.x - b.x) + 2, height: abs(a.y - b.y) + 2)
-                if obstacles.contains(where: { span.intersects($0) && $0 != source && $0 != target }) { return true }
+                // 折线能过而内侧空间不足时，保留原折线。与已有避障共用一次扫描。
+                let room = span.insetBy(dx: -Self.cornerInset, dy: -Self.cornerInset)
+                for box in obstacles where room.intersects(box) && box != source && box != target {
+                    shape = .polyline
+                    if span.intersects(box) { return true }
+                }
             }
             return false
         }
@@ -54,7 +60,9 @@ struct ChapterMapLayout: Sendable {
         bounds = topic
         // 先放左、右两支，其余按书中顺序进入较短的一列。中间留出主干和语义标签。
         var left = topic.maxY + 52, right = left
+        var firstRow: [Int] = []
         for root in roots {
+            if firstRow.count < 2 { firstRow.append(branches.count) }
             let x: CGFloat
             let y = min(left, right)
             if roots.count == 1 {
@@ -69,7 +77,16 @@ struct ChapterMapLayout: Sendable {
             let rect = place(root, at: CGPoint(x: x, y: y), parent: nil, offsets: offsets)
             bounds = bounds.union(rect)
         }
+        // 拖动时不跑网格，未经检查的转角暂用原折线，首排仍单独检查实际通道。
+        if preview {
+            for index in branches.indices { branches[index].shape = .polyline }
+        }
         connect(map.relations, moved: !offsets.isEmpty, preview: preview)
+        // 首排按原小节身份确定，折叠及临时拖动后的实际位置决定是否还有直达空间。
+        for index in firstRow {
+            guard let header = frames[branches[index].to] else { continue }
+            branches[index].connectHeader(header, to: topic, frames: frames, relations: relations)
+        }
         bounds = bounds.insetBy(dx: -24, dy: -24)
     }
 
@@ -123,10 +140,11 @@ struct ChapterMapLayout: Sendable {
         let blockers = moved ? occupied : visible.map { $0.label }
         var blocked: [(Int, CGRect, CGRect)] = []
         if !preview && !blockers.isEmpty {
-            for (index, branch) in branches.enumerated() {
+            for index in branches.indices {
+                let branch = branches[index]
                 let source = branch.from.flatMap { frames[$0] } ?? topic
                 guard let target = frames[branch.to],
-                      branch.blocked(by: blockers, source: source, target: target) else { continue }
+                      branches[index].blocked(by: blockers, source: source, target: target) else { continue }
                 blocked.append((index, source, target))
             }
         }
