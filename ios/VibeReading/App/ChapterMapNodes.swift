@@ -12,7 +12,8 @@ struct ChapterMapNodes: View {
     let perform: (ChapterMapIntent) -> Void
     @Environment(\.colorScheme) private var scheme
 
-    private var paper: Color { scheme == .dark ? Color(white: 0.15) : .white }
+    private var style: ChapterMapStyle { .init(guided: guide != nil, scheme: scheme) }
+    private var paper: Color { style.paper }
     private var level: ChapterMapPresentation { .init(scale: viewport.scale) }
     private var visible: CGRect {
         CGRect(origin: viewport.canvasPoint(.zero), size: viewport.canvasDelta(viewport.size))
@@ -20,31 +21,27 @@ struct ChapterMapNodes: View {
 
     var body: some View {
         let area = visible
-        let tones = Dictionary(uniqueKeysWithValues: scene.map.sections.enumerated().map {
-            ($0.element.key, [Color.orange, .blue, .green, .purple, .teal][$0.offset % 5])
-        })
+        let tones = style.branches(in: scene.map)
         ZStack(alignment: .topLeading) {
-            Canvas { context, _ in
+            Canvas { context, size in
+                if style.guided { drawDots(&context, size: size) }
                 let origin = viewport.screenPoint(.zero)
                 context.translateBy(x: origin.x, y: origin.y)
                 context.scaleBy(x: viewport.scale, y: viewport.scale)
                 draw(&context, tones: tones)
             }
+            .frame(width: viewport.size.width, height: viewport.size.height)
             .accessibilityHidden(true)
             if layout.topic.intersects(area) {
-                Text(scene.map.title)
-                    .font(.system(size: level.structureOnly ? level.sectionFont : 23, weight: .bold))
-                    .lineLimit(level.structureOnly ? 1 : 2).multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
+                MapChapterHeading(title: scene.map.title, style: style, level: level)
                     .frame(width: layout.topic.width, height: layout.topic.height)
-                    .background(paper, in: .rect(cornerRadius: 18))
-                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(.blue, lineWidth: 2))
+                    .clipped()
                     .projected(layout.topic, through: viewport)
             }
             ForEach(layout.branches, id: \.to) { branch in
                 let node = branch.to
                 if let rect = layout.frames[node], rect.intersects(area) {
-                    part(node, tones: tones)
+                    part(branch, frame: rect, tones: tones)
                         .frame(width: rect.width, height: rect.height)
                         .clipped()
                         .projected(rect, through: viewport)
@@ -53,102 +50,52 @@ struct ChapterMapNodes: View {
             if !dragging {
                 ForEach(layout.relations) { link in
                     if link.label.intersects(area) {
-                        VStack(spacing: 1) {
-                            if level.structureOnly {
-                                Text("\(level.relationOrigin(link.origin)) \(link.name)")
-                                    .font(.system(size: 22, weight: .bold))
-                                    .lineLimit(1).minimumScaleFactor(0.75)
-                            } else {
-                                Text(link.name).font(.system(size: 16, weight: .bold))
-                                Text(link.origin.mapLabel).font(.system(size: 12, weight: .medium))
-                            }
-                        }
-                        .foregroundStyle(link.origin.labelInk(scheme))
-                        .frame(width: link.label.width, height: link.label.height)
-                        .background(paper, in: .rect(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(link.origin.tone.opacity(0.65)))
-                        .mapAction("map.relation") { perform(.select(.relation(link.id))) }
-                        .accessibilityLabel(guide.map {
-                            "\($0.spokenClue(link.from))，\(link.kind.reading)，\($0.spokenClue(link.to))"
-                        } ?? review.relationLabel(link))
-                        .projected(link.label, through: viewport)
+                        MapRelationCaption(link: link, mark: style.relation(link, level: level),
+                                           style: style, level: level)
+                            .mapAction("map.relation") { perform(.select(.relation(link.id))) }
+                            .accessibilityLabel(review.relationLabel(link, guide: guide))
+                            .projected(link.label, through: viewport)
                     }
                 }
             }
         }
         .frame(width: viewport.size.width, height: viewport.size.height)
+        .background(style.canvas)
         .clipped()
     }
 
-    @ViewBuilder private func part(_ node: ChapterMap.Node, tones: [ChapterMap.SectionKey: Color]) -> some View {
+    private typealias Tones = [ChapterMap.SectionKey: ChapterMapStyle.Branch]
+
+    @ViewBuilder private func part(_ branch: ChapterMapLayout.Branch, frame: CGRect, tones: Tones) -> some View {
+        let node = branch.to
         switch node {
         case .section(let key):
-            if let section = scene.sections[key] {
+            if let section = scene.sections[key], let tone = tones[key] {
+                let trailing = style.guided && !level.structureOnly
+                    && branch.stroke.currentPoint == CGPoint(x: frame.maxX, y: frame.midY)
                 HStack(spacing: 0) {
-                    disclosure(node)
-                    if level.structureOnly {
-                        compactHeader(section.title, count: level.counts(section, in: scene), section: true)
-                            .nodeAction("map.section", node, in: scene, perform: perform)
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(section.title).font(.system(size: 19, weight: .bold)).lineLimit(1)
-                            HStack(spacing: 6) {
-                                Text(Chapter(title: "", pages: key.source.pages).pageLabel)
-                                if !section.expanded, let count = scene.descendants[section.id] { Text("含 \(count) 节") }
-                                if section.cardCount > 0 { Text("· \(section.cardCount) 张卡") }
-                                if key.source.needsReview { Text("待核对").foregroundStyle(.orange) }
-                                if let count = scene.supplements[section.id]?.count {
-                                    Text("AI 补充 \(count)").foregroundStyle(ChapterMap.Relation.Origin.manual.labelInk(scheme))
-                                }
-                            }.font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    disclosure(node, ink: style.guided ? tone.line : tone.ink, size: 19)
+                    MapSectionHeading(section: section, scene: scene, style: style, tone: tone,
+                                      level: level, trailingLead: trailing)
                         .nodeAction("map.section", node, in: scene, perform: perform)
-                    }
                 }
-                .padding(.trailing, 8)
+                .padding(.trailing, trailing ? 0 : 16)
                 .frame(maxHeight: .infinity)
-                .background(tones[key, default: .blue].opacity(0.10), in: .rect(cornerRadius: 12))
+                .foregroundStyle(style.title)
+                .background {
+                    if !style.guided { Capsule().fill(tone.line.opacity(0.15)) }
+                }
             }
         case .group(let id):
             if let group = scene.groups[id] {
-                let summary = scene.summaries[id].flatMap { $0.text != nil ? $0 : nil }
-                let title = group.canvasTitle
                 HStack(spacing: 0) {
-                    disclosure(node)
-                    if level.structureOnly {
-                        compactHeader((group.isAITopic ? "AI · " : "") + title, count: "\(group.cardIDs.count) 张", section: false)
-                            .nodeAction("map.group", node, in: scene, perform: perform)
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                if group.isAITopic {
-                                    Text(group.hasPersonalTitle ? "AI 主题 · 我的标题" : "AI 主题")
-                                        .foregroundStyle(ChapterMap.Relation.Origin.suggested.labelInk(scheme))
-                                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
-                                } else {
-                                    Text(title).lineLimit(1).font(.system(size: 17, weight: .semibold))
-                                }
-                                Spacer(minLength: 0)
-                                Text("\(group.cardIDs.count) 张").font(.system(size: 14)).foregroundStyle(.secondary)
-                            }
-                            if group.isAITopic {
-                                Text(title).lineLimit(1).font(.system(size: 17, weight: .semibold))
-                            }
-                            if guide == nil, let text = summary?.text {
-                                Text((summary?.needsReview == true ? "待核对 · " : "") + (summary?.decision == nil ? "AI 摘要 · \(text)" : "我的修订 · \(text)"))
-                                    .font(.system(size: 15)).lineLimit(2)
-                            } else if group.retained {
-                                Text("保留的主题").font(.system(size: 14)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    disclosure(node, ink: tones[id.section]?.ink ?? style.secondary, size: 15)
+                    MapGroupHeading(group: group, summary: scene.summaries[id], style: style, level: level)
                         .nodeAction("map.group", node, in: scene, perform: perform)
-                    }
                 }
                 .padding(.trailing, 12)
                 .frame(maxHeight: .infinity)
-                .background(paper.opacity(0.9), in: .rect(cornerRadius: 12))
+                .foregroundStyle(style.title)
             }
         case .card(let id):
             if let card = scene.map[id] {
@@ -178,84 +125,81 @@ struct ChapterMapNodes: View {
         }
     }
 
-    private func compactHeader(_ title: String, count: String, section: Bool) -> some View {
-        HStack {
-            Text(title)
-            Spacer(minLength: 0)
-            if !count.isEmpty { Text(count).layoutPriority(1) }
-        }
-        .font(.system(size: level.sectionFont * (section ? 1 : 0.75), weight: section ? .bold : .medium))
-        .lineLimit(1)
-        .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder private func disclosure(_ node: ChapterMap.Node) -> some View {
+    @ViewBuilder private func disclosure(_ node: ChapterMap.Node, ink: Color, size: CGFloat) -> some View {
         if let open = scene.expanded[node] {
-            Image(systemName: open ? "minus.circle" : "plus.circle")
-                .font(.system(size: 23)).foregroundStyle(.secondary)
+            Image(systemName: open ? "chevron.down" : "chevron.right")
+                .font(.system(size: level.structureOnly ? max(22, size) : size, weight: .bold))
+                .foregroundStyle(ink)
                 .frame(width: 48, height: 48)
                 .mapAction(open ? "map.collapse" : "map.expand") { perform(.toggle(node, !open)) }
                 .accessibilityLabel(scene.disclosureLabel(node))
         } else {
-            Spacer().frame(width: 12)
+            Spacer().frame(width: 20)
         }
     }
 
-    private func draw(_ context: inout GraphicsContext, tones: [ChapterMap.SectionKey: Color]) {
-        for branch in layout.branches {
-            let tone: Color
+    // 点纸固定在视口上，缩到全章也只绘制当前窗口的点。
+    private func drawDots(_ context: inout GraphicsContext, size: CGSize) {
+        var dots = Path()
+        for x in stride(from: 8, to: size.width, by: 16) {
+            for y in stride(from: 8, to: size.height, by: 16) {
+                dots.addEllipse(in: CGRect(x: x, y: y, width: 1.1, height: 1.1))
+            }
+        }
+        context.fill(dots, with: .color(style.pencil.opacity(0.22)))
+    }
+
+    private func draw(_ context: inout GraphicsContext, tones: Tones) {
+        for branch in layout.branches.reversed() {
+            let key: ChapterMap.SectionKey?
             switch branch.to {
-            case .section(let key): tone = tones[key, default: .blue]
-            case .group(let id): tone = tones[id.section, default: .blue]
-            case .card(let id): tone = scene.map[id].flatMap { tones[$0.groupID.section] } ?? .blue
+            case .section(let section): key = section
+            case .group(let id): key = id.section
+            case .card(let id): key = scene.map[id]?.groupID.section
             }
-            if let rect = layout.containers[branch.to] {
-                let shape = Path(roundedRect: rect, cornerRadius: 22)
-                context.fill(shape, with: .color(tone.opacity(0.065)))
-                context.stroke(shape, with: .color(tone.opacity(0.38)), lineWidth: 1.25)
+            let tone = key.flatMap { tones[$0] }
+            let ink = (branch.from == nil ? tone?.trunk : tone?.line) ?? style.secondary
+            let width: CGFloat = branch.from == nil ? 2 : 1.3
+            let stroke = branch.stroke
+            context.stroke(Path(stroke), with: .color(ink),
+                           style: .init(lineWidth: width, lineCap: .round, lineJoin: .round))
+            // 无框分组用实际接点收尾，拖动后也跟随原来的边。
+            func anchor(_ p: CGPoint) -> Path {
+                Path(ellipseIn: CGRect(x: p.x - 2.25, y: p.y - 2.25, width: 4.5, height: 4.5))
             }
-            var path = Path()
-            path.addLines(branch.points)
-            context.stroke(path, with: .color(tone.opacity(branch.from == nil ? 0.58 : 0.44)),
-                           style: .init(lineWidth: branch.from == nil ? 2 : 1.5, lineCap: .round, lineJoin: .round))
+            if case .group = branch.to { context.fill(anchor(stroke.currentPoint), with: .color(ink)) }
+            if case .group = branch.from, let start = branch.points.first {
+                context.fill(anchor(start), with: .color(ink))
+            }
         }
         for link in layout.relations {
+            let mark = style.relation(link, level: level)
             var path = Path()
             path.addLines(link.points)
             // 语义关系和章节主干共用走廊时，用窄底线分开交叉处。
-            context.stroke(path, with: .color(paper), style: .init(lineWidth: 5, lineJoin: .round))
-            let ink = GraphicsContext.Shading.color(link.origin.tone)
-            context.stroke(path, with: ink, style: .init(lineWidth: 2.5, lineCap: .round, lineJoin: .round,
-                                                        dash: link.origin == .suggested ? [6, 6] : []))
-            guard link.directed, let tip = link.points.last, let prior = link.points.dropLast().last else { continue }
-            let angle = atan2(tip.y - prior.y, tip.x - prior.x)
+            context.stroke(path, with: .color(style.canvas), style: .init(lineWidth: 4.5, lineJoin: .round))
+            context.stroke(path, with: .color(mark.ink), style: mark.line)
+            guard let start = link.points.first, let next = link.points.dropFirst().first,
+                  let end = link.points.last, let prior = link.points.dropLast().last else { continue }
+            draw(mark.start, at: start, toward: next, ink: mark.ink, in: &context)
+            draw(mark.end, at: end, toward: prior, ink: mark.ink, in: &context)
+        }
+    }
+
+    private func draw(_ marker: ChapterMapStyle.Relation.Marker, at point: CGPoint, toward other: CGPoint,
+                      ink: Color, in context: inout GraphicsContext) {
+        let angle = atan2(other.y - point.y, other.x - point.x)
+        switch marker {
+        case .dot:
+            let center = CGPoint(x: point.x + 2 * cos(angle), y: point.y + 2 * sin(angle))
+            let dot = Path(ellipseIn: CGRect(x: center.x - 3.6, y: center.y - 3.6, width: 7.2, height: 7.2))
+            context.fill(dot, with: .color(ink))
+        case .arrow:
             var arrow = Path()
-            arrow.move(to: tip)
-            for sign: CGFloat in [-1, 1] {
-                let a = angle + sign * 0.5
-                arrow.addLine(to: CGPoint(x: tip.x - 13 * cos(a), y: tip.y - 13 * sin(a)))
-            }
-            arrow.closeSubpath()
-            context.fill(arrow, with: ink)
-        }
-    }
-}
-
-extension ChapterMap.Relation.Origin {
-    fileprivate func labelInk(_ scheme: ColorScheme) -> Color {
-        if scheme == .dark { return tone }
-        switch self {
-        case .suggested: return Color(red: 0.43, green: 0.18, blue: 0.68)
-        case .accepted: return Color(red: 0.03, green: 0.29, blue: 0.73)
-        case .manual: return Color(red: 0.00, green: 0.36, blue: 0.39)
-        }
-    }
-
-    fileprivate var tone: Color {
-        switch self {
-        case .suggested: .purple
-        case .accepted: .blue
-        case .manual: .teal
+            arrow.move(to: CGPoint(x: point.x + 9 * cos(angle - 0.55), y: point.y + 9 * sin(angle - 0.55)))
+            arrow.addLine(to: point)
+            arrow.addLine(to: CGPoint(x: point.x + 9 * cos(angle + 0.55), y: point.y + 9 * sin(angle + 0.55)))
+            context.stroke(arrow, with: .color(ink), style: .init(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
         }
     }
 }
