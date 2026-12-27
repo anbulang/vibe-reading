@@ -7,6 +7,8 @@ struct ChapterMapNodes: View {
     let layout: ChapterMapLayout
     let viewport: ChapterMapViewport
     let dragging: Bool
+    var guide: OutputGuide?
+    var selected: UUID?
     let perform: (ChapterMapIntent) -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -66,7 +68,9 @@ struct ChapterMapNodes: View {
                         .background(paper, in: .rect(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(link.origin.tone.opacity(0.65)))
                         .mapAction("map.relation") { perform(.select(.relation(link.id))) }
-                        .accessibilityLabel(review.relationLabel(link))
+                        .accessibilityLabel(guide.map {
+                            "\($0.clue(link.from))，\(link.kind.reading)，\($0.clue(link.to))"
+                        } ?? review.relationLabel(link))
                         .projected(link.label, through: viewport)
                     }
                 }
@@ -131,7 +135,7 @@ struct ChapterMapNodes: View {
                             if group.isAITopic {
                                 Text(title).lineLimit(1).font(.system(size: 17, weight: .semibold))
                             }
-                            if let text = summary?.text {
+                            if guide == nil, let text = summary?.text {
                                 Text((summary?.needsReview == true ? "待核对 · " : "") + (summary?.decision == nil ? "AI 摘要 · \(text)" : "我的修订 · \(text)"))
                                     .font(.system(size: 15)).lineLimit(2)
                             } else if group.retained {
@@ -148,8 +152,26 @@ struct ChapterMapNodes: View {
             }
         case .card(let id):
             if let card = scene.map[id] {
-                MapCardFace(card: card, paper: paper, level: level)
-                    .nodeAction("map.card", node, in: scene, perform: perform)
+                if let guide {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("第 \(card.source.page.index + 1) 页", systemImage: card.original.attachments.isEmpty
+                              ? (card.original.acceptedSupplement == nil ? "bookmark" : "sparkles") : "pencil.line")
+                            .font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                        Text(guide.clue(id)).font(.system(size: level.structureOnly ? 26 : 19, weight: .semibold))
+                            .lineLimit(3)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(selected == id ? Color.accentColor.opacity(0.11) : paper, in: .rect(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14)
+                        .stroke(selected == id ? Color.accentColor : .secondary.opacity(0.25),
+                                lineWidth: selected == id ? 4 : 1))
+                    .nodeAction("output.clue", node, in: scene, perform: perform)
+                    .accessibilityAddTraits(selected == id ? .isSelected : [])
+                } else {
+                    MapCardFace(card: card, paper: paper, level: level)
+                        .nodeAction("map.card", node, in: scene, perform: perform)
+                }
             }
         }
     }
