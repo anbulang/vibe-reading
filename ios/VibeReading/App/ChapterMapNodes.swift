@@ -109,7 +109,7 @@ struct ChapterMapNodes: View {
                 }
             } else if let card = scene.map[id] {
                 let content = ChapterMapCardContent(card)
-                let header = level.structureOnly ? content.overviewLabel(at: review.position(card))
+                let header = level.structureOnly ? content.overviewLabel(at: review.position(card), level: level)
                     : review.cardHeaderLabel(card, level: level)
                 MapCardFace(content: content, style: style, level: level, headerLabel: header)
                     .nodeAction("map.card", node, in: scene, perform: perform)

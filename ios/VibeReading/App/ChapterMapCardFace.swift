@@ -24,7 +24,7 @@ private struct MapCardPaper: View {
     }
 }
 
-/// 远景只画来源和选择状态，文字与附件数留给放大或朗读。
+/// 远景只画来源和选择状态，放大后再展示和朗读附件数。
 private struct MapSourceSymbol: View {
     let source: ChapterMapCardSource
     let style: ChapterMapStyle
@@ -186,16 +186,10 @@ struct MapCardFace: View {
     }
 
     @ViewBuilder private var metadata: some View {
-        if content.needsReview || content.attachmentCount > 0 || content.messageCount > 0 {
+        let labels = content.metadata
+        if !labels.isEmpty {
             HStack(spacing: 10) {
-                if content.needsReview { Text("待核对") }
-                if content.attachmentCount > 0 {
-                    Text("手写 \(content.attachmentCount) 份")
-                }
-                if content.messageCount > 0 {
-                    Text("对话 \(content.messageCount) 条")
-                }
-                if content.unanswered { Text("未答") }
+                ForEach(labels, id: \.self) { Text($0) }
             }
             .font(.system(size: level.structureOnly ? 17 : 14, weight: .medium))
             .foregroundStyle(style.secondary)

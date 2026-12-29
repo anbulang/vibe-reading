@@ -34,8 +34,19 @@ struct ChapterMapCardContent {
 
     var overviewHeading: String? { title ?? text }
 
-    func overviewLabel(at position: String) -> String {
-        [position, source.rawValue, overviewHeading].compactMap { $0 }.joined(separator: " · ")
+    var metadata: [String] {
+        var labels: [String] = []
+        if needsReview { labels.append("待核对") }
+        if attachmentCount > 0 { labels.append("手写 \(attachmentCount) 份") }
+        if messageCount > 0 { labels.append("对话 \(messageCount) 条") }
+        if unanswered { labels.append("未答") }
+        return labels
+    }
+
+    func overviewLabel(at position: String, level: ChapterMapPresentation) -> String {
+        var parts = [position, source.rawValue, overviewHeading].compactMap { $0 }
+        if level.structureOnly && level.showCardTitles { parts += metadata }
+        return parts.joined(separator: " · ")
     }
 
     init(_ card: ChapterMap.Card) {
