@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-30 00:41（Asia/Shanghai）
+最后更新：2026-12-30 00:48（Asia/Shanghai）
 更新者：Codex
 交接基线：`04ec980`（含 #13 的 #14 工作区。本轮脑图分支为 `codex/chapter-map-ad`）
 
@@ -22,7 +22,7 @@
 
 [#11 原卡 AI 解释与多轮追问](https://github.com/anbulang/vibe-reading/issues/11) 由 iPad 在选段所在章检索，读者授权后将书目信息、选段及相关段落发给 DeepSeek。原 PDF 保留在本机。详见[接入设计](docs/superpowers/specs/2026-12-23-card-ai-design.md)、[使用说明](README.md#在原卡问书)及[双卡演练](docs/research/2026-12-23-card-ai-baseline.md#从原卡到传输的双卡演练)。
 
-**当前工作 · [章节脑图 A 和 D](docs/superpowers/specs/2026-12-28-chapter-map-ad-design.md)。** 选定的完整材料和讲解线索已在本地分支 `codex/chapter-map-ad` 实施。四项改动均经独立审查。可对照[选定原稿和 Mac 离屏样例](docs/design/2026-12-28/chapter-map-ad/README.md)。已同步 [PR #25](https://github.com/anbulang/vibe-reading/pull/25) 合入主线的输出工作区。本轮独立验证脑图改动。
+**当前工作 · [章节脑图 A 和 D](docs/superpowers/specs/2026-12-28-chapter-map-ad-design.md)。** 选定的完整材料和讲解线索已在分支 `codex/chapter-map-ad` 实施。四项改动均经独立审查。可对照[选定原稿和 Mac 离屏样例](docs/design/2026-12-28/chapter-map-ad/README.md)。已同步 [PR #25](https://github.com/anbulang/vibe-reading/pull/25) 合入主线的输出工作区。[PR #26](https://github.com/anbulang/vibe-reading/pull/26) 单独跟踪脑图改动与合并。
 
 **[#14 输出工作区](https://github.com/anbulang/vibe-reading/issues/14)。** 独立分支 `codex/14-output-workspace` 从 #13 基线 `36d8692` 开始，已同步主线 [PR #24](https://github.com/anbulang/vibe-reading/pull/24) 的章名与页内朗读顺序修正。已接入[讲解与回看](README.md#用自己的话讲一章)。[设计](docs/superpowers/specs/2026-12-28-output-workspace-design.md)经机主确认，已完成[六步开发和定向检查](docs/superpowers/plans/2026-12-28-output-workspace.md)，独立审查后的修正见 `4aaa988`。[PR #25](https://github.com/anbulang/vibe-reading/pull/25) 已通过复审并合入主线。设备验收仍在 #14 跟踪。#15 只预留按次关联的身份，未接入评分、转写、反馈或自动改图。
 
@@ -31,6 +31,8 @@
 **[#12 章末整理](https://github.com/anbulang/vibe-reading/issues/12)。** [PR #22](https://github.com/anbulang/vibe-reading/pull/22) 已合入主线。已接入[「输出」材料预览](README.md#在输出查看章节材料)、独立章末授权和本机手写核对。7 项任务已逐项审查。真机与真实服务待验收。
 
 ## 已完成
+
+- 2026-12-30 00:48　#14 [PR #25](https://github.com/anbulang/vibe-reading/pull/25) 已合入主线 `24b4e84`。在保留录屏中断、提示版次和生命周期修正的基础上，完成 [A 和 D 的合并前复验](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#pr-合并前复验)。补齐概览朗读，修正临时折叠后重开草稿的定位及放弃首稿后的视图重置。三项修正均经独立复审。
 
 - 2026-12-30 00:41　[处理 #25 的两条录屏审查意见](docs/superpowers/plans/2026-12-28-output-workspace.md#录屏中断与用途说明)。`3891eb4` 补充录屏用途，`6647251` 改用 ReplayKit 采样和本地 MP4 写入，系统中断后收好可用片段。迟到帧、静音、文件归属和取消均已独立复核。
 
@@ -314,7 +316,7 @@
 
 ## 下一步
 
-**脑图视觉。** 继续核对讲解定位、概览朗读和切换场景时的行为。真机可用且获准后按[验收步骤](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#真机待验)核对实笔、触摸、VoiceOver、异步笔迹、返回讲解及大章操作。
+**脑图视觉。** 保留设备验收项，重点核对概览中的朗读、恢复读卡位置及放弃首稿后左右视图同步重置。真机可用且获准后按[验收步骤](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#真机待验)核对实笔、触摸、VoiceOver、异步笔迹、返回讲解及大章操作。
 
 **#14 后续。** 保留设备验收项，重点核对不同系统上的录屏授权、系统中断后本机片段的回放和静音、快速切回前台再退后台、回看后续讲和上一版材料记录。真机走查恢复后，用隔离样书验证首笔、连写后立即退出、切模式、录音、只录画面、授权中取消、系统终止共享、后台保存和原声回放。对照[六项边界](docs/superpowers/plans/2026-12-28-output-workspace.md#本轮验证)。后续 #15 按每次完成讲解的身份核对反馈来源，阅读选文和书写优化另排。
 
@@ -463,6 +465,8 @@
 **后置：** 摄像头录像、完整复杂脑图编辑器、扫描件 OCR、多端同步、间隔重复等，不在首次手写技术验证中一并展开。
 
 ## 验证与限制
+
+- 2026-12-30 00:48　A 与 D 对应源码 `0e438b9`。合入 #25 后，Mac Debug、Release 分别运行 186 项定向用例，各 5 轮通过。通用 iOS Debug 测试包及 Release 应用无签名构建成功，927 个单元和 95 个界面测试方法只编译。未使用 iPad、模拟器、个人书库或真实服务。未验证实笔、系统 VoiceOver、实际录制与设备帧率。
 
 **A 与 D。** `b17174e` 的 Mac Debug、Release 定向测试各通过 135 项。通用 iOS 无签名 Debug 测试构建和 Release 构建成功。已核对 35 组离屏布局、245 个按钮位置和 12 组线索对照，详见[最终验证](docs/superpowers/plans/2026-12-28-chapter-map-ad.md#最终验证)。iOS 用例只编译，未使用模拟器、iPad 或真实服务。
 

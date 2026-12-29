@@ -136,7 +136,7 @@
 
 #### 最终验证
 
-以 `b17174e` 重新编译并更新[六张实现样例](../../design/2026-12-28/chapter-map-ad/README.md)，后续只改文档与样图。
+以 `b17174e` 重新编译并更新[六张实现样例](../../design/2026-12-28/chapter-map-ad/README.md)，当时后续的 `5079913` 只改文档与样图。PR 阶段的修正和复验见文末。
 
 - Mac 定向 XCTest 在 Debug 和 Release 各通过 135 项，零失败。两组通过的用例名一致，包含此前 130 项以及来源、折叠箭头、拖动后避让、临时折叠往返和材料新状态优先这五项回归。
 - 常规 17 组、长标题、大字号和大倍率 12 组、深色 6 组，共 35 组离屏布局。245 个按钮位置至少 44 × 44 点，均未溢出或与相邻工具、分隔操作区和画布重叠。12 组讲解对照逐字节一致。手绘局部的提问文字和四处页码均有绘制。
@@ -148,3 +148,26 @@
 1. 用独立验证版的自制样章运行 [讲解往返用例](../../../ios/VibeReadingUITests/OutputWorkspaceTests.swift)。换到第二张卡，读卡、缩放、打开材料、切到大纲再返回，核对选卡和倍率。仅查看时不生成空草稿。
 2. 在多节样章临时收起首节，定位后面的卡片。打开材料、切换自由讲解、收放窄窗线索后逐次返回。核对折叠与原稿，不应改变已保存脑图。
 3. 用实笔在分隔线旁书写，再分别拖分隔线、缩放并点击工具栏。用 VoiceOver 分辨原卡位置、个人关系与 AI 建议，同时检查深色显示、异步手绘和大章节手势跟随。
+4. 用「键入」写下第一份讲解，放大左栏后放弃草稿。确认新写字板和脑图一起回到首次打开的状态，完成按钮禁用。
+
+## PR 合并前复验
+
+2026-12-30 00:48，对应 [PR #26](https://github.com/anbulang/vibe-reading/pull/26) 的 `0e438b9` 源码。基于 [PR #25](https://github.com/anbulang/vibe-reading/pull/25) 的合并结果 `24b4e84`，原 A 和 D 的 33 个改动路径均保留，含 19 个 iOS 文件。再次核对了讲解的生命周期、异步换版、临时折叠、引用版次和短线索。
+
+| 复验场景 | 回归结果 |
+| --- | --- |
+| 完整材料的概览朗读 | 28% 和 49.9% 时曾漏读卡面状态。卡面和朗读共用同一份状态文字，覆盖 27.9%、28%、49.9%、50% 和已答情况。讲解仍只读短线索。 |
+| 临时折叠后续讲 | 8 节 48 张卡，首节临时折叠。旧逻辑重开后，选中卡的屏幕纵坐标从 232.5 偏到 868.5。新草稿对准卡片时按卡号和倍率恢复，也覆盖了宽窗边缘限位。手动平移、全景、隐藏选卡和旧草稿的绝对坐标保持原有含义。未新增存档字段，不保存临时折叠。 |
+| 放弃首份草稿 | Mac 上用离屏 SwiftUI 小样复现了新稿沿用旧引导状态。引导图和写字板共用讲解 ID 后一起重置。另加输入、放大到 125%、放弃和重置的界面用例，只做了编译。 |
+
+Mac 使用合成材料、临时存储、合成音视频和可控回调。分别设置 `config=debug` 和 `config=release`，`scratch` 指向独立临时目录。
+
+```sh
+swift test --package-path ios --configuration "$config" --disable-swift-testing \
+  --scratch-path "$scratch/mac" --jobs 3 \
+  --filter 'ChapterMap|Output(Guide|Journey|Draft|Lesson|Store|Recording|ReplayMovie)Tests|OrganizationAdoptionTests.testOutputCatalogCountsChaptersAndDoesNotMakeAnotherBookCurrent'
+```
+
+每个配置首轮通过 186 项，再用 `--skip-build` 各复跑 4 轮，逐轮比对测试名。原 A 和 D 的 158 项与 #25 的 64 项有 40 项重合，整合后再加 4 项。通用 iOS 无签名 Debug `build-for-testing` 和 Release `build` 成功，927 个单元和 95 个界面测试方法与源码一致。仅有跳过 AppIntents 元数据的提示。构建包含麦克风和录屏说明，无相机或照片库用途。
+
+本轮未运行 iOS 测试、模拟器、全量回归或线上服务。[样例](../../design/2026-12-28/chapter-map-ad/README.md)仍是开发阶段的 Mac 离屏画面，真机手写、触控、VoiceOver、异步笔迹、录制与大章流畅度仍待验证。
