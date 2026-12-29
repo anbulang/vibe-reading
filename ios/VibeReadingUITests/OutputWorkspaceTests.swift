@@ -94,6 +94,34 @@ final class OutputWorkspaceTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["output.save"].exists)
     }
 
+    func testDiscardingTheFirstDraftResetsGuideZoomWithTheBoard() {
+        let app = launch("fresh", extra: ["-vr-map", "-AppleLocale", "zh_CN"])
+        let output = app.buttons["reader.output"]
+        let ready = NSPredicate(format: "value CONTAINS %@ OR value CONTAINS %@", "已整理", "部分整理")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: output)], timeout: 12), .completed)
+        tap("reader.output", app)
+        let type = app.segmentedControls.buttons["键入"].firstMatch
+        XCTAssertTrue(type.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        type.tap()
+        let text = app.textViews["output.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        text.tap()
+        text.typeText("first draft")
+        tap("output.keyboard", app)
+        tap("map.readable", app)
+        tap("map.zoomIn", app)
+        let scale = app.staticTexts["map.scale"]
+        XCTAssertTrue(scale.wait(for: \.label, toEqual: "125%", timeout: 5))
+        tap("output.more", app)
+        tap("output.discard", app)
+        tap("放弃草稿", app)
+        XCTAssertTrue(app.staticTexts["output.opening"].waitForExistence(timeout: 8))
+        XCTAssertTrue(scale.waitForExistence(timeout: 8))
+        let fresh = NSPredicate(format: "label != %@ AND label ENDSWITH %@", "125%", "%")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: fresh, evaluatedWith: scale)], timeout: 8), .completed)
+        XCTAssertFalse(app.buttons["output.finish"].isEnabled)
+    }
+
     func testTypeResumeFinishAndRetell() {
         let app = launch("fresh")
         open(app)

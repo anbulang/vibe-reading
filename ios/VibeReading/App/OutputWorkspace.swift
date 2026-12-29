@@ -185,6 +185,7 @@ struct OutputWorkspace: View {
             narrowMap = false
             materials()
         }, reference: session.reference)
+        .id(draft.editor.current.id)
     }
 
     private func divider(width: CGFloat, left: CGFloat) -> some View {
