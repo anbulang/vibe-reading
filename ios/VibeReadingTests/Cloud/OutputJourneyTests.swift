@@ -18,6 +18,119 @@ final class OutputJourneyTests: CloudPDFTestCase {
         XCTAssertEqual(lesson.archive.completed, [parent])
     }
 
+    func testLeavingForHistoryPausesOnlyAfterSuccessfulSave() async {
+        let scope = OutputScope(bookID: "owned", entryID: nil, pages: 0..<3)
+        let draft = OutputDraft(archive: .init(scope: scope)) { value in
+            if value.draft?.board.text == "尚未保存" { throw CocoaError(.fileWriteOutOfSpace) }
+            return value
+        }
+        let session = OutputSessionLifecycle(draft: draft)
+        func type(_ text: String, at uptime: TimeInterval) {
+            let time = session.startTimeline(at: uptime)
+            draft.edit { $0.type(text, at: time) }
+        }
+        type("开头", at: 10)
+        _ = await draft.flush()
+        XCTAssertEqual(session.time(at: 11), 1000, "普通自动保存不中断讲解")
+        type("尚未保存", at: 12)
+        let failed = await session.leave()
+        XCTAssertFalse(failed)
+        XCTAssertEqual(session.time(at: 13), 3000, "保存失败时留在编辑器")
+        type("再试一次", at: 14)
+        let saved = await session.leave()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(session.time(at: 300), 4000)
+        type("回看后继续", at: 400)
+        XCTAssertEqual(draft.archive.draft?.steps.last?.time, 4000)
+        XCTAssertEqual(session.time(at: 401), 5000)
+    }
+
+    func testForegroundDuringSlowRetryStillClosesNextRecordingOnBackground() async throws {
+        let scope = OutputScope(bookID: "owned", entryID: nil, pages: 0..<3)
+        var held: CheckedContinuation<Void, Never>?
+        var writes = 0
+        let draft = OutputDraft(archive: .init(scope: scope)) { value in
+            writes += 1
+            if writes == 1 { throw CocoaError(.fileWriteOutOfSpace) }
+            if writes == 2 { await withCheckedContinuation { held = $0 } }
+            return value
+        }
+        let session = OutputSessionLifecycle(draft: draft)
+        let time = session.startTimeline(at: 10)
+        draft.edit { $0.type("原稿", at: time) }
+        let saved = await draft.flush()
+        XCTAssertFalse(saved)
+        let retry = Task { await session.perform { await draft.retry() } }
+        while held == nil { await Task.yield() }
+        var stopped = false
+        let first = try XCTUnwrap(session.background(at: 11) { _ in stopped = true })
+        while !stopped { await Task.yield() }
+        session.resume()
+        XCTAssertTrue(session.busy)
+        held?.resume()
+        _ = await retry.value
+        await first.value
+        XCTAssertFalse(session.busy)
+        XCTAssertEqual(session.startTimeline(at: 300), 0)
+
+        var recording = OutputRecording()
+        let id = try XCTUnwrap(recording.request(.audio))
+        XCTAssertTrue(recording.started(id, microphone: true, at: session.startTimeline(at: 301)))
+        let next = try XCTUnwrap(session.background(at: 302) { _ in
+            _ = recording.stop(pause: false, at: session.time(at: 302))
+            if let clip = recording.closed(id, duration: 1300, hasAudio: true, interrupted: true) {
+                draft.edit { $0.append(clip) }
+            }
+            await draft.flush()
+        })
+        await next.value
+        XCTAssertTrue(recording.idle)
+        XCTAssertTrue(session.busy, "仍在后台时不能恢复输入")
+        session.resume()
+        XCTAssertFalse(session.busy)
+        XCTAssertTrue(recording.idle)
+        XCTAssertEqual(session.startTimeline(at: 600), 2300, "从片段实际结束处继续")
+    }
+
+    func testForegroundBeforeBackgroundTaskStartsKeepsLastInputAtInterruption() async throws {
+        let scope = OutputScope(bookID: "owned", entryID: nil, pages: 0..<3)
+        let draft = OutputDraft(archive: .init(scope: scope)) { $0 }
+        let session = OutputSessionLifecycle(draft: draft)
+        let start = session.startTimeline(at: 10)
+        draft.edit { $0.type("开头", at: start) }
+        let closing = try XCTUnwrap(session.background(at: 13) { _ in
+            let time = session.startTimeline(at: 50)
+            draft.edit { $0.type("最后输入", at: time) }
+            await draft.flush()
+        })
+        session.resume()
+        XCTAssertTrue(session.busy, "收尾任务尚未启动时也要等待它完成")
+        await closing.value
+        XCTAssertFalse(session.busy)
+        XCTAssertEqual(draft.archive.draft?.steps.last?.time, 3000)
+        XCTAssertEqual(session.startTimeline(at: 100), 3000)
+    }
+
+    func testGoingBackToBackgroundBeforeClosingFinishesCancelsReturn() async throws {
+        let scope = OutputScope(bookID: "owned", entryID: nil, pages: 0..<3)
+        let draft = OutputDraft(archive: .init(scope: scope)) { $0 }
+        let session = OutputSessionLifecycle(draft: draft)
+        var held: CheckedContinuation<Void, Never>?
+        let closing = try XCTUnwrap(session.background { _ in
+            await withCheckedContinuation { held = $0 }
+            await draft.flush()
+        })
+        while held == nil { await Task.yield() }
+        session.resume()
+        _ = session.background { _ in await draft.flush() }
+        held?.resume()
+        await closing.value
+        XCTAssertTrue(session.busy, "第二次切后台后，不能消费前一次回前台的请求")
+        session.resume()
+        XCTAssertFalse(session.busy)
+        XCTAssertNil(draft.archive.draft)
+    }
+
     func testTimelineStartsAtExpressionAndOmitsTimeAway() {
         var clock = OutputClock(elapsed: 0)
         XCTAssertEqual(clock.read(at: 250), 0)

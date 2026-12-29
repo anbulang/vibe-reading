@@ -10,15 +10,13 @@ final class OutputSession {
     private(set) var surface: OutputSurface
     private(set) var guide: OutputGuide
     private(set) var legacy: Bool
-    private(set) var busy = false
+    var busy: Bool { lifecycle.busy }
     var notice: String?
-    private var clock: OutputClock
+    private let lifecycle: OutputSessionLifecycle
     private var awaitingLastStroke = false
     var inkNotice: String? {
         awaitingLastStroke && surface.writing ? "正在接收最后的笔迹，请稍后重试。" : nil
     }
-    private var suspended = false
-    private var returning = false
 
     init(library: BookLibrary, archive: OutputArchive, guide: OutputGuide, legacy: Bool) throws {
         self.library = library
@@ -28,10 +26,10 @@ final class OutputSession {
         let draft = OutputDraft(archive: archive, library: library)
         self.draft = draft
         recorder = OutputRecorder(library: library, scope: archive.scope)
-        clock = OutputClock(elapsed: draft.editor.elapsed)
+        lifecycle = OutputSessionLifecycle(draft: draft)
         surface = try Self.surface(draft, guide: guide, fresh: archive.draft == nil)
         connect()
-        recorder.time = { [weak self] in self?.startTimeline() ?? 0 }
+        recorder.time = { [weak self] in self?.lifecycle.startTimeline() ?? 0 }
         recorder.receive = { [weak self] clip, start in
             guard let self else { return }
             self.draft.edit { editor in
@@ -58,24 +56,20 @@ final class OutputSession {
         surface.onView = { [weak draft] view in draft?.edit { $0.view = view } }
         surface.onDraw = { [weak self] drawing in
             guard let self else { return }
-            let now = drawing.strokes.isEmpty ? self.time : self.startTimeline()
+            let now = drawing.strokes.isEmpty ? self.time : self.lifecycle.startTimeline()
             self.draft.edit { $0.draw(drawing, at: now) }
         }
         surface.onType = { [weak self] text in
             guard let self else { return }
             guard text != self.draft.editor.board.text else { return }
-            let now = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? self.time : self.startTimeline()
+            let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let now = blank ? self.time : self.lifecycle.startTimeline()
             self.draft.edit { $0.type(text, at: now) }
         }
     }
 
-    var time: Int {
-        max(draft.editor.elapsed, clock.read(at: ProcessInfo.processInfo.systemUptime))
-    }
+    var time: Int { lifecycle.time() }
 
-    private func startTimeline() -> Int {
-        max(draft.editor.elapsed, clock.start(at: ProcessInfo.processInfo.systemUptime))
-    }
     var canFinish: Bool {
         draft.reviewing == nil && (draft.editor.hasExpression || recorder.state.running) &&
             recorder.state.pending == nil && !busy && !draft.finalizing
@@ -113,31 +107,33 @@ final class OutputSession {
     private func resetPaper(fresh: Bool) {
         do {
             surface = try Self.surface(draft, guide: guide, fresh: fresh)
-            clock = OutputClock(elapsed: 0)
+            lifecycle.resetClock()
             connect()
         } catch { notice = "无法恢复原笔迹，已保留之前的讲解。" }
     }
 
     func retry() async {
-        guard !busy, recorder.state.idle else { return }
-        busy = true
-        defer { busy = false }
-        let id = draft.editor.current.id
-        if !draft.retryingDiscard {
-            awaitingLastStroke = !(await surface.settle())
-            guard !awaitingLastStroke else { return }
+        guard recorder.state.idle else { return }
+        await lifecycle.perform { [self] in
+            let id = draft.editor.current.id
+            if !draft.retryingDiscard {
+                awaitingLastStroke = !(await surface.settle())
+                guard !awaitingLastStroke else { return false }
+            }
+            guard await draft.retry() else { return false }
+            if id != draft.editor.current.id, draft.reviewing == nil { resetPaper(fresh: true) }
+            return true
         }
-        guard await draft.retry(), id != draft.editor.current.id, draft.reviewing == nil else { return }
-        resetPaper(fresh: true)
     }
 
     enum Action { case leave, finish, discard, background }
 
     @discardableResult
     func commit(_ action: Action) async -> Bool {
-        guard !busy else { return false }
-        busy = true
-        defer { busy = false }
+        await lifecycle.perform { [self] in await save(action) }
+    }
+
+    private func save(_ action: Action) async -> Bool {
         let closing = Task { await recorder.stop(interrupted: action == .background) }
         if draft.reviewing == nil, action != .discard {
             _ = await surface.settle()
@@ -150,7 +146,8 @@ final class OutputSession {
             return false
         }
         switch action {
-        case .leave, .background: return await draft.flush()
+        case .leave: return await lifecycle.leave()
+        case .background: return await draft.flush()
         case .finish:
             guard draft.editor.hasExpression else {
                 notice = "还没有可保存的讲解。写一点或再录一段就能完成。"
@@ -165,22 +162,16 @@ final class OutputSession {
     }
 
     func background() {
-        guard !suspended else { return }
-        suspended = true
+        guard let closing = lifecycle.background({ [self] saving in
+            if saving { await recorder.stop(interrupted: true) }
+            else { _ = await save(.background) }
+        }) else { return }
         let task = UIApplication.shared.beginBackgroundTask(withName: "保存本章讲解", expirationHandler: nil)
         Task {
-            if busy { await recorder.stop(interrupted: true) }
-            else { await commit(.background) }
+            await closing.value
             if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
-            if returning { resume() }
         }
     }
 
-    func resume() {
-        guard suspended else { return }
-        if busy { returning = true; return }
-        returning = false
-        suspended = false
-        clock = OutputClock(elapsed: draft.editor.elapsed)
-    }
+    func resume() { lifecycle.resume() }
 }
