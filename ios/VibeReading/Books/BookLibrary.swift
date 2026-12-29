@@ -106,7 +106,10 @@ actor BookLibrary {
     let root: URL
     typealias Write = @Sendable (Data, URL) throws -> Void
     var organizationSessions: [String: UUID] = [:]
+    // 旧目录草稿撤销至空白后，只有原编辑器能在本次打开期间重做。
+    var emptiedOutputDrafts: [OutputScope: (revision: UUID, id: UUID, parent: UUID?)] = [:]
     let writeOrganization: Write
+    let writeOutput: Write
     let writeChapters: Write
     let writeCurrent: Write
     let covers = NSCache<NSString, CachedLibraryCover>()
@@ -115,10 +118,12 @@ actor BookLibrary {
 
     init(root: URL = defaultRoot, writeCurrent: @escaping Write = AtomicFiles.write,
          writeOrganization: @escaping Write = AtomicFiles.write,
+         writeOutput: @escaping Write = AtomicFiles.write,
          writeChapters: @escaping Write = AtomicFiles.write, renderCover: RenderCover? = nil) {
         self.root = root
         self.writeCurrent = writeCurrent
         self.writeOrganization = writeOrganization
+        self.writeOutput = writeOutput
         self.writeChapters = writeChapters
         let renderer = LibraryCoverRenderer()
         self.renderCover = renderCover ?? { file, id, version in

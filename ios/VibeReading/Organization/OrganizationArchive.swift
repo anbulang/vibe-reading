@@ -71,6 +71,8 @@ struct OrganizationArchive: Sendable, Equatable {
         var processed: Set<String> = []
         // 跟随书目内的章范围，不随重整切换版次。旧档没有这一项。
         var mapEdits: ChapterMapEdits?
+        // 旧章缺少时间时保留原来最近章的提示，不拿打开书的时间代替。
+        var organizedAt: Date?
 
         mutating func select(_ local: Edition) {
             guard !latest.matches(local) else { return }
@@ -164,7 +166,10 @@ struct OrganizationArchive: Sendable, Equatable {
             record.status = .running(task)
             request = task
         }
-        if makeRecent && (!automatic || existing != record) { contents.recentPages = materials.pages }
+        if makeRecent && (!automatic || existing != record) {
+            record.organizedAt = .now
+            contents.recentPages = materials.pages
+        }
         if let index { contents.records[index] = record }
         else { contents.records.append(record) }
         return request

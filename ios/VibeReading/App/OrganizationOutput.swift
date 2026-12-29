@@ -58,20 +58,24 @@ struct OrganizationOutput: View {
     let select: (OrganizationRoute) -> Void
     let showSettings: () -> Void
     let showReader: () -> Void
-    @State private var catalog: OrganizationCatalog?
+    @State private var home: OutputHome?
     @State private var failed = false
     @State private var reload = 0
 
     var body: some View {
         Group {
-            if let destination = route ?? catalog?.single {
-                OrganizationDetail(session: session, route: destination, select: select, showReader: showReader)
+            if let destination = route ?? home?.single {
+                OrganizationDetail(session: session, route: destination, select: select, showReader: showReader,
+                                   showSettings: showSettings)
                     .id(destination)
                     .safeAreaInset(edge: .top) {
-                        if let catalog, !catalog.unavailable.isEmpty { damaged(catalog).padding(.horizontal) }
+                        if let home, !home.unavailable.isEmpty {
+                            Text("以下材料暂时无法读取：\(home.unavailable.joined(separator: "、"))")
+                                .font(.footnote).foregroundStyle(.orange).padding(.horizontal)
+                        }
                     }
-            } else if let catalog {
-                volumes(catalog)
+            } else if let home {
+                OutputHomeView(home: home, resume: session.book != nil, select: select, read: showReader)
             } else if failed {
                 ContentUnavailableView {
                     Label("暂时无法读取输出", systemImage: "exclamationmark.circle")
@@ -84,54 +88,19 @@ struct OrganizationOutput: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("设置", systemImage: "gearshape", action: showSettings)
-                    .disabled(!session.canNavigate)
+            if route == nil && home?.single == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("设置", systemImage: "gearshape", action: showSettings)
+                        .disabled(!session.canNavigate)
+                }
             }
         }
         .task(id: reload) {
             guard route == nil else { return }
             failed = false
-            do { catalog = try await session.library.organizationCatalog() }
+            do { home = try await session.library.outputHome() }
             catch is CancellationError {}
             catch { failed = true }
-        }
-    }
-
-    private func damaged(_ catalog: OrganizationCatalog) -> some View {
-        Label("这些书的材料暂时无法读取，已保留存档。\(catalog.unavailable.joined(separator: "、"))",
-              systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange)
-    }
-
-    @ViewBuilder private func volumes(_ catalog: OrganizationCatalog) -> some View {
-        if catalog.books.isEmpty && catalog.unavailable.isEmpty {
-            ContentUnavailableView {
-                Label("还没有整理好的章节", systemImage: "rectangle.stack")
-            } description: {
-                Text("读到章末时会在本机整理。也可以从阅读页的目录菜单整理本章。")
-            } actions: {
-                if session.book != nil { Button("继续阅读", action: showReader) }
-            }
-        } else {
-            List {
-                if !catalog.unavailable.isEmpty { damaged(catalog) }
-                ForEach(catalog.books) { volume in
-                    Section(volume.title) {
-                        ForEach(volume.chapters, id: \.pages) { chapter in
-                            Button { select(volume.route(for: chapter)) } label: {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(chapter.title).foregroundStyle(.primary)
-                                        Text(chapter.pageLabel).font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                                }.frame(minHeight: 44).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -141,6 +110,14 @@ private struct OrganizationDetail: View {
     let route: OrganizationRoute
     let select: (OrganizationRoute) -> Void
     let showReader: () -> Void
+    let showSettings: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var lesson: OutputSession?
+    @State private var opening = true
+    @State private var materials = false
+    @State private var visit = OutputMaterialVisit()
+    @State private var outputFailed = false
     @State private var previous = false
     @State private var display = OrganizationOutputState()
     @State private var showingOutline = false
@@ -168,14 +145,36 @@ private struct OrganizationDetail: View {
 
     var body: some View {
         Group {
-            if display.failed {
+            if let lesson, !materials {
+                OutputWorkspace(session: lesson) {
+                    visit.requestedPrevious = false
+                    lesson.surface.text.resignFirstResponder()
+                    materials = true
+                }
+            } else if opening && lesson == nil {
+                ProgressView("正在准备章节…")
+            } else if display.failed {
                 ContentUnavailableView {
                     Label("材料暂时无法读取", systemImage: "exclamationmark.circle")
                 } description: { Text("请核对本机书籍、目录和整理存档。原文件已保留。") }
                 actions: { Button("重新读取") { refresh += 1 } }
             } else if let snapshot = display.snapshot, snapshot.review.previous == previous {
                 detail(snapshot)
+                    .onChange(of: display.generation, initial: true) {
+                        guard materials, let lesson, lesson.scope == OutputScope(snapshot.review),
+                              let hint = visit.take() else { return }
+                        lesson.reference(hint)
+                    }
                     .safeAreaInset(edge: .top, spacing: 0) {
+                        if let lesson, !lesson.recorder.state.idle {
+                            OutputRecordingControls(session: lesson)
+                        }
+                        if outputFailed {
+                            HStack {
+                                Text("暂时无法读取讲解，已保留原文件。").font(.footnote)
+                                Button("重试") { refresh += 1 }.frame(minHeight: 44)
+                            }.foregroundStyle(.orange)
+                        }
                         if snapshot.isLastRead {
                             HStack {
                                 Label("上次读取 · 只读", systemImage: "exclamationmark.circle")
@@ -199,7 +198,38 @@ private struct OrganizationDetail: View {
             }
         }
         .disabled(activity)
-        .navigationBarBackButtonHidden(activity)
+        .navigationBarBackButtonHidden(activity || lesson != nil)
+        .toolbar {
+            if let lesson {
+                ToolbarItem(placement: .topBarLeading) {
+                    if materials {
+                        Button("返回讲解", systemImage: "chevron.left") {
+                            previous = false
+                            materials = false
+                        }.accessibilityIdentifier("output.return").disabled(activity)
+                    } else {
+                        Button("返回", systemImage: "chevron.left") {
+                            Task { if await lesson.commit(.leave) { dismiss() } }
+                        }.accessibilityIdentifier("output.back").disabled(lesson.busy || activity)
+                    }
+                }
+            }
+            if lesson == nil || materials {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("设置", systemImage: "gearshape") {
+                        Task { if await canLeave() { showSettings() } }
+                    }.disabled(!session.canNavigate || activity)
+                }
+            }
+        }
+        .onChange(of: phase) {
+            if phase == .background { lesson?.background() }
+            if phase == .active { lesson?.resume() }
+        }
+        .onDisappear {
+            guard let lesson, !lesson.recorder.state.idle || lesson.draft.status == .pending else { return }
+            Task { await lesson.commit(.leave) }
+        }
         .overlay { if activity { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
         .task(id: load) { [key = load] in
             guard !Task.isCancelled, key == load else { return }
@@ -207,9 +237,25 @@ private struct OrganizationDetail: View {
             do {
                 let latest = try await session.outputSnapshot(route, previous: key.previous)
                 guard !Task.isCancelled, key == load else { return }
+                let preparing = !key.previous && !latest.readOnly
+                let referencing = lesson != nil && (!key.previous || (materials && visit.requestedPrevious == true))
+                var guide: OutputGuide?
+                if latest.review.edition != nil, preparing || referencing {
+                    guide = await Task.detached(priority: .userInitiated) {
+                        OutputGuide(snapshot: latest, supplements: key.supplements)
+                    }.value
+                    guard !Task.isCancelled, key == load else { return }
+                }
                 display.receive(latest, for: token)
+                guard display.generation == token else { return }
+                visit.loaded = guide?.hint(nil)
+                if preparing, let guide {
+                    await prepareLesson(latest, guide: guide, key: key)
+                }
+                if !Task.isCancelled, key == load { opening = false }
             } catch {
                 guard !Task.isCancelled, key == load else { return }
+                opening = false
                 display.fail(token, previous: key.previous)
             }
         }
@@ -223,6 +269,35 @@ private struct OrganizationDetail: View {
                 ? "调整已保存，暂时无法刷新。重新读取成功前只能浏览上次读取的材料。"
                 : "未能刷新，仍显示上次读取的材料。重新读取成功前只能浏览。"))
         }
+    }
+
+    private func prepareLesson(_ snapshot: OrganizationSnapshot, guide: OutputGuide, key: Load) async {
+        let scope = OutputScope(snapshot.review)
+        let legacy = snapshot.review.chapter == nil
+        do {
+            if let lesson {
+                guard lesson.scope == scope else { throw OutputStoreError.outdated }
+                lesson.replaceGuide(guide, legacy: legacy)
+            } else {
+                let archive = try await session.library.loadOutput(scope)
+                guard !Task.isCancelled, key == load, !legacy || !archive.takes.isEmpty else { return }
+                lesson = try OutputSession(library: session.library, archive: archive, guide: guide, legacy: legacy)
+            }
+            outputFailed = false
+        } catch {
+            guard !Task.isCancelled, key == load else { return }
+            outputFailed = true
+        }
+    }
+
+    private func canLeave() async -> Bool {
+        guard let lesson else { return true }
+        guard await lesson.commit(.leave) else {
+            previous = false
+            materials = false
+            return false
+        }
+        return true
     }
 
     private func saveMap(_ change: ChapterMapChange, from snapshot: OrganizationSnapshot, generation: UUID) async throws {
@@ -251,6 +326,7 @@ private struct OrganizationDetail: View {
         let editable = active && snapshot.editable && display.canPersist(generation)
         let actions = OrganizationActions(editable: editable, locate: { location in
             perform {
+                guard await canLeave() else { return }
                 try await session.openSource(location, from: snapshot)
                 showReader()
             }
@@ -358,6 +434,7 @@ private struct OrganizationDetail: View {
             if review.record?.previous != nil {
                 Button(previous ? "查看最新版" : "查看上一版") {
                     previous.toggle()
+                    if self.materials { visit.requestedPrevious = previous }
                     notice = nil
                 }.frame(minHeight: 44).accessibilityIdentifier("organization.previous")
             }
@@ -390,7 +467,10 @@ private struct OrganizationDetail: View {
                     let index = other.latest.materials
                     let range = Chapter(title: index.chapter, pages: index.pages)
                     Button("回看 \(index.chapter) · \(range.pageLabel)") {
-                        select(.init(bookID: index.bookID, pages: index.pages, entryID: review.archive.origin.entryID))
+                        perform {
+                            guard await canLeave() else { return }
+                            select(.init(bookID: index.bookID, pages: index.pages, entryID: review.archive.origin.entryID))
+                        }
                     }
                 }
             }

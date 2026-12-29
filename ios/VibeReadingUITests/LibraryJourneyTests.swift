@@ -192,7 +192,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(warning.waitForExistence(timeout: 6))
         assertPage("确认删除", in: app)
         for text in ["无法撤销", "本机 PDF 副本", "分组归属", "阅读进度", "手动分章", "卡片",
-                     "对话", "草稿", "手写", "原始 PDF 不受影响"] {
+                     "对话", "草稿", "手写", "讲解草稿", "历次讲解", "录音", "录屏", "原始 PDF 不受影响"] {
             XCTAssertTrue(warning.label.contains(text), text)
         }
         let current = currentID.replacingOccurrences(of: "library.book.", with: "library.batch.review.")
@@ -817,7 +817,7 @@ final class LibraryJourneyTests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 6))
         let warning = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "无法撤销")).firstMatch
         XCTAssertTrue(warning.exists)
-        for item in ["本机 PDF 副本", "分组归属", "阅读进度", "手动分章", "卡片", "对话", "草稿", "手写", "原始 PDF 不受影响"] {
+        for item in ["本机 PDF 副本", "分组归属", "阅读进度", "手动分章", "卡片", "对话", "草稿", "手写", "讲解草稿", "历次讲解", "录音", "录屏", "原始 PDF 不受影响"] {
             XCTAssertTrue(warning.label.contains(item), item)
         }
         tap(alert.buttons["取消"])

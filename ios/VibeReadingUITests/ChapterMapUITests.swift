@@ -17,6 +17,7 @@ final class ChapterMapUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: app.buttons["reader.output"])],
                                     timeout: 12), .completed)
         tap("reader.output")
+        tap("output.materials")
         let canvas = app.descendants(matching: .any)["map.canvas"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 8))
         tap("map.zoomIn")
@@ -31,6 +32,7 @@ final class ChapterMapUITests: XCTestCase {
         XCTAssertTrue(app.buttons["card.sample"].wait(for: \.isSelected, toEqual: true, timeout: 8))
         tap("library.open")
         tap("library.output")
+        tap("output.materials")
         XCTAssertTrue(canvas.waitForExistence(timeout: 8))
         tap("map.readable")
         tap("map.card")
@@ -64,6 +66,7 @@ extension ChapterMapUITests {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: app.buttons["reader.output"])],
                                     timeout: 12), .completed)
         tap("reader.output")
+        tap("output.materials")
         tap("map.readable")
         tap("map.card")
         tap("map.rename")
@@ -102,6 +105,7 @@ extension ChapterMapUITests {
             let ready = NSPredicate(format: "value CONTAINS %@ OR value CONTAINS %@", "已整理", "部分整理")
             XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: output)], timeout: 12), .completed)
             tap(output)
+            tap(app.buttons["output.materials"])
             tap(app.buttons["map.index"].firstMatch)
             XCTAssertTrue(button(app, "map.link", containing: "AI 建议 · 支持").waitForExistence(timeout: 8))
             return app

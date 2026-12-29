@@ -5,13 +5,15 @@ struct ChapterMapCanvas: View {
     let scene: ChapterMapScene
     let review: ChapterMapReview
     @Binding var input: ChapterMapInteraction
+    var guide: OutputGuide?
+    var selected: UUID?
     let perform: (ChapterMapIntent) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { proxy in
                 ChapterMapNodes(scene: scene, review: review, layout: input.preview ?? scene.layout, viewport: input.viewport,
-                                dragging: input.preview != nil, perform: perform)
+                                dragging: input.preview != nil, guide: guide, selected: selected, perform: perform)
                     .background(Color(uiColor: .systemGroupedBackground))
                     .overlay {
                         MapTouchSurface { event in

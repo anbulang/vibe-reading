@@ -28,7 +28,9 @@ struct OrganizationCatalog: Sendable {
 }
 
 extension BookLibrary {
-    func organizationCatalog() throws -> OrganizationCatalog {
+    func organizationCatalog(
+        visit: (OrganizationCatalog.Volume, OrganizationArchive) throws -> Void = { _, _ in }
+    ) throws -> OrganizationCatalog {
         let shelf = try shelf()
         let codes = ShelfBook.distinguishingCodes(for: shelf)
         var result = OrganizationCatalog()
@@ -47,7 +49,10 @@ extension BookLibrary {
                     lhs.id == rhs.id ? lhs.pages.upperBound < rhs.pages.upperBound : lhs.id < rhs.id
                 }
                 if !chapters.isEmpty {
-                    result.books.append(.init(id: item.id, title: title, entryID: item.entryID, chapters: chapters))
+                    let volume = OrganizationCatalog.Volume(id: item.id, title: title, entryID: item.entryID,
+                                                            chapters: chapters)
+                    try visit(volume, archive)
+                    result.books.append(volume)
                 }
             } catch is CancellationError { throw CancellationError() }
             catch { result.unavailable.append(title) }

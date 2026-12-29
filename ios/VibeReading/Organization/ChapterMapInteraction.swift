@@ -122,6 +122,11 @@ struct ChapterMapInteraction {
         viewport.zoom(to: viewport.scale * factor, at: center)
     }
 
+    mutating func focus(on point: CGPoint, scale: CGFloat) {
+        cancel()
+        viewport.focus(on: point, scale: scale)
+    }
+
     mutating func readable(in scene: ChapterMapScene) {
         cancel()
         let frame = scene.map.cards.lazy.compactMap { scene.layout.frames[.card($0.id)] }.first ?? scene.layout.topic
