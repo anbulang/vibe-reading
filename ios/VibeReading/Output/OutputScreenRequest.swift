@@ -1,10 +1,16 @@
 import Foundation
 
+/// 中断时可能已有可播放的原件。未能发布本轮文件时，不能再按路径认领其他片段。
+enum OutputScreenStop: Sendable, Equatable {
+    case stopped, interrupted, noFile
+    var canInspect: Bool { self != .noFile }
+}
+
 @MainActor
 protocol OutputScreenCapture: AnyObject {
     func start(microphone: Bool) async throws -> Bool
     func cancelSelection()
-    func stop(saving: Bool) async -> Bool
+    func stop(saving: Bool) async -> OutputScreenStop
     func discard() async
 }
 
@@ -13,7 +19,7 @@ final class OutputScreenRequest {
     private static weak var owner: OutputScreenRequest?
     private let capture: any OutputScreenCapture
     private var opening: Task<Bool, Error>?
-    private var closing: Task<Bool, Never>?
+    private var closing: Task<OutputScreenStop, Never>?
 
     init?(_ capture: any OutputScreenCapture) {
         guard Self.owner == nil else { return nil }
@@ -38,18 +44,18 @@ final class OutputScreenRequest {
         }
     }
 
-    func close(discard: Bool) async -> Bool {
+    func close(discard: Bool) async -> OutputScreenStop {
         if let closing { return await closing.value }
-        let work = Task {
+        let work = Task<OutputScreenStop, Never> {
             defer { if Self.owner === self { Self.owner = nil } }
             if discard {
                 opening?.cancel()
                 capture.cancelSelection()
             }
-            guard let opening, (try? await opening.value) != nil else { return false }
+            guard let opening, (try? await opening.value) != nil else { return .noFile }
             // ReplayKit 的授权窗口无法由应用撤回。迟到的成功也要先停，等回调后再丢弃。
             let stopped = await capture.stop(saving: !discard)
-            if discard { await capture.discard() }
+            if discard { await capture.discard(); return .noFile }
             return stopped
         }
         closing = work

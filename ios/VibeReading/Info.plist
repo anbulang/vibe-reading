@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>仅在你选择录屏时记录本应用内的讲解画面，包括你打开的材料，保存在本机供回看。</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>仅在你选择录音或带声音的录屏时录下讲解，保存在本机，方便对照板书回听。</string>
     <key>UIApplicationSceneManifest</key>

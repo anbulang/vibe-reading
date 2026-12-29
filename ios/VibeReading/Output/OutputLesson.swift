@@ -52,6 +52,8 @@ struct OutputBoard: Codable, Equatable, Sendable {
 struct OutputHint: Codable, Equatable, Sendable {
     let cardID: UUID?
     let version: String
+    // 单卡与早期整章记录没有版次。旧章提示保留时点，不能核实为最新版。
+    var previous: Bool?
     var time = 0
 }
 

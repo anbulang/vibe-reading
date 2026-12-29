@@ -2,6 +2,49 @@ import XCTest
 @testable import VibeReading
 
 final class OutputRecordingTests: XCTestCase {
+    func testScreenAndMicrophonePurposesCoverOnlyLocalRecording() throws {
+        #if os(macOS)
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: ios.appendingPathComponent("VibeReading/Info.plist"))
+        let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #else
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        #endif
+        let screen = try XCTUnwrap(info["NSScreenCaptureUsageDescription"] as? String)
+        XCTAssertTrue(screen.contains("本应用") && screen.contains("本机"))
+        let audio = try XCTUnwrap(info["NSMicrophoneUsageDescription"] as? String)
+        XCTAssertFalse(audio.isEmpty)
+        XCTAssertNotEqual(screen, audio)
+        for key in ["NSCameraUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"] {
+            XCTAssertNil(info[key], key)
+        }
+    }
+
+    @MainActor
+    func testUnsealedRecordingNeverInheritsSavedLabelFromEarlierWriting() async throws {
+        let scope = OutputScope(bookID: "demo", entryID: nil, pages: 0..<1)
+        let draft = OutputDraft(archive: OutputArchive(scope: scope)) { $0 }
+        var recording = OutputRecording()
+        draft.edit { $0.type("先写下想法", at: 0) }
+        let saved = await draft.flush()
+        XCTAssertTrue(saved)
+        XCTAssertNotNil(draft.saveLabel(writing: false, recording: recording))
+        XCTAssertNil(draft.saveLabel(writing: true, recording: recording))
+
+        let token = try XCTUnwrap(recording.request(.audio))
+        XCTAssertTrue(recording.started(token, microphone: true, at: 0))
+        XCTAssertNil(draft.saveLabel(writing: false, recording: recording))
+        _ = try XCTUnwrap(recording.stop(pause: false, at: 640))
+        XCTAssertNil(draft.saveLabel(writing: false, recording: recording))
+        let clip = try XCTUnwrap(recording.closed(token, duration: 640, hasAudio: true))
+        draft.edit { $0.append(clip) }
+        XCTAssertEqual(draft.status, .pending)
+        let flushed = await draft.flush()
+        XCTAssertTrue(flushed)
+        XCTAssertNotNil(draft.saveLabel(writing: false, recording: recording))
+    }
+
     @MainActor
     func testCancelLateScreenSuccessStopsOnceBeforeDiscardAndReleasesRecorder() async throws {
         let capture = DeferredScreen()
@@ -140,11 +183,11 @@ private final class DeferredScreen: OutputScreenCapture {
         events.append("取消")
     }
 
-    func stop(saving: Bool) async -> Bool {
+    func stop(saving: Bool) async -> OutputScreenStop {
         events.append(saving ? "保存" : "停止")
         await Task.yield()
         events.append("系统确认停止")
-        return true
+        return .stopped
     }
 
     func discard() async { events.append("丢弃") }

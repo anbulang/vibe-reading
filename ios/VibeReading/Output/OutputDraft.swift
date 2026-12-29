@@ -41,6 +41,16 @@ final class OutputDraft {
         self.write = write
     }
 
+    /// 上次保存的板书不能代表正在录制或收尾的媒体也已落盘。
+    func saveLabel(writing: Bool, recording: OutputRecording) -> String? {
+        guard !writing, recording.idle else { return nil }
+        switch status {
+        case .saved: return "已保存"
+        case .pending: return "保存中…"
+        case .empty, .failed: return nil
+        }
+    }
+
     var reviewing: OutputTake? { editor.reviewing }
     var archive: OutputArchive { editor.archive }
 
