@@ -485,7 +485,9 @@ extension ChapterMapReviewTests {
             let level = ChapterMapPresentation(scale: scale)
             for (id, ordinal) in [(first, 1), (second, 2)] {
                 let card = try XCTUnwrap(review.map[id])
-                let label = review.cardHeaderLabel(card, level: level)
+                let label = level.structureOnly
+                    ? ChapterMapCardContent(card).overviewLabel(at: review.position(card), level: level)
+                    : review.cardHeaderLabel(card, level: level)
                 XCTAssertTrue(label.hasPrefix("第 1 页 · 本页第 \(ordinal) 处"), label)
                 if level.structureOnly { XCTAssertTrue(label.contains("同一个标题")) }
                 XCTAssertFalse(label.contains("未发草稿"))
@@ -543,5 +545,176 @@ extension ChapterMapReviewTests {
         var annotated = ChapterMapDraft(.title(.card(id)), map: project(), generation: UUID())
         annotated.text = ""
         XCTAssertFalse(annotated.hidesCardByClearingTitle)
+    }
+}
+
+extension ChapterMapReviewTests {
+    private func faces(in snapshot: OrganizationSnapshot, cards: ChapterCards) throws -> ChapterMap {
+        let outline = try ChapterOutline.read(book: snapshot.review.book, chapter: XCTUnwrap(snapshot.review.chapter))
+        let sections = ChapterMaterials.make(outline: outline, cards: cards).sections
+        return ChapterMap(review: snapshot.review, sections: sections, cards: cards,
+                          edits: .init(), supplements: true, current: true)
+    }
+
+    func testCardLeadsWithMarkedExcerptOnceAndKeepsRenamedCardAndNoteSeparate() async throws {
+        let snapshot = try await sample()
+        let book = snapshot.review.book
+        var cards = ChapterCards()
+        let first = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        let second = try cards.upsert(text("Alpha", in: book, options: .backwards), action: .mark(.green))
+        let title = String(repeating: "我理解的条件和限制", count: 8)
+        cards.update(second) {
+            $0.customTitle = " Alpha\n"
+            $0.note = "个人想法"
+        }
+        let original = try faces(in: snapshot, cards: cards)
+        for (id, color) in [(first, HighlightColor.yellow), (second, .green)] {
+            let face = ChapterMapCardContent(try XCTUnwrap(original[id]))
+            XCTAssertEqual(face.source, .excerpt)
+            XCTAssertNil(face.title)
+            XCTAssertEqual(face.text, "Alpha")
+            XCTAssertEqual(face.highlight, color)
+            XCTAssertEqual(face.note, id == second ? "个人想法" : nil)
+            XCTAssertEqual(face.page, 1)
+        }
+        cards.update(second) { $0.customTitle = title }
+        cards.removeHighlight(second)
+        let renamed = try faces(in: snapshot, cards: cards)
+        let face = ChapterMapCardContent(try XCTUnwrap(renamed[second]))
+        XCTAssertEqual(face.title, title)
+        XCTAssertEqual(face.text, "Alpha")
+        XCTAssertNil(face.highlight)
+        XCTAssertEqual(face.note, "个人想法")
+    }
+
+    func testCardShowsOnlyCollectedQuestionWithoutMarkingItAsOriginalText() async throws {
+        let snapshot = try await sample()
+        var cards = snapshot.cards
+        let id = try XCTUnwrap(cards.items.first?.id)
+        let copy = try XCTUnwrap(inkSamples(snapshot).first?.copy)
+        cards.update(id) {
+            $0.attachments = [copy]
+            $0.note = "自己的判断"
+            $0.conversation.draft = "不要展示草稿"
+        }
+        let face = ChapterMapCardContent(try XCTUnwrap(faces(in: snapshot, cards: cards)[id]))
+        XCTAssertEqual(face.source, .question)
+        XCTAssertEqual(face.title, "同一个标题")
+        XCTAssertEqual(face.text, "更正上一条回答：请核对。")
+        XCTAssertNil(face.highlight)
+        XCTAssertNil(face.ink)
+        XCTAssertEqual(face.note, "自己的判断")
+        XCTAssertEqual(face.messageCount, 33)
+        XCTAssertTrue(face.unanswered)
+        XCTAssertEqual(face.attachmentCount, 1)
+    }
+
+    func testHandwritingUsesPrimaryCopyEvenIfBrokenAndNeverSubstitutesRecognition() async throws {
+        let snapshot = try await sample()
+        let copy = try XCTUnwrap(inkSamples(snapshot).first?.copy)
+        let broken = InkAttachment(page: copy.page, region: copy.region, geometry: copy.geometry,
+                                   drawingData: Data([1]), recognizedText: "误识别")
+        XCTAssertThrowsError(try PKDrawing(data: broken.drawingData))
+        for primary in [copy, broken] {
+            let id = UUID()
+            var cards = ChapterCards()
+            cards.insert(.init(id: id, source: .ink(primary.page, primary.region), inkCopies: [primary]))
+            let map = try faces(in: snapshot, cards: cards)
+            let face = ChapterMapCardContent(try XCTUnwrap(map[id]))
+            XCTAssertEqual(face.source, .handwriting)
+            XCTAssertEqual(face.ink, primary)
+            XCTAssertNil(face.title)
+            XCTAssertNil(face.text)
+            XCTAssertEqual(face.page, 1)
+            XCTAssertEqual(face.attachmentCount, 1)
+        }
+    }
+
+    func testAcceptedSupplementStaysAttributedAfterPersonalRename() async throws {
+        let snapshot = try await sample()
+        let anchor = try text("Beta", in: snapshot.review.book, page: 1)
+        let item = OrganizationItem(kind: .supplement, sectionID: try XCTUnwrap(snapshot.sections.last?.id),
+                                    title: "AI 的补充标题", summary: "补充说明", anchors: [anchor])
+        let id = UUID()
+        var cards = ChapterCards()
+        cards.insert(.init(id: id, source: .text(anchor), acceptedSupplement: item))
+        for title in [nil, "我改的标题"] {
+            cards.update(id) {
+                $0.customTitle = title
+                $0.conversation.append(.reader, text: "我的问题", quote: nil)
+            }
+            let face = ChapterMapCardContent(try XCTUnwrap(faces(in: snapshot, cards: cards)[id]))
+            XCTAssertEqual(face.source, .accepted)
+            XCTAssertEqual(face.title, title ?? "AI 的补充标题")
+            XCTAssertEqual(face.text, "Beta")
+            XCTAssertEqual(face.page, 2)
+            XCTAssertNil(face.highlight)
+            XCTAssertTrue(face.unanswered)
+        }
+    }
+}
+
+extension ChapterMapReviewTests {
+    func testCardOverviewReadsVisibleMetadataOnlyAtTheOverviewScale() async throws {
+        let snapshot = try await sample()
+        let id = try XCTUnwrap(snapshot.cards.items.first?.id)
+        let copy = try XCTUnwrap(inkSamples(snapshot).first?.copy)
+        var cards = snapshot.cards
+        cards.update(id) {
+            $0.attachments = [copy]
+            $0.note = "隐藏备注"
+        }
+        var sections = snapshot.sections
+        let index = try XCTUnwrap(sections[0].cards.firstIndex { $0.id == id })
+        let entry = sections[0].cards[index]
+        sections[0].cards[index] = .init(id: id, needsReview: true, attachmentIDs: [copy.id],
+                                         messages: entry.messages)
+        let material = OrganizationSnapshot(review: snapshot.review, cards: cards, sections: sections,
+            active: true, recordUnavailable: false, outdated: false, suggestionsCurrent: true)
+        let review = ChapterMapReview(material.chapterMap(supplements: true))
+        let card = try XCTUnwrap(review.map[id])
+        let content = ChapterMapCardContent(card)
+        let position = review.position(card)
+        func header(_ scale: CGFloat) -> String {
+            let level = ChapterMapPresentation(scale: scale)
+            return level.structureOnly ? content.overviewLabel(at: position, level: level)
+                : review.cardHeaderLabel(card, level: level)
+        }
+
+        let base = "\(position) · 我的提问 · 同一个标题"
+        XCTAssertEqual(header(0.279), base)
+        for scale: CGFloat in [0.28, 0.499] {
+            XCTAssertEqual(header(scale), "\(base) · 待核对 · 手写 1 份 · 对话 33 条 · 未答")
+        }
+        XCTAssertEqual(header(0.50), position)
+        let clue = try XCTUnwrap(OutputGuide(snapshot: material).cardClue(id))
+        XCTAssertEqual(clue.spoken, "\(position) · 我的提问 · 更正上一条回答：请核对。")
+    }
+
+    func testUntitledQuestionOverviewReadsTheDisplayedQuestionAtItsOwnPosition() async throws {
+        let snapshot = try await sample()
+        var cards = snapshot.cards
+        let id = try XCTUnwrap(cards.items.first?.id)
+        cards.update(id) {
+            $0.customTitle = nil
+            $0.conversation = .init()
+            $0.conversation.append(.reader, text: "如何区分两次出现？", quote: "Alpha")
+            $0.conversation.append(.assistant, text: "按位置区分", quote: "Alpha")
+            $0.conversation.draft = "未发送"
+        }
+        let map = try faces(in: snapshot, cards: cards)
+        let card = try XCTUnwrap(map[id])
+        let review = ChapterMapReview(map)
+        let content = ChapterMapCardContent(card)
+        let level = ChapterMapPresentation(scale: 0.4)
+        XCTAssertTrue(level.structureOnly && level.showCardTitles)
+        XCTAssertEqual(content.overviewHeading, "如何区分两次出现？")
+        let spoken = content.overviewLabel(at: review.position(card), level: level)
+        XCTAssertTrue(spoken.hasPrefix("第 1 页 · 本页第 1 处"), spoken)
+        XCTAssertTrue(spoken.contains("我的提问"), spoken)
+        XCTAssertTrue(spoken.hasSuffix("如何区分两次出现？ · 对话 2 条"), spoken)
+        for hidden in ["Alpha", "按位置区分", "未发送"] {
+            XCTAssertFalse(spoken.contains(hidden), spoken)
+        }
     }
 }

@@ -8,13 +8,15 @@ struct ChapterMapCanvas: View {
     var guide: OutputGuide?
     var selected: UUID?
     let perform: (ChapterMapIntent) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    private var style: ChapterMapStyle { .init(guided: guide != nil, scheme: scheme) }
 
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { proxy in
                 ChapterMapNodes(scene: scene, review: review, layout: input.preview ?? scene.layout, viewport: input.viewport,
                                 dragging: input.preview != nil, guide: guide, selected: selected, perform: perform)
-                    .background(Color(uiColor: .systemGroupedBackground))
                     .overlay {
                         MapTouchSurface { event in
                             switch event {
@@ -34,40 +36,58 @@ struct ChapterMapCanvas: View {
                         input.update(bounds: scene.layout.bounds, size: proxy.size)
                     }
             }
-            Divider()
-            HStack(spacing: 2) {
-                control("缩小", "minus", id: "map.zoomOut") { input.zoom(by: 0.8) }
-                Text(input.viewport.scale, format: .percent.precision(.fractionLength(0)))
-                    .font(.system(size: 15, weight: .medium)).monospacedDigit()
-                    .frame(minWidth: 52)
-                control("放大", "plus", id: "map.zoomIn") { input.zoom(by: 1.25) }
-                Spacer(minLength: 2)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        Button("适应画布", systemImage: "arrow.up.left.and.arrow.down.right") { input.fit() }
-                            .frame(minHeight: 44).accessibilityIdentifier("map.fit")
-                        Button("读卡 100%", systemImage: "rectangle.center.inset.filled") { input.readable(in: scene) }
-                            .frame(minHeight: 44).accessibilityIdentifier("map.readable")
-                    }.fixedSize()
-                    HStack(spacing: 2) {
-                        control("适应画布", "arrow.up.left.and.arrow.down.right", id: "map.fit") { input.fit() }
-                        Button("读卡") { input.readable(in: scene) }
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(minWidth: 48, minHeight: 44)
-                            .accessibilityLabel("回到 100% 读卡").accessibilityIdentifier("map.readable")
-                    }
-                }
-            }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 8)
+            tools
+                .padding(.leading, 12)
+                .padding(.trailing, guide == nil ? 12 : 16)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(style.canvas)
         .onDisappear { input.cancel() }
     }
 
-    private func control(_ title: String, _ symbol: String, id: String, action: @escaping () -> Void) -> some View {
+    private var tools: some View {
+        HStack(spacing: 0) {
+            control("缩小", "minus", id: "map.zoomOut") { input.zoom(by: 0.8) }
+            Text(input.viewport.scale, format: .percent.precision(.fractionLength(0)))
+                .font(.system(size: 15, weight: .medium)).monospacedDigit()
+                .frame(width: 48)
+                .accessibilityIdentifier("map.scale")
+            control("放大", "plus", id: "map.zoomIn") { input.zoom(by: 1.25) }
+            Divider().frame(height: 20).padding(.horizontal, 4)
+            control("适应画布", "viewfinder", compact: "适应", id: "map.fit") { input.fit() }
+            control("读卡 100%", "rectangle.center.inset.filled", compact: "读卡", id: "map.readable") {
+                input.readable(in: scene, preferredCardID: selected)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(style.title)
+        .background(style.paper, in: .rect(cornerRadius: 13))
+        .overlay {
+            RoundedRectangle(cornerRadius: 13).strokeBorder(style.secondary.opacity(0.22))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func control(_ title: String, _ symbol: String, compact: String? = nil, id: String,
+                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
-        }.accessibilityLabel(title).accessibilityIdentifier(id)
+            Group {
+                if let compact {
+                    ViewThatFits(in: .horizontal) {
+                        Label(title, systemImage: symbol)
+                            .font(.subheadline.weight(.medium)).padding(.horizontal, 10).fixedSize()
+                        Text(compact).font(.system(size: 15, weight: .medium))
+                    }
+                } else {
+                    Image(systemName: symbol).font(.system(size: 17))
+                }
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
     }
 }
 

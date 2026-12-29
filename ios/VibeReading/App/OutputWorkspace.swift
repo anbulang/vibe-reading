@@ -179,10 +179,13 @@ struct OutputWorkspace: View {
 
     private var clues: some View {
         @Bindable var surface = session.surface
-        return OutputGuideView(guide: session.guide, view: $surface.view, materials: {
+        @Bindable var lesson = session
+        return OutputGuideView(guide: session.guide, view: $surface.view,
+                               temporary: $lesson.folds.temporary, materials: {
             narrowMap = false
             materials()
         }, reference: session.reference)
+        .id(draft.editor.current.id)
     }
 
     private func divider(width: CGFloat, left: CGFloat) -> some View {

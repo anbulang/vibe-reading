@@ -127,10 +127,11 @@ struct ChapterMapInteraction {
         viewport.focus(on: point, scale: scale)
     }
 
-    mutating func readable(in scene: ChapterMapScene) {
-        cancel()
-        let frame = scene.map.cards.lazy.compactMap { scene.layout.frames[.card($0.id)] }.first ?? scene.layout.topic
-        viewport.focus(on: CGPoint(x: frame.midX, y: frame.midY))
+    mutating func readable(in scene: ChapterMapScene, preferredCardID: UUID? = nil) {
+        let frame = preferredCardID.flatMap { scene.layout.frames[.card($0)] }
+            ?? scene.map.cards.lazy.compactMap { scene.layout.frames[.card($0.id)] }.first
+            ?? scene.layout.topic
+        focus(on: CGPoint(x: frame.midX, y: frame.midY), scale: 1)
     }
 
     mutating func begin(at point: CGPoint, in scene: ChapterMapScene) {

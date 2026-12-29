@@ -4,10 +4,10 @@ import SwiftUI
 struct OutputGuideView: View {
     let guide: OutputGuide
     @Binding var view: OutputViewState
+    @Binding var temporary: [ChapterMap.Node: Bool]
     let materials: () -> Void
     let reference: (OutputHint) -> Void
     @State private var input = ChapterMapInteraction()
-    @State private var temporary: [ChapterMap.Node: Bool] = [:]
     @State private var prepared: (request: ChapterMapRequest, scene: ChapterMapScene)?
     @State private var hintVisible = false
     @State private var restored = false
@@ -26,9 +26,15 @@ struct OutputGuideView: View {
             HStack {
                 Text("章节脑图").font(.headline).lineLimit(1)
                 Spacer()
-                Button("查看材料", systemImage: "rectangle.stack", action: materials)
-                    .frame(minHeight: 44).accessibilityIdentifier("output.materials")
-            }.padding(.horizontal, 12)
+                Button(action: materials) {
+                    Label("查看材料", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .layoutPriority(1)
+                .accessibilityIdentifier("output.materials")
+            }
+            .padding(.leading, 12).padding(.trailing, 16)
             Divider()
             if let scene {
                 ChapterMapCanvas(scene: scene, review: guide.review, input: $input, guide: guide,
@@ -40,16 +46,22 @@ struct OutputGuideView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack {
                     if guide.candidates.count > 1 || selected == nil && guide.first != nil {
-                        Button("换个起点") { choose(guide.next(after: selected)) }
-                            .frame(minHeight: 44).disabled(scene == nil).accessibilityIdentifier("output.next")
+                        Button { choose(guide.next(after: selected)) } label: {
+                            Text("换个起点").frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .disabled(scene == nil)
+                        .accessibilityIdentifier("output.next")
                     }
                     Spacer()
                     if let id = selected, let card = guide.map[id] {
-                        Button("看提示", systemImage: "lightbulb") {
+                        Button {
                             reference(guide.hint(id))
                             hintVisible = true
+                        } label: {
+                            Label("看提示", systemImage: "lightbulb")
+                                .frame(minHeight: 44).contentShape(Rectangle())
                         }
-                        .frame(minHeight: 44).accessibilityIdentifier("output.hint")
+                        .accessibilityIdentifier("output.hint")
                         .popover(isPresented: $hintVisible) {
                             OutputCardHint(card: card, position: guide.review.position(card))
                                 .presentationCompactAdaptation(.sheet)
@@ -65,16 +77,13 @@ struct OutputGuideView: View {
             if !restored {
                 restore(scene)
             } else {
-                view.mapCenter = viewport.outputCenter
-                view.mapScale = viewport.scale
+                view.saveMapPosition(viewport, in: scene)
             }
         }
         .task(id: request) { [request] in
-            let expanding = !restored || pendingFocus != nil
-                ? guide.revealing(selected, in: request.temporary) : request.temporary
             let map = guide.map
             let next = await Task.detached(priority: .userInitiated) {
-                ChapterMapScene(map: map, temporary: expanding)
+                ChapterMapScene(map: map, temporary: request.temporary)
             }.value
             guard !Task.isCancelled, request == self.request else { return }
             prepared = (request, next)
@@ -90,18 +99,14 @@ struct OutputGuideView: View {
 
     private func restore(_ scene: ChapterMapScene) {
         restored = true
-        if let center = view.mapCenter, let scale = view.mapScale {
-            input.focus(on: center, scale: scale)
-        } else if let selected, input.viewport.scale < 0.55 {
-            focus(.card(selected), in: scene)
-        } else if selected == nil && input.viewport.scale < 0.45 {
-            input.focus(on: .init(x: scene.layout.topic.midX, y: scene.layout.topic.midY), scale: 0.86)
-        }
+        view.restoreMapPosition(&input, in: scene)
     }
 
     private func focus(_ node: ChapterMap.Node, in scene: ChapterMapScene) {
         guard let frame = scene.layout.frames[node] else { return }
         input.focus(on: CGPoint(x: frame.midX, y: frame.midY), scale: max(0.82, input.viewport.scale))
+        // 即使选卡前已平移到同一位置，仍需更新草稿的定位方式。
+        if case .card = node { view.saveMapPosition(input.viewport, in: scene) }
     }
 
     private func choose(_ id: UUID?) {

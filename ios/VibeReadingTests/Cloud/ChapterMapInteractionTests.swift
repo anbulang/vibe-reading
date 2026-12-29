@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import VibeReading
 
@@ -68,6 +69,60 @@ final class ChapterMapInteractionTests: CloudPDFTestCase {
         XCTAssertEqual(input.viewport, panned)
         input.fit()
         XCTAssertEqual(input.viewport, initial)
+    }
+
+    func testReadCardWithoutVisibleSelectionUsesFirstVisibleCardThenTopic() throws {
+        let scene = try sample(writable: false)
+        let first = scene.map.cards[0]
+        let second = scene.map.cards[1]
+        let hidden = ChapterMap.Node.section(first.groupID.section)
+        let folded = ChapterMapScene(map: scene.map, temporary: [hidden: false])
+        XCTAssertNil(folded.layout.frames[.card(first.id)])
+        let split = CGSize(width: 280, height: 220)
+        var input = ChapterMapInteraction(bounds: scene.layout.bounds, size: split)
+        input.readable(in: scene, preferredCardID: UUID())
+        XCTAssertEqual(scene.hit(input.viewport.outputCenter), .select(.node(.card(first.id))))
+        input.update(bounds: folded.layout.bounds, size: split)
+        for preferred in [first.id, nil] {
+            input.fit()
+            input.readable(in: folded, preferredCardID: preferred)
+            XCTAssertEqual(folded.hit(input.viewport.outputCenter), .select(.node(.card(second.id))))
+        }
+        let empty = ChapterMapScene(map: scene.map, temporary: [hidden: false, .group(second.groupID): false])
+        input.update(bounds: empty.layout.bounds, size: .init(width: 280, height: 96))
+        input.readable(in: empty, preferredCardID: second.id)
+        XCTAssertEqual(input.viewport.scale, 1)
+        XCTAssertTrue(empty.layout.topic.contains(input.viewport.outputCenter))
+    }
+
+    func testNarrowSplitPreservesZoomCenterAndRefitsTheOverviewOnReturn() throws {
+        let scene = try sample(writable: false)
+        let bounds = scene.layout.bounds
+        let wide = CGSize(width: OutputLayout(width: 1024, ratio: 0.45).left, height: 460)
+        let narrow = CGSize(width: OutputLayout(width: 760, ratio: 0.2).left, height: 420)
+        XCTAssertEqual(narrow.width, 280)
+        var input = ChapterMapInteraction(bounds: bounds, size: wide)
+        let full = input.viewport
+        input.zoom(by: 2)
+        XCTAssertEqual(input.viewport.outputCenter, full.outputCenter)
+        let start = CGPoint(x: wide.width / 2, y: wide.height / 2)
+        input.begin(at: start, in: scene)
+        input.move(to: CGPoint(x: start.x - 32, y: start.y + 10), in: scene)
+        XCTAssertNil(input.end(in: scene))
+        let zoomed = input.viewport
+        XCTAssertNotEqual(zoomed.outputCenter, full.outputCenter)
+        input.update(bounds: bounds, size: narrow)
+        XCTAssertEqual(input.viewport.scale, zoomed.scale)
+        XCTAssertEqual(input.viewport.outputCenter, zoomed.outputCenter)
+        input.update(bounds: bounds, size: wide)
+        XCTAssertEqual(input.viewport, zoomed)
+        input.fit()
+        input.update(bounds: bounds, size: narrow)
+        XCTAssertLessThan(input.viewport.scale, full.scale)
+        XCTAssertEqual(input.viewport.screenPoint(.init(x: bounds.minX, y: bounds.midY)).x, 0, accuracy: 0.001)
+        XCTAssertEqual(input.viewport.screenPoint(.init(x: bounds.maxX, y: bounds.midY)).x, 280, accuracy: 0.001)
+        input.update(bounds: bounds, size: wide)
+        XCTAssertEqual(input.viewport, full)
     }
 
     func testReadOnlyExpansionIsLocalAndHiddenItemsCannotBeSelected() throws {
@@ -332,5 +387,178 @@ extension ChapterMapInteractionTests {
         XCTAssertTrue(scene.disclosureLabel(section).contains("2.1 First"))
         XCTAssertTrue(scene.disclosureLabel(group).contains("2.1 First"))
         XCTAssertTrue(scene.disclosureLabel(group).contains("我的卡片"))
+    }
+}
+
+extension ChapterMapInteractionTests {
+    private func linkedSnapshot() throws -> OrganizationSnapshot {
+        let book = try makeBook(lines: ["2.1 First\nAlpha.", "2.2 Last\nBeta."])
+        let first = try text("Alpha", in: book)
+        let second = try text("Beta", in: book, page: 1)
+        var cards = ChapterCards()
+        let a = cards.upsert(first, action: .mark(.yellow))
+        let b = cards.upsert(second, action: .mark(.green))
+        cards.update(a) {
+            $0.customTitle = "隐藏标题"
+            $0.conversation.append(.reader, text: "怎么验证？", quote: nil)
+            $0.conversation.append(.assistant, text: "隐藏答案", quote: nil)
+        }
+        cards.update(b) {
+            $0.customTitle = "核对条件"
+            $0.note = "隐藏备注"
+        }
+        let outline = try ChapterOutline.read(book: book, chapter: XCTUnwrap(book.chapters.first))
+        let materials = ChapterMaterials.make(outline: outline, cards: cards)
+        let origin = try OrganizationArchive.Origin(entryID: UUID(), chapterLoadFailed: false,
+            chapterRevision: book.chapterRevision, source: XCTUnwrap(LibrarySourceVersion(book.url)),
+            revision: nil, session: UUID())
+        var archive = OrganizationArchive(origin: origin, contents: .init(bookID: book.id))
+        let task = try XCTUnwrap(archive.begin(materials, version: "links", for: book, automatic: false, send: true))
+        func relation(_ kind: OrganizationRelation.Kind) -> OrganizationRelation {
+            .init(kind: kind, reason: "隐藏依据",
+                  from: .init(cardID: a, sectionID: materials.sections[0].id, anchor: first),
+                  to: .init(cardID: b, sectionID: materials.sections[1].id, anchor: second))
+        }
+        let accepted = relation(.support)
+        XCTAssertTrue(archive.finish(task, items: [], relations: [accepted, relation(.prerequisite)]))
+        try archive.setMapEdits(.init(relations: [.manual(.contrast, from: a, to: b), .accepted(accepted)]),
+                                for: materials.pages)
+        return .init(review: .init(book: book, archive: archive, pages: materials.pages), cards: cards,
+                     sections: materials.sections, active: true, recordUnavailable: false,
+                     outdated: false, suggestionsCurrent: true)
+    }
+
+    func testRelationSpeechKeepsAuthorshipAndOnlyGuidedEndpointsWhileExplaining() throws {
+        let snapshot = try linkedSnapshot()
+        let guide = OutputGuide(snapshot: snapshot)
+        let review = ChapterMapReview(snapshot.chapterMap(supplements: true))
+        let links = ChapterMapScene(map: guide.map).layout.relations
+        XCTAssertEqual(links.count, 3)
+        for link in links {
+            let owner: String
+            switch link.origin {
+            case .manual: owner = "我的关系"
+            case .suggested: owner = "AI 建议"
+            case .accepted: owner = "AI · 已采纳"
+            }
+            let spoken = review.relationLabel(link, guide: guide)
+            XCTAssertTrue(spoken.contains(owner), spoken)
+            XCTAssertTrue(spoken.contains(link.kind.reading), spoken)
+            for clue in ["怎么验证？", "核对条件", "第 1 页", "第 2 页"] {
+                XCTAssertTrue(spoken.contains(clue), spoken)
+            }
+            for privateText in ["隐藏", "Alpha", "Beta"] {
+                XCTAssertFalse(spoken.contains(privateText), spoken)
+            }
+            let expanded = review.relationLabel(link, guide: nil)
+            XCTAssertTrue(expanded.contains(owner))
+            XCTAssertTrue(expanded.contains("隐藏标题"))
+        }
+    }
+
+    func testGuideAndMaterialShareDisclosureBoundaryAndWholeRelationTargets() throws {
+        let snapshot = try linkedSnapshot()
+        let full = ChapterMapScene(map: snapshot.chapterMap(supplements: true))
+        let guided = ChapterMapScene(map: OutputGuide(snapshot: snapshot).map)
+        let section = ChapterMap.Node.section(full.map.sections[0].key)
+        let group = ChapterMap.Node.group(full.map.cards[0].groupID)
+        for node in [section, group] {
+            let frame = try XCTUnwrap(full.layout.frames[node])
+            for scene in [full, guided] {
+                XCTAssertEqual(scene.hit(.init(x: frame.minX + 47.9, y: frame.midY)), .toggle(node, false))
+                XCTAssertEqual(scene.hit(.init(x: frame.minX + 48, y: frame.midY)), .select(.node(node)))
+            }
+        }
+        XCTAssertEqual(full.layout.relations.count, 3)
+        for link in full.layout.relations {
+            for scene in [full, guided] {
+                XCTAssertEqual(scene.hit(.init(x: link.label.minX + 1, y: link.label.minY + 1)),
+                               .select(.relation(link.id)))
+                XCTAssertEqual(scene.hit(.init(x: link.label.maxX - 1, y: link.label.maxY - 1)),
+                               .select(.relation(link.id)))
+            }
+        }
+    }
+
+    func testDisclosureAndCardSymbolsStayVisibleOnBothBackgrounds() throws {
+        let map = try sample().map
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func luminance(_ ink: Color) -> Float {
+                let rgb = ink.resolve(in: environment)
+                return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+            }
+            func contrast(_ symbol: Color, over paper: Color) -> Float {
+                let a = luminance(symbol), b = luminance(paper)
+                return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            }
+            for guided in [false, true] {
+                let style = ChapterMapStyle(guided: guided, scheme: scheme)
+                for tone in style.branches(in: map).values {
+                    XCTAssertGreaterThanOrEqual(contrast(tone.ink, over: style.canvas), 3)
+                }
+                XCTAssertGreaterThanOrEqual(contrast(style.secondary, over: style.paper), 3)
+                XCTAssertGreaterThanOrEqual(contrast(style.pencil, over: style.paper), 3)
+            }
+        }
+    }
+
+    func testBothModesKeepDirectionOriginAndReadableInkWhenZoomedOrDark() throws {
+        let links = try ChapterMapScene(map: linkedSnapshot().chapterMap(supplements: true)).layout.relations
+        XCTAssertEqual(links.count, 3)
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func luminance(_ ink: Color) -> Float {
+                let rgb = ink.resolve(in: environment)
+                return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+            }
+            for guided in [false, true] {
+                let style = ChapterMapStyle(guided: guided, scheme: scheme)
+                for scale: CGFloat in [1, 0.33] {
+                    let level = ChapterMapPresentation(scale: scale)
+                    let marks = links.map { style.relation($0, level: level) }
+                    XCTAssertEqual(Set(marks.map(\.owner)).count, 3)
+                    XCTAssertEqual(Set(marks.map(\.ink)).count, 3)
+                    for (link, mark) in zip(links, marks) {
+                        let text = luminance(mark.ink), background = luminance(style.canvas)
+                        let contrast = (max(text, background) + 0.05) / (min(text, background) + 0.05)
+                        XCTAssertGreaterThanOrEqual(contrast, 4.5, "\(scheme) \(mark.owner)")
+                        XCTAssertTrue(mark.owner.contains(link.origin == .manual ? "我" : "AI"))
+                        XCTAssertEqual(mark.line.dash.isEmpty, link.origin != .suggested)
+                        XCTAssertEqual(mark.start, .dot)
+                        XCTAssertEqual(mark.end, link.kind == .contrast ? .dot : .arrow)
+                    }
+                }
+            }
+        }
+    }
+
+    func testLaterTrunksRecedeAndNestedSectionsKeepTheirParentBranch() throws {
+        let scene = try sample(writable: false)
+        let nested = try sample(writable: false, nested: true)
+        let folded = ChapterMapScene(map: scene.map, temporary: [.section(scene.map.sections[0].key): false])
+        for scheme in [ColorScheme.light, .dark] {
+            for guided in [false, true] {
+                let style = ChapterMapStyle(guided: guided, scheme: scheme)
+                let colors = style.branches(in: scene.map)
+                let first = try XCTUnwrap(colors[scene.map.sections[0].key])
+                let second = try XCTUnwrap(colors[scene.map.sections[1].key])
+                let third = try XCTUnwrap(colors[scene.map.sections[2].key])
+                XCTAssertNotEqual(first.trunk, second.trunk)
+                let background = style.canvas.resolve(in: .init())
+                func distance(_ color: Color) -> Float {
+                    let rgb = color.resolve(in: .init())
+                    return abs(rgb.red - background.red) + abs(rgb.green - background.green)
+                        + abs(rgb.blue - background.blue)
+                }
+                XCTAssertLessThan(distance(third.trunk), distance(third.line))
+                XCTAssertEqual(third.trunk, style.branches(in: folded.map)[scene.map.sections[2].key]?.trunk)
+                let family = style.branches(in: nested.map)
+                XCTAssertEqual(family.count, 3)
+                XCTAssertTrue(family.values.allSatisfy { $0.line == first.line })
+            }
+        }
     }
 }

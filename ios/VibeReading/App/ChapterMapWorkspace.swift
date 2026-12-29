@@ -73,10 +73,14 @@ struct ChapterMapWorkspace<Outline: View>: View {
                 tabs
             }
             VStack(alignment: .leading, spacing: 2) {
-                if !showingOutline { heading }
-                tabs
+                heading
+                ViewThatFits(in: .horizontal) {
+                    tabs
+                    tabs.labelStyle(.titleOnly)
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
         .background(.bar)
@@ -85,7 +89,7 @@ struct ChapterMapWorkspace<Outline: View>: View {
     private var heading: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(snapshot.review.edition?.materials.chapter ?? "章节结构").font(.headline).lineLimit(1)
-            Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.frame(minWidth: 155, alignment: .leading)
     }
 
@@ -110,22 +114,27 @@ struct ChapterMapWorkspace<Outline: View>: View {
     }
 
     private var tabs: some View {
-        HStack(spacing: 4) {
-            tab("脑图", icon: "point.3.connected.trianglepath.dotted", id: "map.diagram", active: !showingOutline) {
-                path = []
-                showingOutline = false
+        HStack(spacing: 12) {
+            HStack(spacing: 0) {
+                tab("脑图", icon: "point.3.connected.trianglepath.dotted", id: "map.diagram", active: !showingOutline) {
+                    path = []
+                    showingOutline = false
+                }
+                tab("大纲", icon: "list.bullet", id: "map.outline", active: showingOutline) {
+                    path = []
+                    showingOutline = true
+                }
             }
-            tab("大纲", icon: "list.bullet", id: "map.outline", active: showingOutline) {
-                path = []
-                showingOutline = true
-            }
+            .background(.secondary.opacity(0.10), in: .rect(cornerRadius: 12))
             if !showingOutline {
                 Button { path = [.index] } label: {
                     Label("关系与提炼", systemImage: "link")
-                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("map.index")
             }
         }
+        .font(.subheadline.weight(.medium))
+        .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.large)
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -133,11 +142,15 @@ struct ChapterMapWorkspace<Outline: View>: View {
     private func tab(_ text: String, icon: String, id: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(text, systemImage: icon)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 8).frame(minHeight: 44)
-                .background(.blue.opacity(active ? 0.11 : 0), in: .rect(cornerRadius: 10))
+                .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 10).fill(.background).padding(3)
+                    }
+                }
+                .contentShape(Rectangle())
         }
-        .foregroundStyle(active ? Color.accentColor : .secondary)
+        .foregroundStyle(active ? Color.primary : .secondary)
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier(id)
     }
