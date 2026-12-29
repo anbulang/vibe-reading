@@ -77,8 +77,7 @@ struct OutputGuideView: View {
             if !restored {
                 restore(scene)
             } else {
-                view.mapCenter = viewport.outputCenter
-                view.mapScale = viewport.scale
+                view.saveMapPosition(viewport, in: scene)
             }
         }
         .task(id: request) { [request] in
@@ -100,20 +99,14 @@ struct OutputGuideView: View {
 
     private func restore(_ scene: ChapterMapScene) {
         restored = true
-        if let center = view.mapCenter, let scale = view.mapScale {
-            input.focus(on: center, scale: scale)
-        } else if input.viewport.scale < 0.45 {
-            if let selected {
-                focus(.card(selected), in: scene)
-            } else {
-                input.focus(on: .init(x: scene.layout.topic.midX, y: scene.layout.topic.midY), scale: 0.86)
-            }
-        }
+        view.restoreMapPosition(&input, in: scene)
     }
 
     private func focus(_ node: ChapterMap.Node, in scene: ChapterMapScene) {
         guard let frame = scene.layout.frames[node] else { return }
         input.focus(on: CGPoint(x: frame.midX, y: frame.midY), scale: max(0.82, input.viewport.scale))
+        // 即使选卡前已平移到同一位置，仍需更新草稿的定位方式。
+        if case .card = node { view.saveMapPosition(input.viewport, in: scene) }
     }
 
     private func choose(_ id: UUID?) {

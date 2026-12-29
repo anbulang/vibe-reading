@@ -425,7 +425,7 @@ final class OutputGuideTests: CloudPDFTestCase {
         XCTAssertEqual(input.end(in: scene), .select(.node(.card(second))))
     }
 
-    func testGuideFoldsSurviveMaterialsRoundTripAtTheSameVisibleCardWithoutEditingTheMap() throws {
+    private func denseChapter() throws -> (Book, ChapterCards) {
         let words = (0..<6).map { "word\($0)" }
         let book = try makeBook(lines: (0..<8).map { "3.\($0 + 1) Topic \($0 + 1)\n" + words.joined(separator: " ") })
         var cards = ChapterCards()
@@ -434,6 +434,11 @@ final class OutputGuideTests: CloudPDFTestCase {
                 _ = try cards.upsert(text(word, in: book, page: page), action: .mark(.green))
             }
         }
+        return (book, cards)
+    }
+
+    func testGuideFoldsSurviveMaterialsRoundTripAtTheSameVisibleCardWithoutEditingTheMap() throws {
+        let (book, cards) = try denseChapter()
         let guide = try makeGuide(book, cards: cards)
         XCTAssertEqual(guide.map.sections.count, 8)
         let root = ChapterMap.Node.section(guide.map.sections[0].key)
@@ -462,6 +467,79 @@ final class OutputGuideTests: CloudPDFTestCase {
         XCTAssertNotEqual(material.hit(center), .select(.node(target)))
         let fresh = OutputGuide.Folds(updated, selected: selected)
         XCTAssertEqual(ChapterMapScene(map: updated.map, temporary: fresh.temporary).expanded[root], true)
+    }
+
+    func testReopeningAfterTemporaryFoldFollowsCenteredCardAtSavedScale() throws {
+        let (book, cards) = try denseChapter()
+        let guide = try makeGuide(book, cards: cards)
+        let root = ChapterMap.Node.section(guide.map.sections[0].key)
+        let folded = ChapterMapScene(map: guide.map, temporary: [root: false])
+        let size = CGSize(width: 280, height: 465)
+        // 第二组靠近左界，宽窗读卡时受限，切回窄窗才可完全居中。
+        for (index, width, scale) in [(13, 280.0, 1.25), (12, 450.0, 1.0)] {
+            let selected = guide.candidates[index]
+            let fresh = OutputGuide.Folds(guide, selected: selected)
+            let reopened = ChapterMapScene(map: guide.map, temporary: fresh.temporary)
+            var input = ChapterMapInteraction(bounds: folded.layout.bounds, size: .init(width: width, height: size.height))
+            input.readable(in: folded, preferredCardID: selected)
+            input.zoom(by: scale)
+            var saved = OutputViewState(cardID: selected)
+            saved.saveMapPosition(input.viewport, in: folded)
+            let decoded = try JSONDecoder().decode(OutputViewState.self, from: JSONEncoder().encode(saved))
+            var resumed = ChapterMapInteraction(bounds: reopened.layout.bounds, size: size)
+            decoded.restoreMapPosition(&resumed, in: reopened)
+            let moved = try XCTUnwrap(reopened.layout.frames[.card(selected)])
+            XCTAssertEqual(resumed.viewport.scale, scale)
+            XCTAssertEqual(resumed.viewport.screenPoint(.init(x: moved.midX, y: moved.midY)), CGPoint(x: 140, y: 232.5))
+            XCTAssertEqual(reopened.hit(resumed.viewport.outputCenter), .select(.node(.card(selected))))
+        }
+    }
+
+    func testOverviewAndHiddenSelectionKeepTheirPositionWhenSwitchingViews() throws {
+        let (book, cards) = try denseChapter()
+        let guide = try makeGuide(book, cards: cards)
+        let root = ChapterMap.Node.section(guide.map.sections[0].key)
+        let visible = ChapterMapScene(map: guide.map)
+        let folded = ChapterMapScene(map: guide.map, temporary: [root: false])
+        var saved = OutputViewState(cardID: guide.first)
+        let overview = ChapterMapViewport(bounds: visible.layout.bounds, size: .init(width: 650, height: 1000))
+        saved.saveMapPosition(overview, in: visible)
+        let size = CGSize(width: 280, height: 465)
+        var resumed = ChapterMapInteraction(bounds: visible.layout.bounds, size: size)
+        saved.restoreMapPosition(&resumed, in: visible)
+        XCTAssertEqual(resumed.viewport.outputCenter, overview.outputCenter)
+        XCTAssertEqual(resumed.viewport.scale, overview.scale)
+
+        var input = ChapterMapInteraction(bounds: folded.layout.bounds, size: size)
+        input.readable(in: folded, preferredCardID: guide.candidates[13])
+        saved.saveMapPosition(input.viewport, in: folded)
+        saved.restoreMapPosition(&resumed, in: visible)
+        XCTAssertEqual(resumed.viewport.outputCenter, input.viewport.outputCenter)
+    }
+
+    func testReopeningKeepsPannedPositionAndLegacyAbsoluteCenterEvenInsideTheSelectedCard() throws {
+        let (book, cards) = try denseChapter()
+        let guide = try makeGuide(book, cards: cards)
+        let selected = guide.candidates[13]
+        let root = ChapterMap.Node.section(guide.map.sections[0].key)
+        let folded = ChapterMapScene(map: guide.map, temporary: [root: false])
+        let reopened = ChapterMapScene(map: guide.map)
+        let size = CGSize(width: 280, height: 465)
+        var input = ChapterMapInteraction(bounds: folded.layout.bounds, size: size)
+        input.readable(in: folded, preferredCardID: selected)
+        let center = input.viewport.outputCenter
+        let legacy = OutputViewState(cardID: selected, mapCenter: center, mapScale: 1)
+        var resumed = ChapterMapInteraction(bounds: reopened.layout.bounds, size: size)
+        legacy.restoreMapPosition(&resumed, in: reopened)
+        XCTAssertEqual(resumed.viewport.outputCenter, center)
+
+        input.begin(at: CGPoint(x: 140, y: 230), in: folded)
+        input.move(to: CGPoint(x: 140, y: 246), in: folded)
+        _ = input.end(in: folded)
+        var saved = OutputViewState(cardID: selected)
+        saved.saveMapPosition(input.viewport, in: folded)
+        saved.restoreMapPosition(&resumed, in: reopened)
+        XCTAssertEqual(resumed.viewport.outputCenter, CGPoint(x: center.x, y: center.y - 16))
     }
 
     func testGuideRevealsOnlyOnFirstSelectionOrChangeAndRespectsMaterialEdits() throws {

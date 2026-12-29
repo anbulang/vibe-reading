@@ -18,6 +18,38 @@ extension ChapterMapViewport {
     var outputCenter: CGPoint { canvasPoint(CGPoint(x: size.width / 2, y: size.height / 2)) }
 }
 
+extension OutputViewState {
+    private func cardCenter(in scene: ChapterMapScene) -> CGPoint? {
+        guard let cardID, let frame = scene.layout.frames[.card(cardID)] else { return nil }
+        return .init(x: frame.midX, y: frame.midY)
+    }
+
+    /// 临时折叠不随草稿保存。对准起点时只记卡号和倍率，手动平移仍记绝对坐标。
+    mutating func saveMapPosition(_ viewport: ChapterMapViewport, in scene: ChapterMapScene) {
+        mapScale = viewport.scale
+        mapCenter = viewport.outputCenter
+        guard let point = cardCenter(in: scene) else { return }
+        // 全景下所有卡片的定位结果相同。局部视图按相同边界限位后精确比较。
+        var focused = viewport
+        focused.fit()
+        guard viewport.scale > focused.scale else { return }
+        focused.focus(on: point, scale: viewport.scale)
+        if focused == viewport { mapCenter = nil }
+    }
+
+    func restoreMapPosition(_ input: inout ChapterMapInteraction, in scene: ChapterMapScene) {
+        if let mapScale, let center = mapCenter ?? cardCenter(in: scene) {
+            input.focus(on: center, scale: mapScale)
+        } else if input.viewport.scale < 0.45 {
+            if let center = cardCenter(in: scene) {
+                input.focus(on: center, scale: 0.82)
+            } else if cardID == nil {
+                input.focus(on: .init(x: scene.layout.topic.midX, y: scene.layout.topic.midY), scale: 0.86)
+            }
+        }
+    }
+}
+
 /// 引导态沿用真实分支、关系和卡片身份。只给出一个问题或短线索，原卡另行展开。
 struct OutputGuide: Sendable {
     let map: ChapterMap
