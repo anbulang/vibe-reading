@@ -27,6 +27,13 @@ struct OutputGuide: Sendable {
     private let clues: [UUID: String]
     var first: UUID? { candidates.first }
 
+    // 先收到材料，再生成线索。画布随线索一起换版，避免选中已移除的卡。
+    private let sceneID = UUID()
+
+    func sceneRequest(temporary: [ChapterMap.Node: Bool]) -> ChapterMapRequest {
+        .init(generation: sceneID, diagram: true, supplements: false, temporary: temporary)
+    }
+
     init(snapshot: OrganizationSnapshot) {
         let projection = ChapterMap(review: snapshot.review, sections: snapshot.sections, cards: snapshot.cards,
                                     edits: snapshot.review.mapEdits, supplements: false,

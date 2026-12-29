@@ -145,7 +145,7 @@ private struct OrganizationDetail: View {
     var body: some View {
         Group {
             if let lesson, !materials {
-                OutputWorkspace(session: lesson, generation: display.generation) {
+                OutputWorkspace(session: lesson) {
                     lesson.reference(lesson.guide.hint(nil))
                     lesson.surface.text.resignFirstResponder()
                     materials = true

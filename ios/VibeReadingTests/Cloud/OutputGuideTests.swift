@@ -94,4 +94,31 @@ final class OutputGuideTests: CloudPDFTestCase {
         XCTAssertEqual(147 * paper / OutputLayout.paperScale(width: 465), 147, accuracy: 0.001)
         XCTAssertEqual(2 * paper, OutputLayout.paperScale(width: 930), accuracy: 0.001)
     }
+
+    func testCompletedGuideSupersedesTheSceneBuiltWhileMaterialsWereRefreshing() throws {
+        let book = try makeBook(lines: ["2.1 One\nAlpha beta."])
+        var cards = ChapterCards()
+        let removed = try cards.upsert(text("Alpha", in: book), action: .mark(.yellow))
+        let first = try makeGuide(book, cards: cards)
+        let oldRequest = first.sceneRequest(temporary: [:])
+        let firstScene = ChapterMapScene(map: first.map, temporary: oldRequest.temporary)
+        let oldRect = try XCTUnwrap(firstScene.layout.frames[.card(removed)])
+        let center = CGPoint(x: oldRect.midX, y: oldRect.midY)
+        XCTAssertEqual(firstScene.hit(center), .select(.node(.card(removed))))
+
+        // 材料已换版，讲解投影稍后才交付，期间画布可能按旧投影先排好一次。
+        cards.remove(removed)
+        let added = try cards.upsert(text("beta", in: book), action: .mark(.green))
+        let current = try makeGuide(book, cards: cards)
+        let request = current.sceneRequest(temporary: [:])
+        XCTAssertNotEqual(oldRequest, request)
+        XCTAssertEqual(request, current.sceneRequest(temporary: [:]))
+        let scene = request == oldRequest ? firstScene : ChapterMapScene(map: current.map, temporary: request.temporary)
+        XCTAssertNil(scene.layout.frames[.card(removed)])
+        XCTAssertEqual(scene.hit(center), .select(.node(.card(added))))
+        let section = ChapterMap.Node.section(try XCTUnwrap(current.map.sections.first).key)
+        let folded = current.sceneRequest(temporary: [section: false])
+        XCTAssertNotEqual(request, folded)
+        XCTAssertNil(ChapterMapScene(map: current.map, temporary: folded.temporary).layout.frames[.card(added)])
+    }
 }

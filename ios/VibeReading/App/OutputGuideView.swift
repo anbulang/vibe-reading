@@ -3,24 +3,22 @@ import SwiftUI
 /// 只有引导视图使用临时展开状态。收起线索或切自由讲解不触碰本章实际脑图。
 struct OutputGuideView: View {
     let guide: OutputGuide
-    let generation: UUID
     @Binding var view: OutputViewState
     let materials: () -> Void
     let reference: (OutputHint) -> Void
     @State private var input = ChapterMapInteraction()
     @State private var temporary: [ChapterMap.Node: Bool] = [:]
-    @State private var scene: ChapterMapScene?
+    @State private var prepared: (request: ChapterMapRequest, scene: ChapterMapScene)?
     @State private var hintVisible = false
     @State private var restored = false
     @State private var pendingFocus: ChapterMap.Node?
     @State private var relation: String?
 
-    private struct Request: Equatable {
-        let generation: UUID
-        let expansion: [ChapterMap.Node: Bool]
+    private var request: ChapterMapRequest { guide.sceneRequest(temporary: temporary) }
+    private var scene: ChapterMapScene? {
+        guard let prepared, prepared.request == request else { return nil }
+        return prepared.scene
     }
-
-    private var request: Request { .init(generation: generation, expansion: temporary) }
     private var selected: UUID? { guide.restored(view.cardID) }
 
     var body: some View {
@@ -35,15 +33,6 @@ struct OutputGuideView: View {
             if let scene {
                 ChapterMapCanvas(scene: scene, review: guide.review, input: $input, guide: guide,
                                  selected: selected, perform: act)
-                    .onChange(of: input.viewport) { _, viewport in
-                        guard viewport.size.width > 1, viewport.size.height > 1 else { return }
-                        if !restored {
-                            restore(scene)
-                        } else {
-                            view.mapCenter = viewport.outputCenter
-                            view.mapScale = viewport.scale
-                        }
-                    }
             } else { ProgressView("正在展开章节…").frame(maxWidth: .infinity, maxHeight: .infinity) }
             Divider()
             VStack(alignment: .leading, spacing: 4) {
@@ -52,7 +41,7 @@ struct OutputGuideView: View {
                 HStack {
                     if guide.candidates.count > 1 || selected == nil && guide.first != nil {
                         Button("换个起点") { choose(guide.next(after: selected)) }
-                            .frame(minHeight: 44).accessibilityIdentifier("output.next")
+                            .frame(minHeight: 44).disabled(scene == nil).accessibilityIdentifier("output.next")
                     }
                     Spacer()
                     if let id = selected, let card = guide.map[id] {
@@ -71,20 +60,30 @@ struct OutputGuideView: View {
             .padding(.horizontal, 14).padding(.top, 9)
         }
         .background(Color(uiColor: .systemBackground))
+        .onChange(of: input.viewport) { _, viewport in
+            guard let scene, viewport.size.width > 1, viewport.size.height > 1 else { return }
+            if !restored {
+                restore(scene)
+            } else {
+                view.mapCenter = viewport.outputCenter
+                view.mapScale = viewport.scale
+            }
+        }
         .task(id: request) { [request] in
             let expanding = !restored || pendingFocus != nil
-                ? guide.revealing(selected, in: request.expansion) : request.expansion
+                ? guide.revealing(selected, in: request.temporary) : request.temporary
             let map = guide.map
             let next = await Task.detached(priority: .userInitiated) {
                 ChapterMapScene(map: map, temporary: expanding)
             }.value
             guard !Task.isCancelled, request == self.request else { return }
-            scene = next
+            prepared = (request, next)
             input.update(bounds: next.layout.bounds, size: input.viewport.size)
             if !restored && input.viewport.size.width > 1 { restore(next) }
             if let node = pendingFocus { focus(node, in: next); pendingFocus = nil }
         }
-        .onChange(of: generation) {
+        .onChange(of: request.generation) {
+            relation = nil
             if view.cardID != nil && selected == nil { choose(nil) }
         }
     }

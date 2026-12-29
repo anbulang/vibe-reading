@@ -3,6 +3,30 @@ import XCTest
 
 final class OutputRecordingTests: XCTestCase {
     @MainActor
+    func testUnsealedRecordingNeverInheritsSavedLabelFromEarlierWriting() async throws {
+        let scope = OutputScope(bookID: "demo", entryID: nil, pages: 0..<1)
+        let draft = OutputDraft(archive: OutputArchive(scope: scope)) { $0 }
+        var recording = OutputRecording()
+        draft.edit { $0.type("先写下想法", at: 0) }
+        let saved = await draft.flush()
+        XCTAssertTrue(saved)
+        XCTAssertNotNil(draft.saveLabel(writing: false, recording: recording))
+        XCTAssertNil(draft.saveLabel(writing: true, recording: recording))
+
+        let token = try XCTUnwrap(recording.request(.audio))
+        XCTAssertTrue(recording.started(token, microphone: true, at: 0))
+        XCTAssertNil(draft.saveLabel(writing: false, recording: recording))
+        _ = try XCTUnwrap(recording.stop(pause: false, at: 640))
+        XCTAssertNil(draft.saveLabel(writing: false, recording: recording))
+        let clip = try XCTUnwrap(recording.closed(token, duration: 640, hasAudio: true))
+        draft.edit { $0.append(clip) }
+        XCTAssertEqual(draft.status, .pending)
+        let flushed = await draft.flush()
+        XCTAssertTrue(flushed)
+        XCTAssertNotNil(draft.saveLabel(writing: false, recording: recording))
+    }
+
+    @MainActor
     func testCancelLateScreenSuccessStopsOnceBeforeDiscardAndReleasesRecorder() async throws {
         let capture = DeferredScreen()
         let request = try XCTUnwrap(OutputScreenRequest(capture))

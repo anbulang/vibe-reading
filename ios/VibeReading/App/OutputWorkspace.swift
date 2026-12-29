@@ -2,7 +2,6 @@ import SwiftUI
 
 struct OutputWorkspace: View {
     let session: OutputSession
-    let generation: UUID
     let materials: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var narrowMap = false
@@ -96,8 +95,8 @@ struct OutputWorkspace: View {
             }
             Spacer(minLength: 0)
             if !reviewing {
-                if !session.surface.writing && (draft.status == .saved || draft.status == .pending) {
-                    Text(draft.status == .saved ? "已保存" : "保存中…").font(.caption)
+                if let label = draft.saveLabel(writing: session.surface.writing, recording: recorder.state) {
+                    Text(label).font(.caption)
                         .foregroundStyle(.secondary).accessibilityIdentifier("output.save")
                 }
                 Button {
@@ -180,7 +179,7 @@ struct OutputWorkspace: View {
 
     private var clues: some View {
         @Bindable var surface = session.surface
-        return OutputGuideView(guide: session.guide, generation: generation, view: $surface.view, materials: {
+        return OutputGuideView(guide: session.guide, view: $surface.view, materials: {
             narrowMap = false
             materials()
         }, reference: session.reference)
