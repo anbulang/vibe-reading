@@ -144,6 +144,16 @@ xcodebuild -project ios/VibeReading.xcodeproj -scheme VibeReading -configuration
 
 独立审查后新增 11 项回归。复用上面的筛选条件，在 Mac 上分别加 `-c debug` 和 `-c release` 运行，每种配置首轮 51 项通过，再用 `--skip-build` 各复跑 4 轮。逐轮比对 51 个测试名，均无失败或跳过。使用临时书库、自制 PDF、合成笔画和可控回调。
 
-通用 iOS 无签名 Debug `build-for-testing` 发现材料面板的显示开关与局部章节数据重名。显式引用 `self.materials` 后，Debug 测试包和 Release `build` 均构建成功。产物中已找到讲解生命周期代码，882 个单元和 93 个界面测试方法与源码一致。两个配置仅声明麦克风用途。构建提示未依赖 AppIntents，跳过相关元数据提取。
+通用 iOS 无签名 Debug `build-for-testing` 发现材料面板的显示开关与局部章节数据重名。显式引用 `self.materials` 后，Debug 测试包和 Release `build` 均构建成功。产物中已找到讲解生命周期代码，882 个单元和 93 个界面测试方法与源码一致。该版两个配置仅声明麦克风用途，后续修正见下文。构建提示未依赖 AppIntents，跳过相关元数据提取。
 
 没有运行 iOS 测试、模拟器、真实设备、线上服务或全量回归。以上结果不能验证 Pencil 操作、系统授权、录音录屏质量、真实后台中断和音画同步。设备验收继续由 [#14](https://github.com/anbulang/vibe-reading/issues/14) 跟踪。
+
+### 录屏中断与用途说明
+
+2026-12-30 00:41，对应 `3891eb4` 和 `6647251`。
+
+- [录屏用途](https://github.com/anbulang/vibe-reading/pull/25#discussion_r5088212841)。原配置及两个应用包均缺录屏用途。按照 [ScreenCaptureKit 说明](https://developer.apple.com/documentation/screencapturekit)，补上 `NSScreenCaptureUsageDescription`，明确应用内画面、可能出现的参考材料和本机回看。麦克风单独说明。测试分别核对源配置和应用包，排除相机、读写照片库权限。
+- [中断前的片段](https://github.com/anbulang/vibe-reading/pull/25#discussion_r5088212834)。旧路径只在正常停止时写文件。[中断回调](https://developer.apple.com/documentation/replaykit/rpscreenrecorderdelegate/screenrecorder%28_%3Adidstoprecordingwith%3Aerror%3A%29)可能只交回[系统预览](https://developer.apple.com/documentation/replaykit/rppreviewviewcontroller)。旧系统改用 [应用内采样](https://developer.apple.com/documentation/replaykit/rpscreenrecorder/startcapture%28handler%3Acompletionhandler%3A%29)。画面使用首帧方向和尺寸，长边最多 1920 像素。转屏后保持比例，未覆盖处填黑。忽略应用播放声。只有请求和系统确认都允许时才写麦克风，确认前不保留音频。
+- 按 [UIKit 的后台执行建议](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time)在采集前申请后台时间。停录时立即拒收迟到样本，等待系统停止和文件写完。取消不发布文件。同名文件已出现时不覆盖、不关联。系统先停止时仍按实际可播放文件的时长保存，标明中断。未收到可用视频或写入失败时不添加空片段。
+- 复现了收到两帧后系统已停止导致未写入、等待停录时迟到帧拉长时间、静音仍收到音频、文件发布冲突。增加 1 项权限和 12 项录屏回归。Mac 使用合成视频和 PCM，读回 H.264 画面及 AAC 音轨，核对单帧、旋转、采样率变化、静音和丢弃。使用上方命令的筛选条件，在 `Recording` 后加入 `|ReplayMovie`。Debug 和 Release 各 64 项，各 5 轮通过。
+- 无签名 iOS Debug `build-for-testing` 与 Release `build` 均成功。核对编译产物中的 895 个单元和 93 个界面测试方法、两个用途说明及 Release 包内容。仅有跳过 AppIntents 元数据的构建提示。未运行 iOS 测试、真机、模拟器或真实服务。需分别在 ReplayKit 和 ScreenCaptureKit 真机路径核验授权、后台实际时限、系统中断、长时间录制、音画同步和回看。
