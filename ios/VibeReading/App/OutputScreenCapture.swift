@@ -1,4 +1,6 @@
+import CoreMedia
 import Foundation
+import ImageIO
 @preconcurrency import ReplayKit
 #if compiler(>=6.4) && canImport(ScreenCaptureKit)
 @preconcurrency import ScreenCaptureKit
@@ -21,71 +23,76 @@ func outputScreenCapture(file: URL, interrupted: @escaping @MainActor () -> Void
     #if compiler(>=6.4) && canImport(ScreenCaptureKit)
     if #available(iOS 27, *) { return AppScreenCapture(file: file, interrupted: interrupted) }
     #endif
-    return ReplayScreenCapture(file: file, interrupted: interrupted)
+    return OutputReplayCapture(file: file, source: ReplayScreenSource(interrupted: interrupted))
 }
 
 @available(iOS, introduced: 18.0, deprecated: 27.0)
 @MainActor
-private final class ReplayScreenCapture: NSObject, OutputScreenCapture, RPScreenRecorderDelegate {
+private final class ReplayScreenSource: NSObject, OutputReplaySource, RPScreenRecorderDelegate {
     private let recorder = RPScreenRecorder.shared()
-    private let file: URL
     private let interrupted: @MainActor () -> Void
-    private var canDiscard = false
+    private var didInterrupt = false
+    private var systemStopped = false
+    private var background: OutputBackgroundTime?
 
-    init(file: URL, interrupted: @escaping @MainActor () -> Void) {
-        self.file = file
+    init(interrupted: @escaping @MainActor () -> Void) {
         self.interrupted = interrupted
     }
 
-    func start(microphone: Bool) async throws -> Bool {
+    func start(microphone: Bool, movie: OutputReplayMovie) async throws -> Bool {
         guard recorder.isAvailable, !recorder.isRecording else { throw OutputCaptureError.unavailable }
         recorder.isMicrophoneEnabled = microphone
         recorder.isCameraEnabled = false
         recorder.delegate = self
-        do {
-            try await withCheckedThrowingContinuation { (next: CheckedContinuation<Void, Error>) in
-                recorder.startRecording { error in
-                    if let error { next.resume(throwing: error) }
-                    else { next.resume() }
+        background = OutputBackgroundTime("收好讲解录屏")
+        // 在 ReplayKit 回调内消费样本，不把像素缓冲排到主线程。忽略应用播放声。
+        let receive: @Sendable (CMSampleBuffer, RPSampleBufferType, Error?) -> Void = { [weak self] sample, type, error in
+            if error == nil {
+                switch type {
+                case .video:
+                    let value = CMGetAttachment(sample, key: RPVideoSampleOrientationKey as CFString,
+                                                attachmentModeOut: nil) as? NSNumber
+                    let orientation = value.flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
+                    if movie.appendVideo(sample, orientation: orientation) { return }
+                case .audioMic:
+                    if !microphone || movie.appendMicrophone(sample) { return }
+                default: return
                 }
             }
-            return microphone && recorder.isMicrophoneEnabled
-        } catch {
-            if recorder.delegate === self { recorder.delegate = nil }
-            throw error
+            Task { @MainActor [weak self] in self?.interrupt() }
         }
+        try await recorder.startCapture(handler: receive)
+        return microphone && recorder.isMicrophoneEnabled
     }
 
-    // 已弹出的系统确认框没有撤回接口。OutputScreenRequest 持有本轮直至收到系统答复。
-    func cancelSelection() {}
-
-    func stop(saving: Bool) async -> Bool {
+    func stop() async -> Bool {
         guard recorder.delegate === self else { return false }
-        defer { if recorder.delegate === self { recorder.delegate = nil } }
-        if !saving {
-            let stopped = await withCheckedContinuation { next in
-                recorder.stopRecording { _, error in next.resume(returning: error == nil) }
-            }
-            canDiscard = true
-            return stopped
+        guard !systemStopped, recorder.isRecording else { return false }
+        let stopped = await withCheckedContinuation { next in
+            recorder.stopCapture { error in next.resume(returning: error == nil) }
         }
-        guard recorder.isRecording else { return false }
-        do {
-            try await recorder.stopRecording(withOutput: file)
-            return true
-        } catch { return false }
+        return stopped && !didInterrupt
     }
 
-    func discard() async {
-        guard canDiscard else { return }
-        canDiscard = false
-        await withCheckedContinuation { next in recorder.discardRecording { next.resume() } }
+    func releaseResources() {
+        if recorder.delegate === self { recorder.delegate = nil }
+        background?.end()
+        background = nil
+    }
+
+    private func interrupt() {
+        guard !didInterrupt else { return }
+        didInterrupt = true
+        interrupted()
     }
 
     nonisolated func screenRecorder(_ screenRecorder: RPScreenRecorder,
                                     didStopRecordingWith previewViewController: RPPreviewViewController?,
                                     error: (any Error)?) {
-        Task { @MainActor [weak self] in self?.interrupted() }
+        Task { @MainActor [weak self] in
+            self?.systemStopped = true
+            self?.interrupt()
+        }
     }
 }
 
@@ -164,10 +171,10 @@ private final class AppScreenCapture: NSObject, OutputScreenCapture, SCContentSh
         }
     }
 
-    func stop(saving: Bool) async -> Bool {
-        if let saved = seal.saved { return saved && !seal.interrupted }
-        guard let stream, stopping == nil else { return false }
-        return await withCheckedContinuation { next in
+    func stop(saving: Bool) async -> OutputScreenStop {
+        if let saved = seal.saved { return saved && !seal.interrupted ? .stopped : .interrupted }
+        guard let stream, stopping == nil else { return .noFile }
+        let complete = await withCheckedContinuation { next in
             stopping = next
             waitForFile()
             if !seal.interrupted {
@@ -176,6 +183,7 @@ private final class AppScreenCapture: NSObject, OutputScreenCapture, SCContentSh
                 }
             }
         }
+        return complete ? .stopped : .interrupted
     }
 
     private func waitForFile() {

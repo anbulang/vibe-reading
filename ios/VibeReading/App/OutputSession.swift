@@ -166,10 +166,10 @@ final class OutputSession {
             if saving { await recorder.stop(interrupted: true) }
             else { _ = await save(.background) }
         }) else { return }
-        let task = UIApplication.shared.beginBackgroundTask(withName: "保存本章讲解", expirationHandler: nil)
+        let task = OutputBackgroundTime("保存本章讲解")
         Task {
             await closing.value
-            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+            task.end()
         }
     }
 

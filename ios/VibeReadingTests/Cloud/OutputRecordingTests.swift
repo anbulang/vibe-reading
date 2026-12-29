@@ -183,11 +183,11 @@ private final class DeferredScreen: OutputScreenCapture {
         events.append("取消")
     }
 
-    func stop(saving: Bool) async -> Bool {
+    func stop(saving: Bool) async -> OutputScreenStop {
         events.append(saving ? "保存" : "停止")
         await Task.yield()
         events.append("系统确认停止")
-        return true
+        return .stopped
     }
 
     func discard() async { events.append("丢弃") }

@@ -114,14 +114,13 @@ final class OutputRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     private func close(_ segment: OutputRecording.Segment, file: URL, interrupted: Bool) async {
-        var incomplete = interrupted
         if segment.input == .audio { releaseAudio() }
-        if let screen {
-            if !(await screen.close(discard: false)) { incomplete = true }
-            self.screen = nil
-        }
+        let result = await screen?.close(discard: false) ?? .stopped
+        screen = nil
         destination = nil
-        let info = await Self.inspect(file, video: segment.input == .screen)
+        let incomplete = interrupted || result != .stopped
+        let info = result.canInspect ? await Self.inspect(file, video: segment.input == .screen)
+                                     : (duration: 0, audio: false)
         let clip = state.closed(segment.id, duration: info.duration, hasAudio: info.audio, interrupted: incomplete)
         if clip == nil { notice = "这段录制未能保存。其他片段和书写仍保留。" }
         else if incomplete { notice = OutputCaptureError.interrupted.errorDescription }
