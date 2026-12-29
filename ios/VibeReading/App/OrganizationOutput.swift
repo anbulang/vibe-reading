@@ -434,7 +434,7 @@ private struct OrganizationDetail: View {
             if review.record?.previous != nil {
                 Button(previous ? "查看最新版" : "查看上一版") {
                     previous.toggle()
-                    if materials { visit.requestedPrevious = previous }
+                    if self.materials { visit.requestedPrevious = previous }
                     notice = nil
                 }.frame(minHeight: 44).accessibilityIdentifier("organization.previous")
             }
