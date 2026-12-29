@@ -2,6 +2,25 @@ import XCTest
 @testable import VibeReading
 
 final class OutputRecordingTests: XCTestCase {
+    func testScreenAndMicrophonePurposesCoverOnlyLocalRecording() throws {
+        #if os(macOS)
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: ios.appendingPathComponent("VibeReading/Info.plist"))
+        let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #else
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        #endif
+        let screen = try XCTUnwrap(info["NSScreenCaptureUsageDescription"] as? String)
+        XCTAssertTrue(screen.contains("本应用") && screen.contains("本机"))
+        let audio = try XCTUnwrap(info["NSMicrophoneUsageDescription"] as? String)
+        XCTAssertFalse(audio.isEmpty)
+        XCTAssertNotEqual(screen, audio)
+        for key in ["NSCameraUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"] {
+            XCTAssertNil(info[key], key)
+        }
+    }
+
     @MainActor
     func testUnsealedRecordingNeverInheritsSavedLabelFromEarlierWriting() async throws {
         let scope = OutputScope(bookID: "demo", entryID: nil, pages: 0..<1)
