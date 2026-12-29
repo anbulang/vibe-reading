@@ -161,15 +161,13 @@ private struct OutputTimeline: View {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(take.hints.indices, id: \.self) { index in
                     let hint = take.hints[index]
-                    let valid = session.guide.matches(hint)
-                    let source = hint.cardID.flatMap { session.guide.map[$0] }
-                    let label = source.map { session.guide.review.position($0) } ?? "章节材料"
+                    let label = session.guide.referenceLabel(hint)
                     Button {
                         select(nil)
                         tick = hint.time
                         showReferences = false
                     } label: {
-                        Label("\(OutputClip.timestamp(hint.time)) · \(valid ? label : "出处已变化或已删除")",
+                        Label("\(OutputClip.timestamp(hint.time)) · \(label)",
                               systemImage: "lightbulb")
                             .multilineTextAlignment(.leading).frame(minHeight: 44)
                     }

@@ -116,6 +116,7 @@ private struct OrganizationDetail: View {
     @State private var lesson: OutputSession?
     @State private var opening = true
     @State private var materials = false
+    @State private var visit = OutputMaterialVisit()
     @State private var outputFailed = false
     @State private var previous = false
     @State private var display = OrganizationOutputState()
@@ -146,7 +147,7 @@ private struct OrganizationDetail: View {
         Group {
             if let lesson, !materials {
                 OutputWorkspace(session: lesson) {
-                    lesson.reference(lesson.guide.hint(nil))
+                    visit.requestedPrevious = false
                     lesson.surface.text.resignFirstResponder()
                     materials = true
                 }
@@ -159,6 +160,11 @@ private struct OrganizationDetail: View {
                 actions: { Button("重新读取") { refresh += 1 } }
             } else if let snapshot = display.snapshot, snapshot.review.previous == previous {
                 detail(snapshot)
+                    .onChange(of: display.generation, initial: true) {
+                        guard materials, let lesson, lesson.scope == OutputScope(snapshot.review),
+                              let hint = visit.take() else { return }
+                        lesson.reference(hint)
+                    }
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if let lesson, !lesson.recorder.state.idle {
                             OutputRecordingControls(session: lesson)
@@ -231,9 +237,20 @@ private struct OrganizationDetail: View {
             do {
                 let latest = try await session.outputSnapshot(route, previous: key.previous)
                 guard !Task.isCancelled, key == load else { return }
+                let preparing = !key.previous && !latest.readOnly
+                let referencing = lesson != nil && (!key.previous || (materials && visit.requestedPrevious == true))
+                var guide: OutputGuide?
+                if latest.review.edition != nil, preparing || referencing {
+                    guide = await Task.detached(priority: .userInitiated) {
+                        OutputGuide(snapshot: latest, supplements: key.supplements)
+                    }.value
+                    guard !Task.isCancelled, key == load else { return }
+                }
                 display.receive(latest, for: token)
-                if !key.previous, latest.review.edition != nil {
-                    await prepareLesson(latest, key: key)
+                guard display.generation == token else { return }
+                visit.loaded = guide?.hint(nil)
+                if preparing, let guide {
+                    await prepareLesson(latest, guide: guide, key: key)
                 }
                 if !Task.isCancelled, key == load { opening = false }
             } catch {
@@ -254,13 +271,10 @@ private struct OrganizationDetail: View {
         }
     }
 
-    private func prepareLesson(_ snapshot: OrganizationSnapshot, key: Load) async {
+    private func prepareLesson(_ snapshot: OrganizationSnapshot, guide: OutputGuide, key: Load) async {
         let scope = OutputScope(snapshot.review)
         let legacy = snapshot.review.chapter == nil
         do {
-            guard !snapshot.readOnly else { return }
-            let guide = await Task.detached(priority: .userInitiated) { OutputGuide(snapshot: snapshot) }.value
-            guard !Task.isCancelled, key == load else { return }
             if let lesson {
                 guard lesson.scope == scope else { throw OutputStoreError.outdated }
                 lesson.replaceGuide(guide, legacy: legacy)
@@ -420,6 +434,7 @@ private struct OrganizationDetail: View {
             if review.record?.previous != nil {
                 Button(previous ? "查看最新版" : "查看上一版") {
                     previous.toggle()
+                    if materials { visit.requestedPrevious = previous }
                     notice = nil
                 }.frame(minHeight: 44).accessibilityIdentifier("organization.previous")
             }
